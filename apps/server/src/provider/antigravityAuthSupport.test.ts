@@ -690,6 +690,35 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
   );
 
   it.effect.skipIf(!symlinksSupported)(
+    "inherits user hooks only when opted in and preserves a separate profile's hooks",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const userHome = path.join(root, "home");
+        const profileDirectory = path.join(root, "profile");
+        const source = path.join(userHome, ".gemini", "config", "hooks.json");
+        const destination = path.join(profileDirectory, "config", "hooks.json");
+        yield* fs.makeDirectory(path.dirname(source), { recursive: true });
+        yield* fs.writeFileString(source, '{"user-hooks":{}}');
+
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.exists(destination)).toBe(false);
+        yield* prepareAntigravityProfile({ profileDirectory, userHome, inheritUserHooks: true });
+        expect(yield* fs.readLink(destination)).toBe(source);
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.exists(destination)).toBe(false);
+        yield* fs.writeFileString(destination, '{"profile-hooks":{}}');
+        const error = yield* Effect.flip(
+          prepareAntigravityProfile({ profileDirectory, userHome, inheritUserHooks: true }),
+        );
+        expect(error.message).toContain("inherited hooks");
+        expect(yield* fs.readFileString(destination)).toBe('{"profile-hooks":{}}');
+      }),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
     "links the user's global rule files and never replaces the profile's own",
     () =>
       Effect.gen(function* () {

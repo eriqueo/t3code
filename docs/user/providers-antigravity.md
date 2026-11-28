@@ -107,6 +107,13 @@ on its own; to share a folder like that one, list it in `~/.gemini/config/skills
 (or a project's `.agents/skills.json`), and T3 Code shows the skills it declares,
 honoring `inherits`, `include_only`, and `exclude`.
 
+An environment administrator can set `T3CODE_ANTIGRAVITY_INHERIT_HOOKS=1` on the
+T3 server to load the server user's `~/.gemini/config/hooks.json` in Antigravity
+sessions. This requires a readable hooks file. Each provider account keeps its
+own sign-in. Antigravity instances using these hooks are unavailable for T3's
+background text generation, such as titles. Remove the setting and restart
+the server to go back to an isolated hooks configuration.
+
 Antigravity receives images and audio directly, and reads PDFs and text files as
 documents. Other attachments, including videos, are passed as a saved file path for
 the agent to inspect with its tools.

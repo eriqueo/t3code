@@ -260,7 +260,7 @@ const antigravityUserConfigFiles = [
   ["config", "skills.json"],
 ] as const;
 
-/** Private GEMINI_HOME isolates credentials/hooks/MCP; link global skills and rules from the real ~/.gemini. */
+/** Private GEMINI_HOME isolates credentials and MCP. Hooks require an explicit server opt-in. */
 const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(function* (input: {
   readonly profileDirectory: string;
   readonly userHome: string;
@@ -333,6 +333,48 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
   }
 });
 
+const reconcileAntigravityHooks = Effect.fn("reconcileAntigravityHooks")(function* (input: {
+  readonly profileDirectory: string;
+  readonly userHome: string;
+  readonly inheritUserHooks: boolean;
+}) {
+  const path = yield* Path.Path;
+  const source = path.join(input.userHome, ".gemini", "config", "hooks.json");
+  const destination = path.join(input.profileDirectory, "config", "hooks.json");
+  yield* Effect.tryPromise({
+    try: async () => {
+      const link = await NodeFSP.readlink(destination).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT" || error.code === "EINVAL") return undefined;
+        throw error;
+      });
+      if (!input.inheritUserHooks) {
+        if (link === source) {
+          await NodeFSP.unlink(destination).catch((error: NodeJS.ErrnoException) => {
+            if (error.code !== "ENOENT") throw error;
+          });
+        }
+        return;
+      }
+      if (!(await NodeFSP.stat(source)).isFile()) throw new Error("Expected a hooks.json file");
+      if (link === source) return;
+      await NodeFSP.mkdir(path.dirname(destination), { recursive: true });
+      await NodeFSP.symlink(source, destination, "file").catch(
+        async (error: NodeJS.ErrnoException) => {
+          if (error.code !== "EEXIST" || (await NodeFSP.readlink(destination)) !== source) {
+            throw error;
+          }
+        },
+      );
+    },
+    catch: (cause) =>
+      new AcpErrors.AcpTransportError({
+        detail:
+          "Could not configure Antigravity's inherited hooks. Check both profiles' hooks.json files.",
+        cause,
+      }),
+  });
+});
+
 const RuleCopiesJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const decodeRuleCopies = Schema.decodeUnknownOption(RuleCopiesJson);
 const encodeRuleCopies = Schema.encodeSync(RuleCopiesJson);
@@ -399,6 +441,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   readonly auth?: AntigravityAuthConfig;
   readonly userHome?: string;
   readonly tempDirectory?: string;
+  readonly inheritUserHooks?: boolean;
 }) {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
   const fs = yield* FileSystem.FileSystem;
@@ -538,6 +581,11 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
       ),
     );
   yield* linkAntigravityUserConfig({ profileDirectory: geminiHome, userHome, platform });
+  yield* reconcileAntigravityHooks({
+    profileDirectory: geminiHome,
+    userHome,
+    inheritUserHooks: input.inheritUserHooks ?? false,
+  });
   if (platform === "win32") {
     yield* copyAntigravityUserConfigFiles({ profileDirectory: geminiHome, userHome });
   }
