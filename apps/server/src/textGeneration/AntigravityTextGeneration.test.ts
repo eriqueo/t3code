@@ -64,7 +64,6 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     readonly startupSkills?: boolean;
     readonly initialModel?: string;
     readonly rejectThinkingUpdate?: boolean;
-    readonly inheritUserHooks?: boolean;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -293,7 +292,6 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
 
   const textGeneration = yield* makeAntigravityTextGeneration({
     profileDirectory,
-    inheritUserHooks: options.inheritUserHooks ?? false,
     makeRuntime,
     withProcess,
   });
@@ -636,17 +634,6 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
       expect(Exit.isSuccess(result)).toBe(available);
       expect(fixture.state.workspaces.length).toBe(available ? 1 : 0);
       yield* fixture.assertCleaned;
-    }),
-  );
-
-  it.effect("does not launch while inherited hooks are enabled, before a profile is prepared", () =>
-    Effect.gen(function* () {
-      const fixture = yield* makeFixture({ inheritUserHooks: true });
-      const error = yield* fixture.textGeneration
-        .generateThreadTitle(fixture.titleInput)
-        .pipe(Effect.flip);
-      expect(error.detail).toContain("unavailable for profiles with global hooks");
-      expect(fixture.state.workspaces).toEqual([]);
     }),
   );
 

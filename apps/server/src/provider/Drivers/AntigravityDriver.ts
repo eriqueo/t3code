@@ -159,9 +159,6 @@ export const AntigravityDriver: ProviderDriver<
       gcpLocation: settings.gcpLocation,
     };
     const authConfigIssue = antigravityAuthConfigIssue(auth);
-    const serverEnvironment = yield* HostProcess.Environment;
-    const inheritUserHooks = serverEnvironment.T3CODE_ANTIGRAVITY_INHERIT_HOOKS === "1";
-    const inheritUserMcp = serverEnvironment.T3CODE_ANTIGRAVITY_INHERIT_MCP === "1";
     const processEnvironment = yield* mergeProviderInstanceEnvironment(environment);
     const userHome = resolveAntigravityUserHome(
       yield* HostProcess.Platform,
@@ -258,8 +255,6 @@ export const AntigravityDriver: ProviderDriver<
         auth,
         userHome,
         tempDirectory: directories.runtimeTemp,
-        inheritUserHooks,
-        inheritUserMcp,
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
@@ -588,13 +583,11 @@ export const AntigravityDriver: ProviderDriver<
           Effect.provideService(Path.Path, path),
           Effect.catch(() => Effect.logWarning("Could not save Antigravity permission modes.")),
         ),
-      supportsTextGeneration: inheritUserHooks
-        ? Effect.succeed(false)
-        : isAntigravityTextGenerationAvailable(profileDirectory).pipe(
-            Effect.provideService(FileSystem.FileSystem, fileSystem),
-            Effect.provideService(Path.Path, path),
-            Effect.orElseSucceed(() => false),
-          ),
+      supportsTextGeneration: isAntigravityTextGenerationAvailable(profileDirectory).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.orElseSucceed(() => false),
+      ),
     }).pipe(
       Effect.mapError(
         (cause) =>
@@ -641,7 +634,6 @@ export const AntigravityDriver: ProviderDriver<
     });
     const textGeneration = yield* makeAntigravityTextGeneration({
       profileDirectory,
-      inheritUserHooks,
       defaultModel,
       withProcess: authFlow.withProcess,
       makeRuntime: (cwd) =>

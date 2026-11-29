@@ -107,17 +107,12 @@ on its own; to share a folder like that one, list it in `~/.gemini/config/skills
 (or a project's `.agents/skills.json`), and T3 Code shows the skills it declares,
 honoring `inherits`, `include_only`, and `exclude`.
 
-An environment administrator can set `T3CODE_ANTIGRAVITY_INHERIT_HOOKS=1` on the
-T3 server to load the server user's `~/.gemini/config/hooks.json` in Antigravity
-sessions. This requires a readable hooks file. Each provider account keeps its
-own sign-in. Antigravity instances using these hooks are unavailable for T3's
-background text generation, such as titles. Remove the setting and restart
-the server to go back to an isolated hooks configuration.
-
-Similarly, setting `T3CODE_ANTIGRAVITY_INHERIT_MCP=1` links the server user's
-`~/.gemini/config/mcp_config.json` into Antigravity profiles (replacing only an
-empty placeholder, never a customized profile file). Remove the setting and
-restart the server to return to isolated MCP configuration.
+Antigravity profiles keep each provider account's Google sign-in separate while
+inheriting the user's global `~/.gemini/AGENTS.md`, `GEMINI.md`, `skills`,
+`config/hooks.json`, and `config/mcp_config.json` automatically (preserving any
+non-empty profile-specific overrides). When global hooks or MCP servers are
+present, T3 automatically uses another provider for background text generation
+such as thread titles.
 
 Antigravity receives images and audio directly, and reads PDFs and text files as
 documents. Other attachments, including videos, are passed as a saved file path for

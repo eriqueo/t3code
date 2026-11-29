@@ -690,7 +690,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
   );
 
   it.effect.skipIf(!symlinksSupported)(
-    "inherits user hooks only when opted in and preserves a separate profile's hooks",
+    "links user hooks and MCP config unconditionally, replaces empty placeholders, and preserves custom profile files",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -698,62 +698,38 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         const root = yield* fs.makeTempDirectoryScoped();
         const userHome = path.join(root, "home");
         const profileDirectory = path.join(root, "profile");
-        const source = path.join(userHome, ".gemini", "config", "hooks.json");
-        const destination = path.join(profileDirectory, "config", "hooks.json");
-        yield* fs.makeDirectory(path.dirname(source), { recursive: true });
-        yield* fs.writeFileString(source, '{"user-hooks":{}}');
-
-        yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        expect(yield* fs.exists(destination)).toBe(false);
-        yield* prepareAntigravityProfile({ profileDirectory, userHome, inheritUserHooks: true });
-        expect(yield* fs.readLink(destination)).toBe(source);
-        yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        expect(yield* fs.exists(destination)).toBe(false);
-        yield* fs.writeFileString(destination, '{"profile-hooks":{}}');
-        const error = yield* Effect.flip(
-          prepareAntigravityProfile({ profileDirectory, userHome, inheritUserHooks: true }),
-        );
-        expect(error.message).toContain("inherited hooks");
-        expect(yield* fs.readFileString(destination)).toBe('{"profile-hooks":{}}');
-      }),
-  );
-
-  it.effect.skipIf(!symlinksSupported)(
-    "inherits user MCP config only when opted in, replaces empty placeholder, and preserves custom profile MCP",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped();
-        const userHome = path.join(root, "home");
-        const profileDirectory = path.join(root, "profile");
-        const source = path.join(userHome, ".gemini", "config", "mcp_config.json");
-        const destination = path.join(profileDirectory, "config", "mcp_config.json");
-        yield* fs.makeDirectory(path.dirname(source), { recursive: true });
+        const hooksSource = path.join(userHome, ".gemini", "config", "hooks.json");
+        const hooksDest = path.join(profileDirectory, "config", "hooks.json");
+        const mcpSource = path.join(userHome, ".gemini", "config", "mcp_config.json");
+        const mcpDest = path.join(profileDirectory, "config", "mcp_config.json");
+        yield* fs.makeDirectory(path.dirname(hooksSource), { recursive: true });
+        yield* fs.writeFileString(hooksSource, '{"user-hooks":{}}');
         yield* fs.writeFileString(
-          source,
+          mcpSource,
           '{"mcpServers":{"brain":{"url":"https://example.test/mcp"}}}',
         );
 
-        yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        expect(yield* fs.exists(destination)).toBe(false);
-
-        // Simulate Antigravity's empty 0-byte placeholder created before opt-in.
-        yield* fs.makeDirectory(path.dirname(destination), { recursive: true });
-        yield* fs.writeFileString(destination, "");
-
-        yield* prepareAntigravityProfile({ profileDirectory, userHome, inheritUserMcp: true });
-        expect(yield* fs.readLink(destination)).toBe(source);
+        // Simulate CLI 1.5's empty 0-byte mcp_config.json placeholder created before linking.
+        yield* fs.makeDirectory(path.dirname(mcpDest), { recursive: true });
+        yield* fs.writeFileString(mcpDest, "");
 
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
-        expect(yield* fs.exists(destination)).toBe(false);
+        expect(yield* fs.readLink(hooksDest)).toBe(hooksSource);
+        expect(yield* fs.readLink(mcpDest)).toBe(mcpSource);
 
-        yield* fs.writeFileString(destination, '{"mcpServers":{"custom":{}}}');
-        const error = yield* Effect.flip(
-          prepareAntigravityProfile({ profileDirectory, userHome, inheritUserMcp: true }),
-        );
-        expect(error.message).toContain("inherited MCP");
-        expect(yield* fs.readFileString(destination)).toBe('{"mcpServers":{"custom":{}}}');
+        // Removing the user file removes the stale symlink.
+        yield* fs.remove(hooksSource);
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.exists(hooksDest)).toBe(false);
+
+        // Non-empty profile-specific files are never overwritten.
+        yield* fs.writeFileString(hooksSource, '{"user-hooks":{}}');
+        yield* fs.writeFileString(hooksDest, '{"profile-hooks":{}}');
+        yield* fs.remove(mcpDest);
+        yield* fs.writeFileString(mcpDest, '{"mcpServers":{"custom":{}}}');
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.readFileString(hooksDest)).toBe('{"profile-hooks":{}}');
+        expect(yield* fs.readFileString(mcpDest)).toBe('{"mcpServers":{"custom":{}}}');
       }),
   );
 

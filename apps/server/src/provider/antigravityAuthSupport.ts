@@ -258,9 +258,11 @@ const antigravityUserConfigFiles = [
   ["AGENTS.md"],
   ["GEMINI.md"],
   ["config", "skills.json"],
+  ["config", "hooks.json"],
+  ["config", "mcp_config.json"],
 ] as const;
 
-/** Private GEMINI_HOME isolates credentials and MCP. Hooks require an explicit server opt-in. */
+/** Private GEMINI_HOME isolates Google sign-in credentials; user rules, skills, hooks and MCP inherit from ~/.gemini. */
 const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(function* (input: {
   readonly profileDirectory: string;
   readonly userHome: string;
@@ -300,11 +302,21 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
       const existing = yield* fs.readLink(link).pipe(
         Effect.map((value): string | undefined => path.resolve(path.dirname(link), value)),
         Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
-        // An empty folder is the harness's placeholder from a launch without the link.
-        // rmdir refuses a non-empty folder, so content added meanwhile is never deleted.
+        // An empty folder or 0-byte file (e.g. CLI 1.5's placeholder mcp_config.json)
+        // is a placeholder from a launch without the link; never delete non-empty content.
         Effect.catch((error) =>
           Effect.tryPromise({
-            try: () => NodeFSP.rmdir(link),
+            try: async () => {
+              if (type === "file") {
+                const stat = await NodeFSP.lstat(link);
+                if (stat.isFile() && stat.size === 0) {
+                  await NodeFSP.unlink(link);
+                  return;
+                }
+                throw error;
+              }
+              await NodeFSP.rmdir(link);
+            },
             catch: (cause) => new AntigravitySkillLinkError({ link, cause }),
           }).pipe(
             Effect.as(undefined),
@@ -331,103 +343,6 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
       ),
     );
   }
-});
-
-const reconcileAntigravityHooks = Effect.fn("reconcileAntigravityHooks")(function* (input: {
-  readonly profileDirectory: string;
-  readonly userHome: string;
-  readonly inheritUserHooks: boolean;
-}) {
-  const path = yield* Path.Path;
-  const source = path.join(input.userHome, ".gemini", "config", "hooks.json");
-  const destination = path.join(input.profileDirectory, "config", "hooks.json");
-  yield* Effect.tryPromise({
-    try: async () => {
-      const link = await NodeFSP.readlink(destination).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT" || error.code === "EINVAL") return undefined;
-        throw error;
-      });
-      if (!input.inheritUserHooks) {
-        if (link === source) {
-          await NodeFSP.unlink(destination).catch((error: NodeJS.ErrnoException) => {
-            if (error.code !== "ENOENT") throw error;
-          });
-        }
-        return;
-      }
-      if (!(await NodeFSP.stat(source)).isFile()) throw new Error("Expected a hooks.json file");
-      if (link === source) return;
-      await NodeFSP.mkdir(path.dirname(destination), { recursive: true });
-      await NodeFSP.symlink(source, destination, "file").catch(
-        async (error: NodeJS.ErrnoException) => {
-          if (error.code !== "EEXIST" || (await NodeFSP.readlink(destination)) !== source) {
-            throw error;
-          }
-        },
-      );
-    },
-    catch: (cause) =>
-      new AcpErrors.AcpTransportError({
-        detail:
-          "Could not configure Antigravity's inherited hooks. Check both profiles' hooks.json files.",
-        cause,
-      }),
-  });
-});
-
-const reconcileAntigravityMcp = Effect.fn("reconcileAntigravityMcp")(function* (input: {
-  readonly profileDirectory: string;
-  readonly userHome: string;
-  readonly inheritUserMcp: boolean;
-}) {
-  const path = yield* Path.Path;
-  const source = path.join(input.userHome, ".gemini", "config", "mcp_config.json");
-  const destination = path.join(input.profileDirectory, "config", "mcp_config.json");
-  yield* Effect.tryPromise({
-    try: async () => {
-      const link = await NodeFSP.readlink(destination).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT" || error.code === "EINVAL") return undefined;
-        throw error;
-      });
-      if (!input.inheritUserMcp) {
-        if (link === source) {
-          await NodeFSP.unlink(destination).catch((error: NodeJS.ErrnoException) => {
-            if (error.code !== "ENOENT") throw error;
-          });
-        }
-        return;
-      }
-      if (!(await NodeFSP.stat(source)).isFile()) {
-        throw new Error("Expected an mcp_config.json file");
-      }
-      if (link === source) return;
-      if (link === undefined) {
-        // Antigravity creates a 0-byte placeholder mcp_config.json on first run.
-        // Replace only an empty placeholder; never overwrite a customized profile file.
-        const existing = await NodeFSP.lstat(destination).catch((error: NodeJS.ErrnoException) => {
-          if (error.code === "ENOENT") return undefined;
-          throw error;
-        });
-        if (existing?.isFile() && existing.size === 0) {
-          await NodeFSP.unlink(destination);
-        }
-      }
-      await NodeFSP.mkdir(path.dirname(destination), { recursive: true });
-      await NodeFSP.symlink(source, destination, "file").catch(
-        async (error: NodeJS.ErrnoException) => {
-          if (error.code !== "EEXIST" || (await NodeFSP.readlink(destination)) !== source) {
-            throw error;
-          }
-        },
-      );
-    },
-    catch: (cause) =>
-      new AcpErrors.AcpTransportError({
-        detail:
-          "Could not configure Antigravity's inherited MCP servers. Check both profiles' mcp_config.json files.",
-        cause,
-      }),
-  });
 });
 
 const RuleCopiesJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
@@ -496,8 +411,6 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   readonly auth?: AntigravityAuthConfig;
   readonly userHome?: string;
   readonly tempDirectory?: string;
-  readonly inheritUserHooks?: boolean;
-  readonly inheritUserMcp?: boolean;
 }) {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
   const fs = yield* FileSystem.FileSystem;
@@ -637,16 +550,6 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
       ),
     );
   yield* linkAntigravityUserConfig({ profileDirectory: geminiHome, userHome, platform });
-  yield* reconcileAntigravityHooks({
-    profileDirectory: geminiHome,
-    userHome,
-    inheritUserHooks: input.inheritUserHooks ?? false,
-  });
-  yield* reconcileAntigravityMcp({
-    profileDirectory: geminiHome,
-    userHome,
-    inheritUserMcp: input.inheritUserMcp ?? false,
-  });
   if (platform === "win32") {
     yield* copyAntigravityUserConfigFiles({ profileDirectory: geminiHome, userHome });
   }
