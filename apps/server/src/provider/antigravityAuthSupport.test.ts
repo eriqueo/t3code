@@ -719,6 +719,45 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
   );
 
   it.effect.skipIf(!symlinksSupported)(
+    "inherits user MCP config only when opted in, replaces empty placeholder, and preserves custom profile MCP",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const userHome = path.join(root, "home");
+        const profileDirectory = path.join(root, "profile");
+        const source = path.join(userHome, ".gemini", "config", "mcp_config.json");
+        const destination = path.join(profileDirectory, "config", "mcp_config.json");
+        yield* fs.makeDirectory(path.dirname(source), { recursive: true });
+        yield* fs.writeFileString(
+          source,
+          '{"mcpServers":{"brain":{"url":"https://example.test/mcp"}}}',
+        );
+
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.exists(destination)).toBe(false);
+
+        // Simulate Antigravity's empty 0-byte placeholder created before opt-in.
+        yield* fs.makeDirectory(path.dirname(destination), { recursive: true });
+        yield* fs.writeFileString(destination, "");
+
+        yield* prepareAntigravityProfile({ profileDirectory, userHome, inheritUserMcp: true });
+        expect(yield* fs.readLink(destination)).toBe(source);
+
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.exists(destination)).toBe(false);
+
+        yield* fs.writeFileString(destination, '{"mcpServers":{"custom":{}}}');
+        const error = yield* Effect.flip(
+          prepareAntigravityProfile({ profileDirectory, userHome, inheritUserMcp: true }),
+        );
+        expect(error.message).toContain("inherited MCP");
+        expect(yield* fs.readFileString(destination)).toBe('{"mcpServers":{"custom":{}}}');
+      }),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
     "links the user's global rule files and never replaces the profile's own",
     () =>
       Effect.gen(function* () {

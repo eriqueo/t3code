@@ -161,6 +161,7 @@ export const AntigravityDriver: ProviderDriver<
     const authConfigIssue = antigravityAuthConfigIssue(auth);
     const serverEnvironment = yield* HostProcess.Environment;
     const inheritUserHooks = serverEnvironment.T3CODE_ANTIGRAVITY_INHERIT_HOOKS === "1";
+    const inheritUserMcp = serverEnvironment.T3CODE_ANTIGRAVITY_INHERIT_MCP === "1";
     const processEnvironment = yield* mergeProviderInstanceEnvironment(environment);
     const userHome = resolveAntigravityUserHome(
       yield* HostProcess.Platform,
@@ -258,6 +259,7 @@ export const AntigravityDriver: ProviderDriver<
         userHome,
         tempDirectory: directories.runtimeTemp,
         inheritUserHooks,
+        inheritUserMcp,
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),

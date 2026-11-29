@@ -114,6 +114,11 @@ own sign-in. Antigravity instances using these hooks are unavailable for T3's
 background text generation, such as titles. Remove the setting and restart
 the server to go back to an isolated hooks configuration.
 
+Similarly, setting `T3CODE_ANTIGRAVITY_INHERIT_MCP=1` links the server user's
+`~/.gemini/config/mcp_config.json` into Antigravity profiles (replacing only an
+empty placeholder, never a customized profile file). Remove the setting and
+restart the server to return to isolated MCP configuration.
+
 Antigravity receives images and audio directly, and reads PDFs and text files as
 documents. Other attachments, including videos, are passed as a saved file path for
 the agent to inspect with its tools.

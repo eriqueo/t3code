@@ -375,6 +375,61 @@ const reconcileAntigravityHooks = Effect.fn("reconcileAntigravityHooks")(functio
   });
 });
 
+const reconcileAntigravityMcp = Effect.fn("reconcileAntigravityMcp")(function* (input: {
+  readonly profileDirectory: string;
+  readonly userHome: string;
+  readonly inheritUserMcp: boolean;
+}) {
+  const path = yield* Path.Path;
+  const source = path.join(input.userHome, ".gemini", "config", "mcp_config.json");
+  const destination = path.join(input.profileDirectory, "config", "mcp_config.json");
+  yield* Effect.tryPromise({
+    try: async () => {
+      const link = await NodeFSP.readlink(destination).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT" || error.code === "EINVAL") return undefined;
+        throw error;
+      });
+      if (!input.inheritUserMcp) {
+        if (link === source) {
+          await NodeFSP.unlink(destination).catch((error: NodeJS.ErrnoException) => {
+            if (error.code !== "ENOENT") throw error;
+          });
+        }
+        return;
+      }
+      if (!(await NodeFSP.stat(source)).isFile()) {
+        throw new Error("Expected an mcp_config.json file");
+      }
+      if (link === source) return;
+      if (link === undefined) {
+        // Antigravity creates a 0-byte placeholder mcp_config.json on first run.
+        // Replace only an empty placeholder; never overwrite a customized profile file.
+        const existing = await NodeFSP.lstat(destination).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return undefined;
+          throw error;
+        });
+        if (existing?.isFile() && existing.size === 0) {
+          await NodeFSP.unlink(destination);
+        }
+      }
+      await NodeFSP.mkdir(path.dirname(destination), { recursive: true });
+      await NodeFSP.symlink(source, destination, "file").catch(
+        async (error: NodeJS.ErrnoException) => {
+          if (error.code !== "EEXIST" || (await NodeFSP.readlink(destination)) !== source) {
+            throw error;
+          }
+        },
+      );
+    },
+    catch: (cause) =>
+      new AcpErrors.AcpTransportError({
+        detail:
+          "Could not configure Antigravity's inherited MCP servers. Check both profiles' mcp_config.json files.",
+        cause,
+      }),
+  });
+});
+
 const RuleCopiesJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const decodeRuleCopies = Schema.decodeUnknownOption(RuleCopiesJson);
 const encodeRuleCopies = Schema.encodeSync(RuleCopiesJson);
@@ -442,6 +497,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   readonly userHome?: string;
   readonly tempDirectory?: string;
   readonly inheritUserHooks?: boolean;
+  readonly inheritUserMcp?: boolean;
 }) {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
   const fs = yield* FileSystem.FileSystem;
@@ -585,6 +641,11 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     profileDirectory: geminiHome,
     userHome,
     inheritUserHooks: input.inheritUserHooks ?? false,
+  });
+  yield* reconcileAntigravityMcp({
+    profileDirectory: geminiHome,
+    userHome,
+    inheritUserMcp: input.inheritUserMcp ?? false,
   });
   if (platform === "win32") {
     yield* copyAntigravityUserConfigFiles({ profileDirectory: geminiHome, userHome });
