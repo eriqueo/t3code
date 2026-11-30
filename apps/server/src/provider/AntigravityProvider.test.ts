@@ -27,7 +27,11 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderHostLive from "./ProviderHostLive.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import type { ServerProvider } from "@t3tools/contracts";
+import type {
+  ServerProvider,
+  ServerProviderModel,
+  ServerProviderUsageLimits,
+} from "@t3tools/contracts";
 import {
   buildAntigravityModelsFromSession,
   makeAntigravityProvider,
@@ -140,6 +144,9 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly enabled?: boolean;
     readonly safe?: boolean;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
+    readonly readUsageLimits?: (
+      models: ReadonlyArray<ServerProviderModel>,
+    ) => Effect.Effect<ServerProviderUsageLimits>;
   } = {},
 ) {
   const savedRuntimeModes = yield* Ref.make<ReadonlyArray<ReadonlyArray<RuntimeMode>>>([]);
@@ -159,6 +166,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
         : {}),
       rememberRuntimeModes: (modes) => Ref.update(savedRuntimeModes, (saved) => [...saved, modes]),
+      ...(options.readUsageLimits ? { readUsageLimits: options.readUsageLimits } : {}),
       probe: Ref.update(probeCalls, (count) => count + 1).pipe(
         Effect.andThen(Ref.get(probe)),
         Effect.flatten,
@@ -413,6 +421,28 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         });
         expect(yield* Ref.get(harness.probeCalls)).toBe(1);
       }
+    }),
+  );
+
+  it.effect("reads quota before a session confirms sign-in, and stops after sign-out", () =>
+    Effect.gen(function* () {
+      const reads = yield* Ref.make(0);
+      const limits = {
+        checkedAt: "2026-11-29T00:00:00.000Z",
+        windows: [{ id: "gemini-5h", kind: "session", label: "Session · Gemini", usedPercent: 22 }],
+      } satisfies ServerProviderUsageLimits;
+      const harness = yield* makeHarness({
+        readUsageLimits: () => Ref.update(reads, (count) => count + 1).pipe(Effect.as(limits)),
+      });
+      yield* harness.initialize;
+      // After a restart the account is unchecked until a session runs.
+      const restarted = yield* harness.provider.snapshot.refresh;
+      expect(restarted.auth.status).toBe("unknown");
+      expect(restarted.usageLimits).toEqual(limits);
+      yield* harness.provider.onSignedOut;
+      const before = yield* Ref.get(reads);
+      yield* harness.provider.snapshot.refresh;
+      expect(yield* Ref.get(reads)).toBe(before);
     }),
   );
 

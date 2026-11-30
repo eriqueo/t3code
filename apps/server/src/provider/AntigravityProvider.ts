@@ -395,11 +395,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     checkProvider: readUsageLimits
       ? checkProvider().pipe(
           Effect.filterOrElse(
+            // Sign-in stays unchecked after a restart until a session runs; the report itself
+            // fails on a missing or expired token, so only a known sign-out skips it.
             (snapshot) =>
               !(
                 snapshot.enabled &&
-                snapshot.status === "ready" &&
-                snapshot.auth.status === "authenticated"
+                snapshot.installed &&
+                snapshot.status !== "error" &&
+                snapshot.auth.status !== "unauthenticated"
               ),
             (snapshot) =>
               readUsageLimits(snapshot.models).pipe(
