@@ -9,6 +9,7 @@ import {
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import * as Option from "effect/Option";
+import * as Equal from "effect/Equal";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, useMessages } from "gt-react";
 
@@ -24,6 +25,26 @@ export interface TrackerRead<A> {
 }
 
 const EMPTY_READ = Atom.make(AsyncResult.initial<never, never>());
+
+type SidebarPortfolio = Pick<TrackerPortfolio, "domains" | "works">;
+
+const sidebarPortfolioAtom = Atom.family((environmentId: EnvironmentId | null) =>
+  Atom.make((get): SidebarPortfolio | null => {
+    if (environmentId === null) return null;
+    const portfolio = AsyncResult.getOrElse(
+      get(serverEnvironment.trackerPortfolio({ environmentId, input: {} })),
+      () => null,
+    );
+    if (!portfolio) return null;
+    const next = { domains: portfolio.domains, works: portfolio.works };
+    const previous = Option.getOrNull(get.self<SidebarPortfolio | null>());
+    return previous && Equal.equals(previous, next) ? previous : next;
+  }),
+);
+
+export function useSidebarPortfolio(environmentId: EnvironmentId | null) {
+  return useAtomValue(sidebarPortfolioAtom(environmentId));
+}
 
 function toRead<A>(
   result: AsyncResult.AsyncResult<A, unknown>,
@@ -101,7 +122,7 @@ export function useTrackerLinkedWorkTitle(
 }
 
 /** What the sidebar groups and labels a conversation by. */
-type ThreadRecord = Pick<TrackerThreadRecord, "domain" | "domainLabel" | "subdomain">;
+type ThreadRecord = Pick<TrackerThreadRecord, "domain" | "domainLabel" | "subdomain" | "workId">;
 
 const sameRecords = (
   left: ReadonlyMap<string, ThreadRecord>,
@@ -112,6 +133,7 @@ const sameRecords = (
     const other = left.get(key);
     return (
       other !== undefined &&
+      other.workId === record.workId &&
       other.domain === record.domain &&
       other.domainLabel === record.domainLabel &&
       other.subdomain === record.subdomain
@@ -145,6 +167,7 @@ const threadRecordsAtom = Atom.family((key: string) =>
       answered = true;
       for (const entry of portfolio.threads) {
         next.set(scopedThreadKey(scopeThreadRef(environmentId, ThreadId.make(entry.threadId))), {
+          workId: entry.workId,
           domain: entry.domain,
           domainLabel: entry.domainLabel,
           subdomain: entry.subdomain,

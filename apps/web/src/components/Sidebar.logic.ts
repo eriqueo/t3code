@@ -19,6 +19,8 @@ import {
 } from "@t3tools/client-runtime/state/thread-search";
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
 import {
+  type TrackerPortfolio,
+  type TrackerWorkSummary,
   type ContextMenuItem,
   type EnvironmentId,
   type ResolvedKeybindingsConfig,
@@ -1145,6 +1147,7 @@ export function groupSidebarThreadsByProject<
 
 /** The tracker record a sidebar thread owns, as the boring sidebar groups and labels it. */
 export interface SidebarTrackerRecord {
+  readonly workId?: string;
   readonly domain: string;
   readonly domainLabel: string;
   readonly subdomain: string | null;
@@ -1193,6 +1196,92 @@ export function groupSidebarThreadsByDomain<TThread>(
     groups.push({ domain: null, label: resolve(msg("Not tracked")), threads: untracked });
   }
   return groups;
+}
+
+export interface TrackerSidebarBranch<T> {
+  domain: string | null;
+  label: string;
+  subdomain: string | null;
+  threads: T[];
+  works: TrackerWorkSummary[];
+}
+
+export function trackerSidebarBranches<T>(
+  threads: readonly T[],
+  recordOf: (thread: T) => SidebarTrackerRecord | null,
+  portfolio: Pick<TrackerPortfolio, "domains" | "works"> | null,
+  preferredOrder: readonly string[],
+  needsYou: boolean,
+  resolve: MessageResolver = m,
+) {
+  const groups = new Map<string | null, Map<string | null, TrackerSidebarBranch<T>>>();
+  const ensure = (
+    domain: string | null,
+    domainLabel: string,
+    sub: string | null,
+    subLabel: string,
+  ) => {
+    let branches = groups.get(domain);
+    if (!branches) {
+      branches = new Map();
+      groups.set(domain, branches);
+      branches.set(null, { domain, label: domainLabel, subdomain: null, threads: [], works: [] });
+    }
+    let branch = branches.get(sub);
+    if (!branch) {
+      branch = { domain, label: subLabel, subdomain: sub, threads: [], works: [] };
+      branches.set(sub, branch);
+    }
+    return branch;
+  };
+  const byWork = new Map(
+    threads.flatMap((thread) => {
+      const id = recordOf(thread)?.workId;
+      return id ? [[id, thread] as const] : [];
+    }),
+  );
+  const placed = new Set<T>();
+  const works = new Map(portfolio?.works.map((work) => [work.id, work]));
+  for (const domain of portfolio?.domains ?? []) {
+    const classified = new Set<string>();
+    const place = (id: string, sub: string | null, label: string) => {
+      if (classified.has(id)) return;
+      classified.add(id);
+      const work = works.get(id);
+      if (!work || work.status === "parked") return;
+      const thread = byWork.get(id);
+      if (thread !== undefined) placed.add(thread);
+      if (needsYou && !work.waitingOnYou) return;
+      const branch = ensure(domain.id, domain.label, sub, label);
+      if (thread === undefined || needsYou) branch.works.push(work);
+      else branch.threads.push(thread);
+    };
+    for (const sub of domain.subdomains ?? []) {
+      for (const id of sub.workIds) place(id, sub.id, sub.label);
+    }
+    for (const id of domain.workIds) {
+      const thread = byWork.get(id);
+      const sub = thread === undefined ? null : (recordOf(thread)?.subdomain ?? null);
+      place(id, sub, sub ?? "");
+    }
+  }
+  if (!needsYou) {
+    for (const group of groupSidebarThreadsByDomain(
+      threads.filter((t) => !placed.has(t)),
+      recordOf,
+      resolve,
+    )) {
+      for (const thread of group.threads) {
+        const sub = recordOf(thread)?.subdomain ?? null;
+        ensure(group.domain, group.label, sub, sub ?? "").threads.push(thread);
+      }
+    }
+  }
+  return orderItemsByPreferredIds({
+    items: [...groups.values()],
+    preferredIds: preferredOrder,
+    getId: (branches) => branches.get(null)!.domain ?? "",
+  }).flatMap((branches) => [...branches.values()]);
 }
 
 /**

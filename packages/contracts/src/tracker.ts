@@ -34,6 +34,15 @@ export const TrackerDomain = Schema.Struct({
   count: Schema.Number,
   needYou: Schema.Number,
   workIds: Schema.Array(Schema.String),
+  subdomains: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.NullOr(Schema.String),
+        label: Schema.String,
+        workIds: Schema.Array(Schema.String),
+      }),
+    ),
+  ),
 });
 export type TrackerDomain = typeof TrackerDomain.Type;
 

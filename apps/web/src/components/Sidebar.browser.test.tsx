@@ -32,7 +32,7 @@ import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/en
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
-import { useTrackerThreadRecords } from "../state/tracker";
+import { useSidebarPortfolio, useTrackerThreadRecords } from "../state/tracker";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { readLocalApi } from "../localApi";
 import type { Project } from "../types";
@@ -587,6 +587,8 @@ describe("sidebar tracker domains", () => {
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
     stack.defer(() => vi.mocked(useTrackerThreadRecords).mockReset());
+    stack.defer(() => vi.mocked(useSidebarPortfolio).mockReset());
+    vi.mocked(useSidebarPortfolio).mockReturnValue(null);
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
     const nixos = project("nixos-folder");
     const datax = project("datax-folder");
@@ -611,9 +613,18 @@ describe("sidebar tracker domains", () => {
     const key = (id: string) =>
       scopedThreadKey(scopeThreadRef(EnvironmentId.make("local"), ThreadId.make(id)));
     const records = new Map([
-      [key("Codebase audit"), { domain: "infra", domainLabel: "Infra", subdomain: null }],
-      [key("Drive sync"), { domain: "datax", domainLabel: "DataX", subdomain: "integrations" }],
-      [key("Refinery"), { domain: "infra", domainLabel: "Infra", subdomain: "agents" }],
+      [
+        key("Codebase audit"),
+        { workId: "audit", domain: "infra", domainLabel: "Infra", subdomain: null },
+      ],
+      [
+        key("Drive sync"),
+        { workId: "drive", domain: "datax", domainLabel: "DataX", subdomain: "integrations" },
+      ],
+      [
+        key("Refinery"),
+        { workId: "refinery", domain: "infra", domainLabel: "Infra", subdomain: "agents" },
+      ],
     ]);
     vi.mocked(useTrackerThreadRecords).mockReturnValue(records);
 
@@ -633,9 +644,56 @@ describe("sidebar tracker domains", () => {
     expect(texts('[data-testid="sidebar-project-folder"]')).toEqual([]);
     const row = (title: string) =>
       screen.container.querySelector(`[data-thread-item="${key(title)}"]`)?.textContent ?? "";
-    expect(row("Drive sync")).toContain("integrations");
+    expect(texts('[data-testid="sidebar-subdomain-folder"]')).toContain("integrations");
+    expect(row("Drive sync")).not.toContain("integrations");
     expect(row("Refinery")).toContain("infra·agents");
     expect(row("Refinery")).not.toContain("nixos-folder");
+
+    vi.mocked(useSidebarPortfolio).mockReturnValue({
+      domains: [
+        {
+          id: "datax",
+          label: "DataX",
+          colour: null,
+          count: 1,
+          needYou: 0,
+          workIds: ["repairs"],
+          subdomains: [{ id: "maintenance", label: "Maintenance", workIds: ["repairs"] }],
+        },
+      ],
+      works: [
+        {
+          id: "repairs",
+          title: "V3 repairs",
+          goal: "",
+          status: "active",
+          domain: "datax",
+          state: "ok",
+          waitingOnYou: false,
+          overdue: false,
+          openCards: 0,
+          lastWork: null,
+          progress: { done: 0, total: 1 },
+        },
+      ],
+    });
+    await screen.rerender(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await expect.element(screen.getByRole("button", { name: "Maintenance" })).toBeVisible();
+    expect(
+      screen.container
+        .querySelector('[data-sidebar-row="work:repairs"]')
+        ?.getAttribute("data-sidebar-parent"),
+    ).toBe("domain:datax/maintenance");
+    const moveUp = screen
+      .getByRole("button", { name: "Move Infra up" })
+      .element() as HTMLButtonElement;
+    await act(() => moveUp.click());
+    expect(getClientSettings().sidebarDomainOrder).toEqual(["infra", "datax"]);
+    await expect.poll(() => texts('[data-testid="sidebar-domain-folder"]')[0]).toBe("Infra");
 
     vi.mocked(useTrackerThreadRecords).mockReturnValue(null);
     await screen.rerender(

@@ -1,7 +1,7 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ContextMenuSource } from "@t3tools/contracts";
-import { ChevronDownIcon, SquarePenIcon } from "lucide-react";
+import { ArrowUpIcon, ArrowDownIcon, ChevronDownIcon, SquarePenIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo } from "react";
 
@@ -66,20 +66,43 @@ export const SidebarDomainFolderHeader = memo(function SidebarDomainFolderHeader
   label: string;
   collapsed: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
-  onToggle: (domain: string | null) => void;
+  rowId: string;
+  parentRow: string | null;
+  subdomain: string | null;
+  moveUp?: (() => void) | undefined;
+  moveDown?: (() => void) | undefined;
+  onToggle: () => void;
 }) {
-  const { domain, collapsed, hiddenThreads } = props;
+  const { collapsed, hiddenThreads } = props;
+  const gt = useGT();
   const dot = useHiddenThreadsDot(collapsed, hiddenThreads);
   return (
-    <li data-testid="sidebar-domain-folder" className="relative mt-2 list-none first:mt-0">
+    <li
+      data-testid={props.subdomain ? "sidebar-subdomain-folder" : "sidebar-domain-folder"}
+      className={cn(
+        "group/domain relative flex list-none items-center",
+        props.subdomain ? "ms-2 border-s border-sidebar-border" : "mt-2 first:mt-0",
+      )}
+    >
       <button
         type="button"
-        data-sidebar-row={sidebarDomainRowId(domain)}
+        data-sidebar-row={props.rowId}
+        data-sidebar-parent={props.parentRow ?? undefined}
         aria-expanded={!collapsed}
-        onClick={() => props.onToggle(domain)}
-        className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        onClick={props.onToggle}
+        className={cn(
+          "flex w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          props.subdomain ? "h-6 pointer-coarse:min-h-11" : "h-8",
+        )}
       >
-        <span className="min-w-0 flex-1 truncate text-xs font-medium tracking-wide text-sidebar-muted-foreground uppercase">
+        <span
+          className={cn(
+            "min-w-0 flex-1 truncate",
+            props.subdomain
+              ? "text-2xs font-normal text-sidebar-muted-foreground"
+              : "text-sm font-semibold tracking-wide text-sidebar-foreground uppercase",
+          )}
+        >
           {props.label}
         </span>
         {dot ? (
@@ -100,6 +123,28 @@ export const SidebarDomainFolderHeader = memo(function SidebarDomainFolderHeader
           )}
         />
       </button>
+      {(props.moveUp || props.moveDown) && (
+        <span className="flex opacity-60 sm:opacity-0 sm:group-hover/domain:opacity-100 sm:group-focus-within/domain:opacity-100">
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            disabled={!props.moveUp}
+            onClick={props.moveUp}
+            aria-label={gt("Move {domain} up", { domain: props.label })}
+          >
+            <ArrowUpIcon />
+          </Button>
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            disabled={!props.moveDown}
+            onClick={props.moveDown}
+            aria-label={gt("Move {domain} down", { domain: props.label })}
+          >
+            <ArrowDownIcon />
+          </Button>
+        </span>
+      )}
     </li>
   );
 });

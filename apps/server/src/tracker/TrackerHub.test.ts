@@ -95,6 +95,7 @@ describe("TrackerHub", () => {
               count: 2,
               needYou: 1,
               projects: ["a", "done"],
+              subdomains: [{ id: "development", label: "Development", projects: ["a", "done"] }],
             },
           ],
           projects: {
@@ -131,6 +132,9 @@ describe("TrackerHub", () => {
       ],
     );
     assert.deepStrictEqual(portfolio.domains[0]?.workIds, ["a"]);
+    assert.deepStrictEqual(portfolio.domains[0]?.subdomains, [
+      { id: "development", label: "Development", workIds: ["a"] },
+    ]);
     assert.deepStrictEqual(portfolio.links, [{ workId: "a", threadId: "thread-1" }]);
     assert.strictEqual(portfolio.attention[0]?.workId, "a");
   });

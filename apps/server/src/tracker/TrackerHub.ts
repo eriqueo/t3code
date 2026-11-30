@@ -138,6 +138,15 @@ export const portfolioFromHub = (
         colour: textOrNull(group.colour),
         count: count(group.count),
         needYou: count(group.needYou),
+        subdomains: list(group.subdomains)
+          .map(record)
+          .map((sub) => ({
+            id: textOrNull(sub.id),
+            label: text(sub.label),
+            workIds: list(sub.projects)
+              .map(text)
+              .filter((id) => shown.has(id)),
+          })),
         workIds: list(group.projects)
           .map(text)
           .filter((id) => shown.has(id)),
