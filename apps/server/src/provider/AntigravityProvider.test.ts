@@ -439,7 +439,10 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       const restarted = yield* harness.provider.snapshot.refresh;
       expect(restarted.auth.status).toBe("unknown");
       expect(restarted.usageLimits).toEqual(limits);
+      // server.refreshProviders reads snapshot.getSnapshot after refresh; usageLimits must survive.
+      expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual(limits);
       yield* harness.provider.onSignedOut;
+      expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
       const before = yield* Ref.get(reads);
       yield* harness.provider.snapshot.refresh;
       expect(yield* Ref.get(reads)).toBe(before);

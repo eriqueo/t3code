@@ -582,11 +582,19 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     defaultModelSlug = undefined;
   });
 
+  const currentSnapshot = Effect.all([getSnapshot, managed.getSnapshot]).pipe(
+    Effect.map(([draft, current]) =>
+      draft.auth.status === "unauthenticated" || current.usageLimits === undefined
+        ? draft
+        : { ...draft, usageLimits: current.usageLimits },
+    ),
+  );
+
   const snapshotForCwd = Effect.fn("AntigravityProvider.snapshotForCwd")(function* (
     cwd: string,
     skills?: ServerProvider["skills"],
   ) {
-    const snapshot = yield* getSnapshot;
+    const snapshot = yield* currentSnapshot;
     const workspace = snapshot.workspaceSnapshots?.find((entry) => entry.cwd === cwd);
     if (skills) {
       discoveredSkills.set(cwd, skills);
@@ -614,7 +622,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   });
 
   return {
-    snapshot: { ...managed, getSnapshot },
+    snapshot: { ...managed, getSnapshot: currentSnapshot },
     onSessionStarted,
     onConfigOptionsUpdated,
     onAvailableCommands,
