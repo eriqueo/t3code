@@ -189,6 +189,13 @@ interface AntigravityProviderState {
   readonly authRevision: number;
 }
 
+export type AntigravityUsageRead =
+  | ServerProviderUsageLimits
+  | {
+      readonly email?: string | undefined;
+      readonly usageLimits: ServerProviderUsageLimits;
+    };
+
 interface AntigravityProviderOptions {
   readonly environment?: NodeJS.ProcessEnv;
   readonly stampIdentity: (snapshot: ServerProviderDraft) => Effect.Effect<ServerProvider>;
@@ -205,7 +212,7 @@ interface AntigravityProviderOptions {
   /** Reads the signed-in account's quota; the models scope each bar to its group. */
   readonly readUsageLimits?: (
     models: ReadonlyArray<ServerProviderModel>,
-  ) => Effect.Effect<ServerProviderUsageLimits>;
+  ) => Effect.Effect<AntigravityUsageRead>;
 }
 
 const RUNTIME_MODES_WITHOUT_AUTO = [
@@ -386,6 +393,21 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       packageName: null,
     });
   const readUsageLimits = options.readUsageLimits;
+  const normalizeUsageRead = (
+    result: AntigravityUsageRead,
+  ): { readonly email?: string | undefined; readonly usageLimits: ServerProviderUsageLimits } =>
+    "usageLimits" in result ? result : { usageLimits: result };
+  const recordAuthEmail = (email: string | undefined) =>
+    !email
+      ? Effect.void
+      : SubscriptionRef.updateSome(metadata, (state) =>
+          state.draft.auth.status === "unauthenticated" || state.draft.auth.email === email
+            ? Option.none()
+            : Option.some({
+                ...state,
+                draft: { ...state.draft, auth: { ...state.draft.auth, email } },
+              }),
+        );
   const managed = yield* makeManagedServerProvider({
     resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
     getSettings: Effect.succeed(settings),
@@ -406,7 +428,15 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
               ),
             (snapshot) =>
               readUsageLimits(snapshot.models).pipe(
-                Effect.map((usageLimits) => ({ ...snapshot, usageLimits })),
+                Effect.map(normalizeUsageRead),
+                Effect.tap(({ email }) => recordAuthEmail(email)),
+                Effect.map(({ email, usageLimits }) => ({
+                  ...snapshot,
+                  ...(email && snapshot.auth.status !== "unauthenticated"
+                    ? { auth: { ...snapshot.auth, email } }
+                    : {}),
+                  usageLimits,
+                })),
               ),
           ),
         )
@@ -415,6 +445,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       ? {
           checkUsageLimits: getSnapshot.pipe(
             Effect.flatMap((snapshot) => readUsageLimits(snapshot.models)),
+            Effect.map(normalizeUsageRead),
+            Effect.tap(({ email }) => recordAuthEmail(email)),
+            Effect.map(({ usageLimits }) => usageLimits),
           ),
         }
       : {}),
@@ -461,6 +494,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           status: "ready",
           version: started.initializeResult.agentInfo?.version || draft.version,
           auth: {
+            ...(draft.auth.email ? { email: draft.auth.email } : {}),
             status: "authenticated",
             type: options.auth?.type ?? "oauth-personal",
             label: options.auth?.label ?? "Google account",

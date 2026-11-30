@@ -1,3 +1,4 @@
+import * as NodeCrypto from "node:crypto";
 import type {
   ServerProviderModel,
   ServerProviderUsageLimits,
@@ -101,6 +102,46 @@ export function antigravityUsageToLimits(
   return makeUsageLimits({ checkedAt, windows });
 }
 
+export function parseAntigravityOAuthTokenIdentity(raw: string): {
+  readonly email?: string;
+  readonly credentialFingerprint?: string;
+} {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return {};
+    const record = parsed as {
+      readonly id_token_email?: unknown;
+      readonly token?: { readonly refresh_token?: unknown; readonly access_token?: unknown };
+    };
+    const email =
+      typeof record.id_token_email === "string" && record.id_token_email.trim().length > 0
+        ? record.id_token_email.trim()
+        : undefined;
+    const tokenSecret =
+      typeof record.token?.refresh_token === "string" &&
+      record.token.refresh_token.trim().length > 0
+        ? record.token.refresh_token.trim()
+        : typeof record.token?.access_token === "string" &&
+            record.token.access_token.trim().length > 0
+          ? record.token.access_token.trim()
+          : undefined;
+    const identityKey = email
+      ? `email:${email.toLowerCase()}`
+      : tokenSecret
+        ? `token:${tokenSecret}`
+        : undefined;
+    const credentialFingerprint = identityKey
+      ? NodeCrypto.createHash("sha256").update(identityKey).digest("hex")
+      : undefined;
+    return {
+      ...(email ? { email } : {}),
+      ...(credentialFingerprint ? { credentialFingerprint } : {}),
+    };
+  } catch {
+    return {};
+  }
+}
+
 /**
  * Runs agy's own quota report against a throwaway home that holds only a copy of T3's sign-in.
  * Forcing file token storage keeps agy off the OS keyring, which can hold another account, and the
@@ -119,8 +160,12 @@ export const readAntigravityUsageLimits = Effect.fn("readAntigravityUsageLimits"
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  let tokenEmail: string | undefined;
   return yield* Effect.gen(function* () {
     const executablePath = yield* input.executablePath;
+    const tokenRaw = yield* fs.readFileString(input.tokenPath);
+    const identity = parseAntigravityOAuthTokenIdentity(tokenRaw);
+    tokenEmail = identity.email;
     yield* fs.makeDirectory(input.tempDirectory, { recursive: true });
     const home = yield* fs.makeTempDirectoryScoped({
       directory: input.tempDirectory,
@@ -128,7 +173,7 @@ export const readAntigravityUsageLimits = Effect.fn("readAntigravityUsageLimits"
     });
     const appData = path.join(home, ".gemini", "antigravity-cli");
     yield* fs.makeDirectory(appData, { recursive: true });
-    yield* fs.copyFile(input.tokenPath, path.join(appData, "antigravity-oauth-token"));
+    yield* fs.writeFileString(path.join(appData, "antigravity-oauth-token"), tokenRaw);
     const child = yield* spawner.spawn(
       ChildProcess.make(executablePath, ["-p", "/usage", "--output-format", "json"], {
         cwd: home,
@@ -158,17 +203,24 @@ export const readAntigravityUsageLimits = Effect.fn("readAntigravityUsageLimits"
     if (output.status !== "SUCCESS" || output.command?.name !== "usage") {
       return yield* Effect.fail("agy /usage did not succeed");
     }
-    return antigravityUsageToLimits(output.command.data.groups, input.models, checkedAt);
+    const limits = antigravityUsageToLimits(output.command.data.groups, input.models, checkedAt);
+    return {
+      ...(identity.email ? { email: identity.email } : {}),
+      usageLimits: identity.credentialFingerprint
+        ? { ...limits, credentialFingerprint: identity.credentialFingerprint }
+        : limits,
+    };
   }).pipe(
     Effect.scoped,
     // A signed-out token makes agy wait about a minute for a pasted code.
     Effect.timeout("30 seconds"),
-    Effect.orElseSucceed(() =>
-      makeUnavailableUsageLimits({
+    Effect.orElseSucceed(() => ({
+      ...(tokenEmail ? { email: tokenEmail } : {}),
+      usageLimits: makeUnavailableUsageLimits({
         checkedAt,
         reason: "probeFailed",
         message: "Antigravity could not read usage limits.",
       }),
-    ),
+    })),
   );
 });

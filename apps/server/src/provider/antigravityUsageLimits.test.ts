@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { antigravityUsageToLimits } from "./antigravityUsageLimits.ts";
+import {
+  antigravityUsageToLimits,
+  parseAntigravityOAuthTokenIdentity,
+} from "./antigravityUsageLimits.ts";
 
 const checkedAt = "2026-11-29T17:50:00.000Z";
 
@@ -74,5 +77,29 @@ describe("antigravityUsageToLimits", () => {
         },
       ],
     });
+  });
+
+  it("extracts email and stable credentialFingerprint so linked machines share one account row", () => {
+    const laptop = parseAntigravityOAuthTokenIdentity(
+      JSON.stringify({
+        id_token_email: " Eric@Example.com ",
+        token: { refresh_token: "laptop-refresh" },
+      }),
+    );
+    const work = parseAntigravityOAuthTokenIdentity(
+      JSON.stringify({
+        id_token_email: "eric@example.com",
+        token: { refresh_token: "work-refresh" },
+      }),
+    );
+    expect(laptop.email).toBe("Eric@Example.com");
+    expect(laptop.credentialFingerprint).toMatch(/^[0-9a-f]{64}$/);
+    expect(laptop.credentialFingerprint).toBe(work.credentialFingerprint);
+
+    const tokenOnly = parseAntigravityOAuthTokenIdentity(
+      JSON.stringify({ token: { refresh_token: "same-token" } }),
+    );
+    expect(tokenOnly.email).toBeUndefined();
+    expect(tokenOnly.credentialFingerprint).toMatch(/^[0-9a-f]{64}$/);
   });
 });

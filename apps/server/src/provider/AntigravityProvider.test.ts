@@ -33,6 +33,7 @@ import type {
   ServerProviderUsageLimits,
 } from "@t3tools/contracts";
 import {
+  type AntigravityUsageRead,
   buildAntigravityModelsFromSession,
   makeAntigravityProvider,
 } from "./AntigravityProvider.ts";
@@ -146,7 +147,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
     readonly readUsageLimits?: (
       models: ReadonlyArray<ServerProviderModel>,
-    ) => Effect.Effect<ServerProviderUsageLimits>;
+    ) => Effect.Effect<AntigravityUsageRead>;
   } = {},
 ) {
   const savedRuntimeModes = yield* Ref.make<ReadonlyArray<ReadonlyArray<RuntimeMode>>>([]);
@@ -432,17 +433,26 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         windows: [{ id: "gemini-5h", kind: "session", label: "Session · Gemini", usedPercent: 22 }],
       } satisfies ServerProviderUsageLimits;
       const harness = yield* makeHarness({
-        readUsageLimits: () => Ref.update(reads, (count) => count + 1).pipe(Effect.as(limits)),
+        readUsageLimits: () =>
+          Ref.update(reads, (count) => count + 1).pipe(
+            Effect.as({ email: "dev@example.com", usageLimits: limits }),
+          ),
       });
       yield* harness.initialize;
       // After a restart the account is unchecked until a session runs.
       const restarted = yield* harness.provider.snapshot.refresh;
       expect(restarted.auth.status).toBe("unknown");
+      expect(restarted.auth.email).toBe("dev@example.com");
       expect(restarted.usageLimits).toEqual(limits);
-      // server.refreshProviders reads snapshot.getSnapshot after refresh; usageLimits must survive.
-      expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual(limits);
+      // server.refreshProviders reads snapshot.getSnapshot after refresh; usageLimits and email must survive.
+      expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
+        auth: { email: "dev@example.com" },
+        usageLimits: limits,
+      });
       yield* harness.provider.onSignedOut;
-      expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+      const signedOut = yield* harness.provider.snapshot.getSnapshot;
+      expect(signedOut.auth.email).toBeUndefined();
+      expect(signedOut.usageLimits).toBeUndefined();
       const before = yield* Ref.get(reads);
       yield* harness.provider.snapshot.refresh;
       expect(yield* Ref.get(reads)).toBe(before);
