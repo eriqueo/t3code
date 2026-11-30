@@ -5,6 +5,7 @@ import {
   ProviderSetupError,
   RuntimeMode,
   settingsSecretLiteral,
+  type ServerProviderModel,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -70,6 +71,7 @@ import {
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
 import { ProviderDriverError } from "../Errors.ts";
 import { makeAntigravityProvider } from "../AntigravityProvider.ts";
+import { readAntigravityUsageLimits } from "../antigravityUsageLimits.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import {
@@ -583,6 +585,28 @@ export const AntigravityDriver: ProviderDriver<
           Effect.provideService(Path.Path, path),
           Effect.catch(() => Effect.logWarning("Could not save Antigravity permission modes.")),
         ),
+      ...(auth.authMethod === "oauth-personal"
+        ? {
+            readUsageLimits: (models: ReadonlyArray<ServerProviderModel>) =>
+              readAntigravityUsageLimits({
+                executablePath: installation
+                  .resolve(settings.binaryPath, processEnvironment)
+                  .pipe(Effect.map((executable) => executable.executablePath)),
+                tokenPath: path.join(
+                  profileDirectory,
+                  "antigravity-acp",
+                  "antigravity-oauth-token",
+                ),
+                tempDirectory: directories.runtimeTemp,
+                baseEnv: processEnvironment,
+                models,
+              }).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              ),
+          }
+        : {}),
       supportsTextGeneration: isAntigravityTextGenerationAvailable(profileDirectory).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),

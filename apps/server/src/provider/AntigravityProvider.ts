@@ -8,6 +8,7 @@ import {
   type ServerProvider,
   type ServerProviderModel,
   type ServerProviderSlashCommand,
+  type ServerProviderUsageLimits,
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
@@ -201,6 +202,10 @@ interface AntigravityProviderOptions {
   /** Modes the last session advertised, saved because initialize alone does not report them. */
   readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
+  /** Reads the signed-in account's quota; the models scope each bar to its group. */
+  readonly readUsageLimits?: (
+    models: ReadonlyArray<ServerProviderModel>,
+  ) => Effect.Effect<ServerProviderUsageLimits>;
 }
 
 const RUNTIME_MODES_WITHOUT_AUTO = [
@@ -380,13 +385,36 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       provider: ProviderDriverKind.make("antigravity"),
       packageName: null,
     });
+  const readUsageLimits = options.readUsageLimits;
   const managed = yield* makeManagedServerProvider({
     resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
     getSettings: Effect.succeed(settings),
     streamSettings: Stream.empty,
     haveSettingsChanged: () => false,
     initialSnapshot: () => getSnapshot,
-    checkProvider: checkProvider(),
+    checkProvider: readUsageLimits
+      ? checkProvider().pipe(
+          Effect.filterOrElse(
+            (snapshot) =>
+              !(
+                snapshot.enabled &&
+                snapshot.status === "ready" &&
+                snapshot.auth.status === "authenticated"
+              ),
+            (snapshot) =>
+              readUsageLimits(snapshot.models).pipe(
+                Effect.map((usageLimits) => ({ ...snapshot, usageLimits })),
+              ),
+          ),
+        )
+      : checkProvider(),
+    ...(readUsageLimits
+      ? {
+          checkUsageLimits: getSnapshot.pipe(
+            Effect.flatMap((snapshot) => readUsageLimits(snapshot.models)),
+          ),
+        }
+      : {}),
     enrichSnapshot: ({ publishSnapshot }) =>
       SubscriptionRef.changes(metadata).pipe(
         Stream.runForEach((state) =>
