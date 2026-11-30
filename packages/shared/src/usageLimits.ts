@@ -230,15 +230,34 @@ const nativeReport = (provider: ServerProvider): AccountReport => ({
 
 // Include every enabled login, even unreadable workspaces.
 function accountKeyResolver(reports: Iterable<AccountReport>) {
+  const reportList = [...reports];
+  const emailKeysByFingerprint = new Map<string, string | null>();
+  for (const report of reportList) {
+    const normalizedEmail = report.email?.trim().toLowerCase();
+    const fingerprint = report.usageLimits?.credentialFingerprint;
+    if (normalizedEmail && fingerprint) {
+      const fpKey = `${report.driver}:credential:${fingerprint}`;
+      const emailKey = `${report.driver}:${normalizedEmail}`;
+      const prior = emailKeysByFingerprint.get(fpKey);
+      emailKeysByFingerprint.set(
+        fpKey,
+        prior === undefined || prior === emailKey ? emailKey : null,
+      );
+    }
+  }
+  const canonicalAccountKey = (report: AccountReport): string | null => {
+    const raw = accountKey(report.driver, report.email, report.usageLimits);
+    return raw ? (emailKeysByFingerprint.get(raw) ?? raw) : null;
+  };
   const workspaces = new Map<string, Set<string>>();
-  for (const report of reports) {
-    const key = accountKey(report.driver, report.email, report.usageLimits);
+  for (const report of reportList) {
+    const key = canonicalAccountKey(report);
     if (key && report.workspaceId) {
       workspaces.set(key, (workspaces.get(key) ?? new Set()).add(report.workspaceId));
     }
   }
   return (report: AccountReport): string | null => {
-    const key = accountKey(report.driver, report.email, report.usageLimits);
+    const key = canonicalAccountKey(report);
     if (!key) return null;
     if (report.workspaceId) return `${key}:${report.workspaceId}`;
     const known = workspaces.get(key);
@@ -380,6 +399,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     const displayName = previous.displayName ?? next.displayName;
     accounts.set(key, {
       ...previous,
+      email: previous.email ?? next.email,
       displayName:
         hubEmail &&
         displayName?.toLowerCase() === PROVIDER_DISPLAY_NAMES[previous.driver]?.toLowerCase()

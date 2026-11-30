@@ -2316,6 +2316,15 @@ it.layer(
           ProviderRegistry.mergeProviderSnapshot(merged, restartProbe),
           merged,
         );
+
+        const probeWithDiscoveredEmail = {
+          ...restartProbe,
+          auth: { status: "unknown", type: "oauth-personal", email: "dev@example.com" },
+        } as const satisfies ServerProvider;
+        assert.deepStrictEqual(
+          ProviderRegistry.mergeProviderSnapshot(signedIn, probeWithDiscoveredEmail).auth,
+          { ...signedIn.auth, email: "dev@example.com" },
+        );
       });
 
       it("does not invent an account after sign-out, disable, uninstall, or for other providers", () => {

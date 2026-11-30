@@ -436,6 +436,31 @@ describe("pools", () => {
     );
     expect(accounts).toHaveLength(1);
     expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(30);
+
+    const localWithEmail = {
+      ...local,
+      auth: { status: "authenticated" as const, email: "g@example.com" },
+    };
+    const mixedAccounts = collectLimitAccounts(
+      new Map([
+        [
+          EnvironmentId.make("env-home"),
+          { entry: { target: { label: "Home" } }, serverConfig: { providers: [local] } },
+        ],
+        [
+          EnvironmentId.make("env-laptop"),
+          {
+            ...laptop,
+            serverConfig: {
+              providers: [localWithEmail],
+              usageLimitSources: [{ ...source, accounts: [hubAccount] }],
+            },
+          },
+        ],
+      ]),
+    );
+    expect(mixedAccounts).toHaveLength(1);
+    expect(mixedAccounts[0]?.email).toBe("g@example.com");
   });
 
   it("takes windows from a fresher hub read but credits and redeem from the native instance", () => {
