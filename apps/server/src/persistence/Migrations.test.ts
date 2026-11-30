@@ -358,6 +358,11 @@ describe("runMigrations", () => {
       `;
 
       assert.deepStrictEqual(yield* runMigrations(), []);
+      // An older build neither reruns nor removes the newer build's history. The host's swap
+      // (t3-update switch) relies on this: going back to an older build means restoring the
+      // database it wrote, not letting the older build reconcile a newer one.
+      assert.deepStrictEqual((yield* history).at(-1), [newerMigrationId, "NewerV2Migration"]);
+      assert.strictEqual(yield* hasPendingMigrations(), false);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });
