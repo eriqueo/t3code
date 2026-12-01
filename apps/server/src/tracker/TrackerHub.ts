@@ -178,19 +178,24 @@ export const portfolioFromHub = (
       .map((target) => ({ workId: text(target.project), threadId: text(target.threadId) }))
       .filter((link) => link.workId !== "" && link.threadId !== ""),
     threads: threadRecords(portfolio, context.host),
-    catalogue: list(portfolio.domains)
-      .map(record)
-      .map((domain) => ({
-        id: text(domain.id),
-        label: text(domain.label) || text(domain.id),
-        subdomains: list(domain.subdomains)
-          .map(record)
-          .map((sub) => ({ id: text(sub.id), label: text(sub.label) || text(sub.id) }))
-          .filter((sub) => sub.id !== ""),
-      }))
-      .filter((domain) => domain.id !== "" && domain.subdomains.length > 0),
+    // Only a hub that answers `placements` can file a conversation; an older one would refuse
+    // the move, so its portfolio offers no destinations and "Move to" stays hidden.
+    ...("placements" in portfolio ? { catalogue: catalogueFromHub(portfolio) } : {}),
   };
 };
+
+const catalogueFromHub = (portfolio: Json): NonNullable<TrackerPortfolio["catalogue"]> =>
+  list(portfolio.domains)
+    .map(record)
+    .map((domain) => ({
+      id: text(domain.id),
+      label: text(domain.label) || text(domain.id),
+      subdomains: list(domain.subdomains)
+        .map(record)
+        .map((sub) => ({ id: text(sub.id), label: text(sub.label) || text(sub.id) }))
+        .filter((sub) => sub.id !== ""),
+    }))
+    .filter((domain) => domain.id !== "" && domain.subdomains.length > 0);
 
 /**
  * Each conversation on `host` with the record it owns, so the sidebar can group by domain.

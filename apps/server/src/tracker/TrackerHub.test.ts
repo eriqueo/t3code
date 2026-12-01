@@ -831,6 +831,16 @@ describe("TrackerHub", () => {
     assert.deepStrictEqual(portfolio.catalogue, [
       { id: "datax", label: "DataX", subdomains: [{ id: "support", label: "Support" }] },
     ]);
+    // A hub without the placements route offers no destinations.
+    const older = TrackerHub.portfolioFromHub(
+      {
+        portfolio: { domains: [{ id: "datax", label: "DataX", subdomains: [{ id: "support" }] }] },
+        attention: {},
+        observations: {},
+      },
+      context,
+    );
+    assert.strictEqual(older.catalogue, undefined);
   });
 
   it.effect("places a thread with no record, and moves the record a thread owns instead", () => {
