@@ -73,10 +73,11 @@ and worktree while you stay in the new thread composer. This requires a Git proj
 
 ## Pin and reorder threads
 
-On web and desktop, choose **Move to section** from a thread's menu or press
-`mod+shift+e`. Choose an existing name or create one. Active threads group under
-collapsible section headings. The open thread stays visible in a collapsed section.
-Sections are saved on this client and stay assigned while an environment is unavailable.
+When a server reads a tracker hub, choose **Move to** from a thread's menu or press
+`mod+shift+e` to file the thread under a tracker domain and subdomain, or to make a new
+subdomain. A thread that owns a work item moves that item; any other thread is filed by
+the hub, so its page shows and moves the same thread. **Remove from domain** returns a
+filed thread to Not tracked.
 
 Pin a thread from its menu to keep it above your active work.
 

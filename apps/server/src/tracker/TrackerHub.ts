@@ -20,7 +20,6 @@ import {
   type TrackerThreadOwnerInput,
   type TrackerWorkDetail,
 } from "@t3tools/contracts";
-import * as NodeCrypto from "node:crypto";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -864,9 +863,11 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
           }
           const path = `/api/v1/projects/${encodeURIComponent(owner)}`;
           const revision = text(record(yield* json(path)).recordRevision);
+          const at = DateTime.toEpochMillis(yield* DateTime.now);
           const reply = yield* post(`${path}/commands`, {
             schemaVersion: 1,
-            commandId: `t3-place-${NodeCrypto.randomUUID()}`,
+            // The hub replays a repeated id; one move per thread per millisecond is unique.
+            commandId: `t3-place-${input.threadId}-${at}`,
             expectedRecordRevision: revision,
             command: { type: "setMetadata", set: input.target },
           });

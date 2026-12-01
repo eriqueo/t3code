@@ -230,10 +230,6 @@ import {
   threadShortcutContext,
   useThreadJumpHintsVisible,
   type SidebarListItem,
-  type SidebarUserSectionMarker,
-  groupSidebarThreadsBySection,
-  isSidebarUserSectionMarker,
-  sidebarUserSectionMarker,
   type SidebarSection,
 } from "./Sidebar.logic";
 import {
@@ -367,8 +363,6 @@ const SETTLED_TAIL_PAGE_COUNT = 25;
 const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
-const COLLAPSED_USER_SECTIONS_KEY = "t3code:sidebar:collapsed-project-sections";
-const CollapsedUserSections = Schema.Array(Schema.String);
 
 const inboxReturns = createInboxReturnTracker();
 
@@ -518,13 +512,7 @@ function useSidebarThreads(input: {
   // Folders already separate the work, so boring mode has no Working shelf.
   const workingShelfEnabled =
     useClientSettings((s) => s.sidebarWorkingShelfEnabled) && folderGroups === null;
-  const threadSections = useClientSettings((s) => s.sidebarThreadSections);
   const messages = useMessages();
-  const [collapsedUserSections, setCollapsedUserSections] = useLocalStorage(
-    COLLAPSED_USER_SECTIONS_KEY,
-    [],
-    CollapsedUserSections,
-  );
   const inboxReturnsVersion = useSyncExternalStore(
     inboxReturns.subscribe,
     inboxReturns.getSnapshot,
@@ -574,26 +562,6 @@ function useSidebarThreads(input: {
 
   const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
     partition;
-  const activeSectionGroups = groupSidebarThreadsBySection(
-    activeThreads,
-    (thread) => threadSections[threadShellKey(thread)] ?? null,
-  );
-  const visibleActiveSections = activeSectionGroups.sections.map((section) => ({
-    name: section.name,
-    total: section.threads.length,
-    collapsed: collapsedUserSections.includes(section.name),
-    threads: collapsedUserSections.includes(section.name)
-      ? routeThreadOnly(section.threads, routeRowThreadKey)
-      : section.threads,
-  }));
-  const visibleActiveThreads = [
-    ...activeSectionGroups.unsectioned,
-    ...visibleActiveSections.flatMap((section) => section.threads),
-  ];
-  const userSectionByThreadKey = new Map<string, SidebarUserSectionMarker>();
-  for (const section of visibleActiveSections)
-    for (const thread of section.threads)
-      userSectionByThreadKey.set(threadShellKey(thread), sidebarUserSectionMarker(section.name));
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: olderSettledScopes([...serverConfigs.keys()], scopedProjectKeys),
@@ -717,7 +685,7 @@ function useSidebarThreads(input: {
   const orderedThreads = [
     ...pinnedThreads,
     ...(projectFolders === null
-      ? visibleActiveThreads
+      ? activeThreads
       : projectFolders.flatMap((folder) => folder.threads)),
     ...visibleWorkingThreads,
     ...visibleSnoozedThreads,
@@ -735,15 +703,6 @@ function useSidebarThreads(input: {
   }
   return {
     ...partition,
-    threadSections,
-    activeSectionGroups,
-    visibleActiveSections,
-    visibleActiveThreads,
-    userSectionByThreadKey,
-    toggleUserSection: (name: string) =>
-      setCollapsedUserSections((current) =>
-        current.includes(name) ? current.filter((entry) => entry !== name) : [...current, name],
-      ),
     threads,
     workingShelfEnabled,
     searchableThreads: [
@@ -791,9 +750,7 @@ function useSidebarThreads(input: {
     snoozedThreadKeys: new Set(snoozedThreads.map(threadShellKey)),
     sectionByThreadKey,
     pinnedKeys: pinnedThreads.map(threadShellKey),
-    activeKeys: (projectFolders === null ? visibleActiveThreads : activeThreads).map(
-      threadShellKey,
-    ),
+    activeKeys: activeThreads.map(threadShellKey),
     pinnedKeysById: new Map(
       threads.map((thread) => [threadShellKey(thread), thread.pinOrderKey ?? null] as const),
     ),
@@ -1515,11 +1472,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     draggableThreadKeys,
     activeReorderableThreadKeys,
     activeThreads,
-    threadSections,
-    activeSectionGroups,
-    visibleActiveSections,
-    userSectionByThreadKey,
-    toggleUserSection,
     workingThreads,
     snoozedThreads,
     settledThreads,
@@ -2206,15 +2158,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     items.push(...pinnedRows);
     items.push({ kind: "marker", marker: "pinned-divider" });
     items.push({ kind: "marker", marker: "active-placeholder" });
-    if (projectFolders === null) {
-      items.push(...rowsOf(activeSectionGroups.unsectioned, "active"));
-      for (const section of visibleActiveSections) {
-        items.push({ kind: "marker", marker: sidebarUserSectionMarker(section.name) });
-        items.push(...rowsOf(section.threads, "active"));
-      }
-    } else {
-      items.push(...rowsOf(activeThreads, "active"));
-    }
+    items.push(...rowsOf(activeThreads, "active"));
     if (workingThreads.length > 0) {
       items.push({ kind: "marker", marker: "working-header" });
       items.push(...rowsOf(visibleWorkingThreads, "working"));
@@ -2306,7 +2250,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     settledVisibleCount,
     routeThreadKey: routeRowThreadKey,
     snoozedThreadCount: snoozedThreads.length,
-    userSectionByThreadKey,
   });
   const draggedThreadKey = dragState?.activeKey;
   const draggedFromSection = dragState?.activeSection;
@@ -3994,27 +3937,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             />,
                           );
                           break;
-                        default: {
-                          if (!isSidebarUserSectionMarker(item.marker)) break;
-                          const section = visibleActiveSections.find(
-                            (candidate) => sidebarUserSectionMarker(candidate.name) === item.marker,
-                          );
-                          if (!section) break;
-                          items.push(
-                            <SidebarSectionHeader
-                              key={item.marker}
-                              marker={item.marker}
-                              label={section.name}
-                              count={section.total}
-                              dragging={from !== null}
-                              toggle={{
-                                expanded: !section.collapsed,
-                                onToggle: () => toggleUserSection(section.name),
-                              }}
-                            />,
-                          );
-                          break;
-                        }
                         case "snoozed-header":
                           items.push(
                             <SidebarSectionHeader

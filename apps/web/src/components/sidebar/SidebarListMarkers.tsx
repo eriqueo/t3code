@@ -7,8 +7,6 @@ import {
   animateSidebarLayoutChanges,
   sidebarMarkerId,
   type SidebarListMarker,
-  type SidebarUserSectionMarker,
-  isSidebarUserSectionMarker,
 } from "../Sidebar.logic";
 import { SIDEBAR_SORTABLE_DRAG_DISABLED } from "./SidebarThreadRow";
 
@@ -113,7 +111,7 @@ export function SidebarDragBoundary(props: {
 }
 
 export function SidebarSectionHeader(props: {
-  marker: "working-header" | "snoozed-header" | "settled-header" | SidebarUserSectionMarker;
+  marker: "working-header" | "snoozed-header" | "settled-header";
   label: string;
   /** A muted trailing count. */
   count: number;
@@ -135,17 +133,11 @@ export function SidebarSectionHeader(props: {
       className={cn("relative mx-0.5 h-8", props.className)}
     >
       <CollapsibleSectionHeader
-        data-sidebar-row={
-          isSidebarUserSectionMarker(props.marker) ? props.marker : `shelf:${shelf}`
-        }
+        data-sidebar-row={`shelf:${shelf}`}
         onClick={props.toggle.onToggle}
         expanded={props.toggle.expanded}
         tone={props.isDropTarget ? "accent" : props.dragging ? "emphasized" : "muted"}
-        data-testid={
-          isSidebarUserSectionMarker(props.marker)
-            ? "sidebar-project-section-toggle"
-            : `sidebar-${shelf}-shelf-toggle`
-        }
+        data-testid={`sidebar-${shelf}-shelf-toggle`}
         accessory={<span className="font-normal tabular-nums">{props.count}</span>}
       >
         {props.label}

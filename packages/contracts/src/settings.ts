@@ -577,6 +577,8 @@ export const ClientSettingsSchema = Schema.Struct({
   sidebarProjectSortOrder: SidebarProjectSortOrder.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SIDEBAR_PROJECT_SORT_ORDER)),
   ),
+  // Unread since tracker placement replaced sections; kept so a rollback finds its sections.
+  // Remove after 2026-12-15 once placement has replaced them in use.
   sidebarThreadSections: Schema.Record(TrimmedNonEmptyString, TrimmedNonEmptyString).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
