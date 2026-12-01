@@ -279,21 +279,17 @@ const subdomainIdFromLabel = (label: string): string | null => {
 };
 
 /**
- * A linked conversation is titled by its work's id, the name agents, folders and `ws` use.
- * Only work that can still move is listed, so finished work leaves the title alone; a thread
- * linked twice takes the first link, so it cannot alternate.
+ * A linked conversation is titled by the id of the record it owns, finished ones included:
+ * the name agents, folders and `ws` use (Eric, 2026-12-01). A placement owns no record.
  */
 export const linkedWorkTitles = (
-  portfolio: Pick<TrackerPortfolio, "links" | "works">,
-): ReadonlyMap<string, string> => {
-  const listed = new Set(portfolio.works.map((work) => work.id));
-  const titles = new Map<string, string>();
-  for (const link of portfolio.links) {
-    if (listed.has(link.workId) && !titles.has(link.threadId))
-      titles.set(link.threadId, link.workId);
-  }
-  return titles;
-};
+  portfolio: Pick<TrackerPortfolio, "threads">,
+): ReadonlyMap<string, string> =>
+  new Map(
+    portfolio.threads.flatMap((entry) =>
+      entry.workId === null ? [] : [[entry.threadId, entry.workId] as const],
+    ),
+  );
 
 /**
  * The last thread-to-work-title map the hub gave this host. Title generation reads it so a

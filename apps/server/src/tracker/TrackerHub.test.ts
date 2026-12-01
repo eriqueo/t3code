@@ -219,34 +219,34 @@ describe("TrackerHub", () => {
     ]);
   });
 
-  it("names each linked thread by its work's id, once, and leaves other threads alone", () => {
-    const work = (id: string, title: string) =>
-      TrackerHub.portfolioFromHub(
-        {
-          portfolio: { projects: { [id]: { id, title, status: "active" } } },
-          attention: {},
-          observations: {},
+  it("names each owning thread by its record's id, finished records included", () => {
+    const owner = (threadId: string) => ({ host: context.host, threadId });
+    const portfolio = TrackerHub.portfolioFromHub(
+      {
+        portfolio: {
+          projects: {
+            live: { id: "t3-tracker", status: "active", domain: "infra", thread: owner("t1") },
+            done: {
+              id: "transcribe-command",
+              status: "complete",
+              domain: "infra",
+              thread: owner("t2"),
+            },
+          },
+          placements: [
+            { host: context.host, threadId: "t3", domain: "datax", subdomain: "support" },
+          ],
         },
-        context,
-      ).works[0]!;
-    const titles = TrackerHub.linkedWorkTitles({
-      works: [work("t3-tracker", "T3 chats linked to trackers"), work("second-work", "Second")],
-      links: [
-        { workId: "t3-tracker", threadId: "t1" },
-        // A thread linked twice keeps the first work, so the sync cannot alternate.
-        { workId: "second-work", threadId: "t1" },
-        { workId: "second-work", threadId: "t2" },
-        // Finished work is not in the portfolio, so its thread keeps its own title.
-        { workId: "finished", threadId: "t3" },
-      ],
-    });
-
-    // The id is the name agents, folders and commands use (Eric, 2026-12-01).
+        attention: {},
+        observations: {},
+      },
+      context,
+    );
     assert.deepStrictEqual(
-      [...titles],
+      [...TrackerHub.linkedWorkTitles(portfolio)],
       [
         ["t1", "t3-tracker"],
-        ["t2", "second-work"],
+        ["t2", "transcribe-command"],
       ],
     );
   });
