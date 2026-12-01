@@ -986,4 +986,32 @@ describe("TrackerHub", () => {
       );
     }).pipe(Effect.provide(hub.layer));
   });
+
+  it.effect("starts a train, reports one already on its way, and names a refusal", () => {
+    let answer = 0;
+    const replies = [
+      () => Response.json({ schemaVersion: 1, repo: "nixos", requested: true }, { status: 202 }),
+      () =>
+        Response.json(
+          { schemaVersion: 1, error: { code: "train-running", detail: "running" } },
+          { status: 423 },
+        ),
+      () =>
+        Response.json(
+          { schemaVersion: 1, error: { code: "invalid-command", detail: "no train for web" } },
+          { status: 422 },
+        ),
+    ];
+    const hub = hubWith({
+      "POST /api/v1/trains/nixos": () => replies[answer++]!(),
+    });
+    return Effect.gen(function* () {
+      const tracker = yield* TrackerHub.TrackerHub;
+      assert.deepStrictEqual(yield* tracker.runTrain({ repo: "nixos" }), { state: "started" });
+      assert.deepStrictEqual(yield* tracker.runTrain({ repo: "nixos" }), { state: "running" });
+      const refused = yield* Effect.flip(tracker.runTrain({ repo: "nixos" }));
+      assert.strictEqual(refused.reason, "refused");
+      assert.match(refused.detail, /no train for web/);
+    }).pipe(Effect.provide(hub.layer));
+  });
 });

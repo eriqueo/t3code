@@ -9,6 +9,8 @@ import {
   type TrackerCreateSubdomainInput,
   type TrackerGetWorkInput,
   type TrackerPlaceThreadInput,
+  type TrackerRunTrainInput,
+  type TrackerTrainRun,
   type TrackerLinkedThread,
   type TrackerLinkThreadInput,
   type TrackerUnlinkThreadInput,
@@ -72,6 +74,10 @@ export class TrackerHub extends Context.Service<
     ) => Effect.Effect<TrackerWorkDetail, TrackerHubError>;
     /** Files a conversation: the record it owns moves, otherwise the hub places it. */
     readonly placeThread: (input: TrackerPlaceThreadInput) => Effect.Effect<void, TrackerHubError>;
+    /** Asks the hub host to start a repository's release train now. */
+    readonly runTrain: (
+      input: TrackerRunTrainInput,
+    ) => Effect.Effect<TrackerTrainRun, TrackerHubError>;
     /** Adds a subdomain to the hub's structure; one already listed is reused. */
     readonly createSubdomain: (
       input: TrackerCreateSubdomainInput,
@@ -921,6 +927,17 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
       return yield* new TrackerHubError({
         reason: "linkChanged",
         detail: "This conversation's work item changed while it was being moved. Try again.",
+      });
+    }),
+    runTrain: Effect.fn("TrackerHub.runTrain")(function* (input) {
+      const reply = yield* post(`/api/v1/trains/${encodeURIComponent(input.repo)}`, {});
+      if (reply.ok) return { state: "started" as const };
+      const refusal = hubRefusal(reply.json);
+      if (refusal.code === "train-requested") return { state: "alreadyRequested" as const };
+      if (refusal.code === "train-running") return { state: "running" as const };
+      return yield* new TrackerHubError({
+        reason: "refused",
+        detail: `The tracker hub did not start the ${input.repo} train: ${refusal.detail || "no reason given"}.`,
       });
     }),
     createSubdomain: Effect.fn("TrackerHub.createSubdomain")(function* (input) {

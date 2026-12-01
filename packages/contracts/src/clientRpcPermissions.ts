@@ -62,6 +62,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Filing a conversation, or adding a subdomain, changes the hub every host reads.
   [WS_METHODS.trackerPlaceThread]: AuthOrchestrationOperateScope,
   [WS_METHODS.trackerCreateSubdomain]: AuthOrchestrationOperateScope,
+  // A train merges, gates and deploys every waiting item on every host it names.
+  [WS_METHODS.trackerRunTrain]: AuthOrchestrationOperateScope,
   // Starting an agent moves ownership too, and runs a provider on a host.
   [WS_METHODS.trackerStartAgent]: AuthOrchestrationOperateScope,
   [WS_METHODS.trackerAnswerCard]: AuthOrchestrationOperateScope,

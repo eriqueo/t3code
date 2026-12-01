@@ -329,6 +329,16 @@ export const TrackerCreateSubdomainInput = Schema.Struct({
 });
 export type TrackerCreateSubdomainInput = typeof TrackerCreateSubdomainInput.Type;
 
+/** Starts a repository's release train now, as the hub page's Run train does. */
+export const TrackerRunTrainInput = Schema.Struct({ repo: TrimmedNonEmptyString });
+export type TrackerRunTrainInput = typeof TrackerRunTrainInput.Type;
+
+/** `started`: the hub took the request; the others mean one is already on its way. */
+export const TrackerTrainRun = Schema.Struct({
+  state: Schema.Literals(["started", "alreadyRequested", "running"]),
+});
+export type TrackerTrainRun = typeof TrackerTrainRun.Type;
+
 /** The new subdomain's id, made from its label. */
 export const TrackerCreatedSubdomain = Schema.Struct({ id: Schema.String });
 export type TrackerCreatedSubdomain = typeof TrackerCreatedSubdomain.Type;

@@ -2896,6 +2896,7 @@ export const layerWsRpc = (
           trackerHub.unlinkThread(input).pipe(Effect.tap(() => trackerThreadTitles.sync)),
         [WS_METHODS.trackerPlaceThread]: (input) => trackerHub.placeThread(input),
         [WS_METHODS.trackerCreateSubdomain]: (input) => trackerHub.createSubdomain(input),
+        [WS_METHODS.trackerRunTrain]: (input) => trackerHub.runTrain(input),
         [WS_METHODS.trackerAnswerCard]: (input) => trackerHub.answerCard(input),
         [WS_METHODS.trackerDoneDeciding]: (input) => trackerHub.doneDeciding(input),
         [WS_METHODS.trackerUpdateWatch]: (input) => trackerHub.updateWatch(input),

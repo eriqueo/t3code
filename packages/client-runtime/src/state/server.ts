@@ -2092,6 +2092,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:tracker-create-subdomain",
       tag: WS_METHODS.trackerCreateSubdomain,
     }),
+    trackerRunTrain: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:tracker-run-train",
+      tag: WS_METHODS.trackerRunTrain,
+    }),
     trackerAnswerCard: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:tracker-answer-card",
       tag: WS_METHODS.trackerAnswerCard,

@@ -15,6 +15,7 @@ import { useNavigate } from "@tanstack/react-router";
 import {
   ArchiveIcon,
   MapIcon,
+  TrainFrontIcon,
   ArrowUpRightIcon,
   FileTextIcon,
   MessageSquareIcon,
@@ -316,6 +317,50 @@ function StartActionButtons(props: { environmentId: EnvironmentId; work: Tracker
   ));
 }
 
+/** The hub page's Run train: the hub host merges, gates and deploys the waiting items now. */
+function RunTrainButton(props: { environmentId: EnvironmentId; repo: string }) {
+  const gt = useGT();
+  const run = useAtomCommand(serverEnvironment.trackerRunTrain, { reportFailure: false });
+  const canRun = useAtomValue(
+    serverEnvironment.trackerRunTrain.permissionAtom(props.environmentId),
+  );
+  const [pending, setPending] = useState(false);
+  const start = async () => {
+    setPending(true);
+    const result = await run({ environmentId: props.environmentId, input: { repo: props.repo } });
+    setPending(false);
+    if (result._tag === "Success") {
+      toastManager.add({
+        type: result.value.state === "started" ? "success" : "info",
+        title:
+          result.value.state === "started"
+            ? gt("The {repo} train is starting", { repo: props.repo })
+            : result.value.state === "running"
+              ? gt("The {repo} train is already running", { repo: props.repo })
+              : gt("The {repo} train is already about to start", { repo: props.repo }),
+      });
+    } else if (!isAtomCommandInterrupted(result)) {
+      toastManager.add({
+        type: "error",
+        title: gt("Could not start the train"),
+        description: errorText(squashAtomCommandFailure(result)),
+      });
+    }
+  };
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      className="mt-1.5"
+      disabled={pending || !canRun}
+      onClick={() => void start()}
+    >
+      <TrainFrontIcon />
+      {pending ? <T>Starting…</T> : gt("Run {repo} Train", { repo: props.repo })}
+    </Button>
+  );
+}
+
 function LinkedConversation(props: { environmentId: EnvironmentId; work: TrackerWorkDetail }) {
   const navigate = useNavigate();
   const thread = props.work.thread;
@@ -449,6 +494,7 @@ export function TrackerWorkView(props: {
               })}
             </span>
             <span className="block break-all font-mono">{train.check}</span>
+            <RunTrainButton environmentId={props.environmentId} repo={train.repo} />
           </p>
         ))}
         <div className="flex flex-wrap items-center gap-2 pt-1">

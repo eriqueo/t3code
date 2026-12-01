@@ -110,6 +110,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.trackerUnlinkThread]: "tracker",
   [WS_METHODS.trackerPlaceThread]: "tracker",
   [WS_METHODS.trackerCreateSubdomain]: "tracker",
+  [WS_METHODS.trackerRunTrain]: "tracker",
   [WS_METHODS.trackerAnswerCard]: "tracker",
   [WS_METHODS.trackerDoneDeciding]: "tracker",
   [WS_METHODS.trackerUpdateWatch]: "tracker",

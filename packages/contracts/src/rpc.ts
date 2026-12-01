@@ -426,6 +426,8 @@ import {
   TrackerCreateSubdomainInput,
   TrackerPlaceThreadInput,
   TrackerPortfolio,
+  TrackerRunTrainInput,
+  TrackerTrainRun,
   TrackerUpdateWatchInput,
   TrackerStartAgentInput,
   TrackerThreadOwner,
@@ -668,6 +670,7 @@ export const WS_METHODS = {
   trackerUnlinkThread: "tracker.unlinkThread",
   trackerPlaceThread: "tracker.placeThread",
   trackerCreateSubdomain: "tracker.createSubdomain",
+  trackerRunTrain: "tracker.runTrain",
   trackerAnswerCard: "tracker.answerCard",
   trackerDoneDeciding: "tracker.doneDeciding",
   trackerUpdateWatch: "tracker.updateWatch",
@@ -1257,6 +1260,12 @@ const WsTrackerPlaceThreadRpc = Rpc.make(WS_METHODS.trackerPlaceThread, {
 const WsTrackerCreateSubdomainRpc = Rpc.make(WS_METHODS.trackerCreateSubdomain, {
   payload: TrackerCreateSubdomainInput,
   success: TrackerCreatedSubdomain,
+  error: trackerRpcError,
+});
+
+const WsTrackerRunTrainRpc = Rpc.make(WS_METHODS.trackerRunTrain, {
+  payload: TrackerRunTrainInput,
+  success: TrackerTrainRun,
   error: trackerRpcError,
 });
 
@@ -2671,6 +2680,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsTrackerUnlinkThreadRpc,
   WsTrackerPlaceThreadRpc,
   WsTrackerCreateSubdomainRpc,
+  WsTrackerRunTrainRpc,
   WsTrackerAnswerCardRpc,
   WsTrackerDoneDecidingRpc,
   WsTrackerUpdateWatchRpc,

@@ -23,6 +23,7 @@ vi.mock("~/state/server", () => ({
     trackerAnswerCard: { permissionAtom: () => null },
     trackerDoneDeciding: {},
     trackerUpdateWatch: {},
+    trackerRunTrain: { permissionAtom: () => null },
   },
 }));
 vi.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => command }));
@@ -172,6 +173,24 @@ it("names the record's id and its folder under the title", async () => {
   );
   await expect.element(page.getByText("work-1", { exact: true })).toBeVisible();
   await expect.element(page.getByText("~/800_agents/projects/work-1")).toBeVisible();
+});
+
+it("starts the release train the work waits for", async () => {
+  command.mockClear();
+  command.mockResolvedValueOnce({ _tag: "Success", value: { state: "started" } } as never);
+  await using screen = await render(
+    <TrackerWorkView
+      environmentId={EnvironmentId.make("local")}
+      work={{ ...baseWork, trains: [{ repo: "nixos", check: "true", waiting: 1 }] }}
+      density="panel"
+      domainColour={null}
+      domainLabel={null}
+    />,
+  );
+  await screen.getByRole("button", { name: "Run nixos Train" }).click();
+  await vi.waitFor(() =>
+    expect(command).toHaveBeenCalledWith({ environmentId: "local", input: { repo: "nixos" } }),
+  );
 });
 
 it("says which release train the work waits for, with its check (tracker K8)", async () => {
