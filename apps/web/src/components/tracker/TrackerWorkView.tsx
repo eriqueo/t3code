@@ -7,7 +7,13 @@ import {
 import type { EnvironmentId, TrackerWatch, TrackerWorkDetail } from "@t3tools/contracts";
 import { ThreadId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { ArrowUpRightIcon, FileTextIcon, MessageSquareIcon, PlayIcon } from "lucide-react";
+import {
+  ArchiveIcon,
+  ArrowUpRightIcon,
+  FileTextIcon,
+  MessageSquareIcon,
+  PlayIcon,
+} from "lucide-react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { type FormEvent, type ReactNode, useState } from "react";
 
@@ -260,6 +266,36 @@ function LaunchAgentButton(props: { environmentId: EnvironmentId; work: TrackerW
         </form>
       </PopoverPopup>
     </Popover>
+  );
+}
+
+// The skill decides what closing means and asks Eric before removing anything.
+const CLOSE_OUT_REQUEST =
+  "Close out this work item with the project-closeout skill: assess its goal against the current source and evidence, and bring me the decision.";
+
+function CloseOutButton(props: { environmentId: EnvironmentId; work: TrackerWorkDetail }) {
+  const canStart = useAtomValue(
+    serverEnvironment.trackerStartAgent.permissionAtom(props.environmentId),
+  );
+  const startAgent = useTrackerAgentStart();
+  const model = useTrackerModelChoice(props.environmentId);
+  const [pending, setPending] = useState(false);
+
+  const start = () => {
+    setPending(true);
+    void startAgent(props.environmentId, {
+      workId: props.work.id,
+      key: randomUUID(),
+      request: CLOSE_OUT_REQUEST,
+      ...(model.selection === null ? {} : { model: model.selection }),
+    }).finally(() => setPending(false));
+  };
+
+  return (
+    <Button size="sm" variant="outline" disabled={pending || !canStart} onClick={start}>
+      <ArchiveIcon />
+      {pending ? <T>Starting Close Out…</T> : <T>Close Out</T>}
+    </Button>
   );
 }
 
@@ -533,8 +569,9 @@ export function TrackerWorkView(props: {
       {props.density === "page" ? (
         <Section title={gt("Conversation")}>
           <LinkedConversation environmentId={props.environmentId} work={work} />
-          <div>
+          <div className="flex flex-wrap gap-2">
             <LaunchAgentButton environmentId={props.environmentId} work={work} />
+            <CloseOutButton environmentId={props.environmentId} work={work} />
           </div>
         </Section>
       ) : null}

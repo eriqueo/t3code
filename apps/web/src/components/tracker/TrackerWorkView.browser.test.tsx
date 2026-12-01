@@ -86,6 +86,29 @@ it("asks the hub to start an agent with Eric's note and the chosen model", async
   );
 });
 
+it("starts a close-out agent that runs the project-closeout skill", async () => {
+  startAgent.mockClear();
+  await using screen = await render(
+    <TrackerWorkView
+      environmentId={EnvironmentId.make("local")}
+      work={baseWork}
+      density="page"
+      domainColour={null}
+      domainLabel={null}
+    />,
+  );
+  await screen.getByRole("button", { name: "Close Out" }).click();
+
+  await vi.waitFor(() =>
+    expect(startAgent).toHaveBeenCalledWith("local", {
+      workId: "work-1",
+      key: expect.any(String),
+      request: expect.stringContaining("project-closeout skill"),
+      model: { instanceId: "codex", model: "gpt-5.4" },
+    }),
+  );
+});
+
 it("says which release train the work waits for, with its check (tracker K8)", async () => {
   const work: TrackerWorkDetail = {
     ...baseWork,
