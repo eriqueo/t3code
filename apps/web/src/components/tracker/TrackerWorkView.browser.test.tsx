@@ -6,6 +6,8 @@ import { render } from "../../../test/render";
 import { TrackerWorkView } from "./TrackerWorkView";
 
 vi.mock("~/state/entities", () => ({ useThreadShell: () => null }));
+const confirmDialog = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("~/confirmDialog", () => ({ requestConfirmDialog: confirmDialog }));
 const command = vi.hoisted(() => vi.fn(async () => ({ _tag: "Success", value: null })));
 const startAgent = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("./useTrackerAgentStart", () => ({
@@ -30,7 +32,6 @@ vi.mock("@effect/atom-react", async (original) => ({
 }));
 vi.mock("~/state/tracker", () => ({ errorText: String }));
 // Cancel asks first; the test answers yes.
-vi.mock("~/confirmDialog", () => ({ requestConfirmDialog: async () => true }));
 
 const baseWork: TrackerWorkDetail = {
   host: "hwc-laptop",
@@ -86,27 +87,74 @@ it("asks the hub to start an agent with Eric's note and the chosen model", async
   );
 });
 
-it("starts a close-out agent that runs the project-closeout skill", async () => {
+it("starts an agent with the hub's Update Roadmap or Close Out message when none is linked", async () => {
   startAgent.mockClear();
+  confirmDialog.mockClear();
+  const action = (id: string, label: string, confirmText: string | null = null) => ({
+    id,
+    label,
+    confirm: confirmText,
+    message: `Use project-tracker: sidebar action \`${id}\` on record \`work-1\` from the tracker page.`,
+  });
+  const work: TrackerWorkDetail = {
+    ...baseWork,
+    actions: [
+      action("next-step", "Next Step"),
+      action("update-roadmap", "Update Roadmap"),
+      action("close-out", "Close Out", "Close Out closes the work item Work."),
+    ],
+  };
   await using screen = await render(
     <TrackerWorkView
       environmentId={EnvironmentId.make("local")}
-      work={baseWork}
+      work={work}
       density="page"
       domainColour={null}
       domainLabel={null}
     />,
   );
-  await screen.getByRole("button", { name: "Close Out" }).click();
-
+  // Only the actions that make sense with no agent start one from the page.
+  await expect.element(page.getByRole("button", { name: "Next Step" })).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Update Roadmap" }).click();
   await vi.waitFor(() =>
-    expect(startAgent).toHaveBeenCalledWith("local", {
+    expect(startAgent).toHaveBeenLastCalledWith("local", {
       workId: "work-1",
       key: expect.any(String),
-      request: expect.stringContaining("project-closeout skill"),
+      request: action("update-roadmap", "").message,
       model: { instanceId: "codex", model: "gpt-5.4" },
     }),
   );
+  await screen.getByRole("button", { name: "Close Out" }).click();
+  await vi.waitFor(() =>
+    expect(startAgent).toHaveBeenLastCalledWith(
+      "local",
+      expect.objectContaining({
+        request: action("close-out", "").message,
+      }),
+    ),
+  );
+  expect(confirmDialog).toHaveBeenCalledWith("Close Out closes the work item Work.", {
+    variant: "destructive",
+  });
+});
+
+it("leaves Update Roadmap and Close Out to a linked conversation's own panel", async () => {
+  await using _screen = await render(
+    <TrackerWorkView
+      environmentId={EnvironmentId.make("local")}
+      work={{
+        ...baseWork,
+        thread: { host: "hwc-laptop", threadId: "t1", title: "Chat", linkedAt: null },
+        actions: [{ id: "update-roadmap", label: "Update Roadmap", confirm: null, message: "m" }],
+      }}
+      density="page"
+      domainColour={null}
+      domainLabel={null}
+    />,
+  );
+  await expect
+    .element(page.getByRole("button", { name: "Update Roadmap" }))
+    .not.toBeInTheDocument();
 });
 
 it("says which release train the work waits for, with its check (tracker K8)", async () => {

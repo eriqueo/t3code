@@ -10,9 +10,15 @@ import type {
   TrackerWorkDetail,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { ArrowLeftIcon, LinkIcon, PanelTopOpenIcon, UnlinkIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  FolderPlusIcon,
+  LinkIcon,
+  PanelTopOpenIcon,
+  UnlinkIcon,
+} from "lucide-react";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
 import { serverEnvironment } from "~/state/server";
@@ -250,7 +256,42 @@ function AgentActions(props: {
   );
 }
 
-function WorkPicker(props: { portfolio: TrackerPortfolio; onPick: (workId: string) => void }) {
+/** Asks this conversation's agent to make it a work item (project-tracker `make-project`). */
+function MakeProjectButton(props: { threadId: string; onSend: (text: string) => Promise<void> }) {
+  const gt = useGT();
+  const [sending, setSending] = useState(false);
+  const send = async () => {
+    setSending(true);
+    const failed = await props
+      .onSend(
+        `Use project-tracker: sidebar action \`make-project\` from thread \`${props.threadId}\`.`,
+      )
+      .then(
+        () => null,
+        (error: unknown) => errorText(error),
+      );
+    setSending(false);
+    toastManager.add(
+      failed === null
+        ? { type: "success", title: gt("Make This a Project sent to this conversation") }
+        : { type: "error", title: gt("Could not send Make This a Project"), description: failed },
+    );
+  };
+  return (
+    <div>
+      <Button size="sm" variant="outline" disabled={sending} onClick={() => void send()}>
+        <FolderPlusIcon />
+        {sending ? <T>Sending…</T> : <T>Make This a Project</T>}
+      </Button>
+    </div>
+  );
+}
+
+function WorkPicker(props: {
+  portfolio: TrackerPortfolio;
+  onPick: (workId: string) => void;
+  makeProject: ReactNode;
+}) {
   const gt = useGT();
   const resolve = useMessages();
   const [query, setQuery] = useState("");
@@ -267,6 +308,7 @@ function WorkPicker(props: { portfolio: TrackerPortfolio; onPick: (workId: strin
           <T>Pick the work it belongs to. Nothing changes on the hub until you press Link.</T>
         </p>
       </div>
+      {props.makeProject}
       <input
         className="h-9 rounded-md border border-input bg-transparent px-3 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:h-8 sm:text-sm"
         placeholder={gt("Filter work by name")}
@@ -325,7 +367,18 @@ export function TrackerPanel(props: {
         ) : null}
         {shownId === null ? (
           portfolio.value ? (
-            <WorkPicker portfolio={portfolio.value} onPick={setBrowsingId} />
+            <WorkPicker
+              portfolio={portfolio.value}
+              onPick={setBrowsingId}
+              makeProject={
+                props.onSendToConversation ? (
+                  <MakeProjectButton
+                    threadId={threadRef.threadId}
+                    onSend={props.onSendToConversation}
+                  />
+                ) : null
+              }
+            />
           ) : portfolio.loading ? (
             <Skeleton className="h-40 w-full" />
           ) : null

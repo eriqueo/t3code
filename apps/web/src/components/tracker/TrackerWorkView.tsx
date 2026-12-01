@@ -4,11 +4,17 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, TrackerWatch, TrackerWorkDetail } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  TrackerAction,
+  TrackerWatch,
+  TrackerWorkDetail,
+} from "@t3tools/contracts";
 import { ThreadId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ArchiveIcon,
+  MapIcon,
   ArrowUpRightIcon,
   FileTextIcon,
   MessageSquareIcon,
@@ -269,34 +275,45 @@ function LaunchAgentButton(props: { environmentId: EnvironmentId; work: TrackerW
   );
 }
 
-// The skill decides what closing means and asks Eric before removing anything.
-const CLOSE_OUT_REQUEST =
-  "Close out this work item with the project-closeout skill: assess its goal against the current source and evidence, and bring me the decision.";
+// The hub's actions that start their own agent when no conversation owns the record; a
+// linked conversation gets every action in its own panel instead.
+const START_ACTION_IDS: ReadonlySet<string> = new Set(["update-roadmap", "close-out"]);
 
-function CloseOutButton(props: { environmentId: EnvironmentId; work: TrackerWorkDetail }) {
+function StartActionButtons(props: { environmentId: EnvironmentId; work: TrackerWorkDetail }) {
   const canStart = useAtomValue(
     serverEnvironment.trackerStartAgent.permissionAtom(props.environmentId),
   );
   const startAgent = useTrackerAgentStart();
   const model = useTrackerModelChoice(props.environmentId);
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState<string | null>(null);
+  const actions = (props.work.actions ?? []).filter((action) => START_ACTION_IDS.has(action.id));
 
-  const start = () => {
-    setPending(true);
+  const start = async (action: TrackerAction) => {
+    if (action.confirm !== null) {
+      const approved = await requestConfirmDialog(action.confirm, { variant: "destructive" });
+      if (approved !== true) return;
+    }
+    setPending(action.id);
     void startAgent(props.environmentId, {
       workId: props.work.id,
       key: randomUUID(),
-      request: CLOSE_OUT_REQUEST,
+      request: action.message,
       ...(model.selection === null ? {} : { model: model.selection }),
-    }).finally(() => setPending(false));
+    }).finally(() => setPending(null));
   };
 
-  return (
-    <Button size="sm" variant="outline" disabled={pending || !canStart} onClick={start}>
-      <ArchiveIcon />
-      {pending ? <T>Starting Close Out…</T> : <T>Close Out</T>}
+  return actions.map((action) => (
+    <Button
+      key={action.id}
+      size="sm"
+      variant={action.confirm !== null ? "destructive-outline" : "outline"}
+      disabled={pending !== null || !canStart}
+      onClick={() => void start(action)}
+    >
+      {action.id === "close-out" ? <ArchiveIcon /> : <MapIcon />}
+      {pending === action.id ? <T>Starting…</T> : action.label}
     </Button>
-  );
+  ));
 }
 
 function LinkedConversation(props: { environmentId: EnvironmentId; work: TrackerWorkDetail }) {
@@ -571,7 +588,9 @@ export function TrackerWorkView(props: {
           <LinkedConversation environmentId={props.environmentId} work={work} />
           <div className="flex flex-wrap gap-2">
             <LaunchAgentButton environmentId={props.environmentId} work={work} />
-            <CloseOutButton environmentId={props.environmentId} work={work} />
+            {work.thread === null ? (
+              <StartActionButtons environmentId={props.environmentId} work={work} />
+            ) : null}
           </div>
         </Section>
       ) : null}
