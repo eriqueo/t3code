@@ -224,6 +224,15 @@ it("lists what the agent waits for and cancels a watch, with no second snooze", 
         snoozedUntil: null,
         delivery: null,
       },
+      {
+        id: "pr-acme-widgets-8-on-prod",
+        repo: "Acme/widgets",
+        number: 8,
+        branch: "prod",
+        note: "",
+        snoozedUntil: null,
+        delivery: "pending",
+      },
     ],
   };
   await using screen = await render(
@@ -236,11 +245,13 @@ it("lists what the agent waits for and cancels a watch, with no second snooze", 
     />,
   );
   await expect.element(page.getByText(/^Acme\/widgets#7 to merge/)).toBeVisible();
+  // A deploy watch waits for the merge to reach its branch, not for the merge.
+  await expect.element(page.getByText(/^Acme\/widgets#8 to reach prod/)).toBeVisible();
   await expect.element(page.getByText(/Watching · checked every 15 minutes/)).toBeVisible();
   await expect.element(page.getByText(/then run the live test/)).toBeVisible();
   // Eric snoozes the conversation itself; the watch offers only Cancel.
   await expect.element(page.getByRole("button", { name: /Snooze/ })).not.toBeInTheDocument();
-  await screen.getByRole("button", { name: "Cancel" }).click();
+  await screen.getByRole("button", { name: "Cancel" }).first().click();
   await vi.waitFor(() =>
     expect(command).toHaveBeenCalledWith({
       environmentId: "local",

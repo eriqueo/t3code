@@ -202,6 +202,8 @@ export const TrackerWatch = Schema.Struct({
   id: Schema.String,
   repo: Schema.String,
   number: Schema.Number,
+  /** A deploy watch's branch: it fires once the merge reaches it. Absent or null waits for the merge. */
+  branch: Schema.optional(Schema.NullOr(Schema.String)),
   note: Schema.String,
   /** Set while snoozed: the hub holds the wake until then. */
   snoozedUntil: Schema.NullOr(Schema.String),

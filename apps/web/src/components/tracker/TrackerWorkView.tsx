@@ -159,7 +159,12 @@ function TrackerWatches(props: { environmentId: EnvironmentId; work: TrackerWork
       {props.work.watches.map((watch) => (
         <li key={watch.id} className="flex flex-col gap-1.5" data-tracker-watch={watch.id}>
           <p className="text-sm">
-            {gt("{pullRequest} to merge", { pullRequest: `${watch.repo}#${watch.number}` })}
+            {watch.branch
+              ? gt("{pullRequest} to reach {branch}", {
+                  pullRequest: `${watch.repo}#${watch.number}`,
+                  branch: watch.branch,
+                })
+              : gt("{pullRequest} to merge", { pullRequest: `${watch.repo}#${watch.number}` })}
             <span className="block text-muted-foreground text-xs">
               {watchStateLabel(watch, watchTime, resolve)}
               {watch.note ? ` · ${watch.note}` : ""}

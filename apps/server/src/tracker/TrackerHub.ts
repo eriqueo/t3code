@@ -418,6 +418,7 @@ export const workFromHub = (value: unknown, context: HubReadContext): TrackerWor
         id: text(entry.id),
         repo: text(entry.repo),
         number: count(entry.number),
+        branch: textOrNull(entry.branch),
         note: text(entry.note),
         snoozedUntil: entry.snoozed === true ? textOrNull(entry.snoozedUntil) : null,
         delivery: textOrNull(entry.delivery),
