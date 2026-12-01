@@ -225,6 +225,7 @@ const threadRecords = (portfolio: Json, host: string): TrackerPortfolio["threads
         domain,
         domainLabel: labels.get(domain) || domain,
         subdomain: textOrNull(work.subdomain),
+        folder: textOrNull(work.folder),
       },
     });
   }
@@ -243,6 +244,7 @@ const threadRecords = (portfolio: Json, host: string): TrackerPortfolio["threads
         domain,
         domainLabel: labels.get(domain) || domain,
         subdomain: textOrNull(placement.subdomain),
+        folder: null,
       },
     });
   }
@@ -277,19 +279,18 @@ const subdomainIdFromLabel = (label: string): string | null => {
 };
 
 /**
- * A linked conversation carries its work's title, so the thread list and the tracker name
- * the same thing. Maps each linked thread to that title. The portfolio lists only work
- * that can still move, so a link to finished work leaves the thread's title alone. A thread
- * linked to several works takes the first the hub lists, so it cannot alternate.
+ * A linked conversation is titled by its work's id, the name agents, folders and `ws` use.
+ * Only work that can still move is listed, so finished work leaves the title alone; a thread
+ * linked twice takes the first link, so it cannot alternate.
  */
 export const linkedWorkTitles = (
   portfolio: Pick<TrackerPortfolio, "links" | "works">,
 ): ReadonlyMap<string, string> => {
-  const titleByWork = new Map(portfolio.works.map((work) => [work.id, work.title.trim()]));
+  const listed = new Set(portfolio.works.map((work) => work.id));
   const titles = new Map<string, string>();
   for (const link of portfolio.links) {
-    const title = titleByWork.get(link.workId) ?? "";
-    if (title !== "" && !titles.has(link.threadId)) titles.set(link.threadId, title);
+    if (listed.has(link.workId) && !titles.has(link.threadId))
+      titles.set(link.threadId, link.workId);
   }
   return titles;
 };
@@ -416,6 +417,7 @@ export const workFromHub = (value: unknown, context: HubReadContext): TrackerWor
       })),
     thread: linkedThreadFromHub(record(work.handoff).thread),
     closeRefusal: textOrNull(work.closeRefusal),
+    folder: textOrNull(work.folder),
     // The hub's own list; an older hub sends none, which is not the same as an empty list.
     ...(Array.isArray(work.actions)
       ? {

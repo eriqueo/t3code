@@ -30,7 +30,10 @@ vi.mock("@effect/atom-react", async (original) => ({
   ...(await original<typeof import("@effect/atom-react")>()),
   useAtomValue: () => true,
 }));
-vi.mock("~/state/tracker", () => ({ errorText: String }));
+vi.mock("~/state/tracker", async (original) => ({
+  ...(await original<typeof import("~/state/tracker")>()),
+  errorText: String,
+}));
 // Cancel asks first; the test answers yes.
 
 const baseWork: TrackerWorkDetail = {
@@ -155,6 +158,20 @@ it("leaves Update Roadmap and Close Out to a linked conversation's own panel", a
   await expect
     .element(page.getByRole("button", { name: "Update Roadmap" }))
     .not.toBeInTheDocument();
+});
+
+it("names the record's id and its folder under the title", async () => {
+  await using _screen = await render(
+    <TrackerWorkView
+      environmentId={EnvironmentId.make("local")}
+      work={{ ...baseWork, folder: "/home/eric/800_agents/projects/work-1" }}
+      density="panel"
+      domainColour={null}
+      domainLabel={null}
+    />,
+  );
+  await expect.element(page.getByText("work-1", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("~/800_agents/projects/work-1")).toBeVisible();
 });
 
 it("says which release train the work waits for, with its check (tracker K8)", async () => {

@@ -156,6 +156,7 @@ describe("TrackerHub", () => {
               status: "active",
               domain: "datax",
               subdomain: "integrations",
+              folder: "/home/eric/800_agents/projects/live",
               thread: owner("shared"),
             },
             parked: { id: "parked", status: "parked", domain: "hwc", thread: owner("legacy") },
@@ -189,14 +190,23 @@ describe("TrackerHub", () => {
         domain: "datax",
         domainLabel: "DataX",
         subdomain: "integrations",
+        folder: "/home/eric/800_agents/projects/live",
       },
-      { threadId: "legacy", workId: "parked", domain: "hwc", domainLabel: "HWC", subdomain: null },
+      {
+        threadId: "legacy",
+        workId: "parked",
+        domain: "hwc",
+        domainLabel: "HWC",
+        subdomain: null,
+        folder: null,
+      },
       {
         threadId: "finished",
         workId: "done",
         domain: "infra",
         domainLabel: "Infra",
         subdomain: null,
+        folder: null,
       },
       {
         threadId: "g",
@@ -204,11 +214,12 @@ describe("TrackerHub", () => {
         domain: "gauntlets",
         domainLabel: "gauntlets",
         subdomain: null,
+        folder: null,
       },
     ]);
   });
 
-  it("names each linked thread after its work, once, and leaves other threads alone", () => {
+  it("names each linked thread by its work's id, once, and leaves other threads alone", () => {
     const work = (id: string, title: string) =>
       TrackerHub.portfolioFromHub(
         {
@@ -219,23 +230,23 @@ describe("TrackerHub", () => {
         context,
       ).works[0]!;
     const titles = TrackerHub.linkedWorkTitles({
-      works: [work("a", "T3 chats linked to trackers"), work("b", "Second"), work("blank", " ")],
+      works: [work("t3-tracker", "T3 chats linked to trackers"), work("second-work", "Second")],
       links: [
-        { workId: "a", threadId: "t1" },
+        { workId: "t3-tracker", threadId: "t1" },
         // A thread linked twice keeps the first work, so the sync cannot alternate.
-        { workId: "b", threadId: "t1" },
-        { workId: "b", threadId: "t2" },
+        { workId: "second-work", threadId: "t1" },
+        { workId: "second-work", threadId: "t2" },
         // Finished work is not in the portfolio, so its thread keeps its own title.
         { workId: "finished", threadId: "t3" },
-        { workId: "blank", threadId: "t4" },
       ],
     });
 
+    // The id is the name agents, folders and commands use (Eric, 2026-12-01).
     assert.deepStrictEqual(
       [...titles],
       [
-        ["t1", "T3 chats linked to trackers"],
-        ["t2", "Second"],
+        ["t1", "t3-tracker"],
+        ["t2", "second-work"],
       ],
     );
   });

@@ -91,6 +91,8 @@ export const TrackerThreadRecord = Schema.Struct({
   /** The hub's name for the domain, or its id when the hub names none. */
   domainLabel: Schema.String,
   subdomain: Schema.NullOr(Schema.String),
+  /** The owning record's folder; null for a placement, absent from an older server. */
+  folder: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export type TrackerThreadRecord = typeof TrackerThreadRecord.Type;
 
@@ -225,6 +227,8 @@ export const TrackerWorkDetail = Schema.Struct({
   fetchedAt: Schema.String,
   id: Schema.String,
   title: Schema.String,
+  /** The record's folder on the hub's host; absent from an older hub. */
+  folder: Schema.optionalKey(Schema.NullOr(Schema.String)),
   goal: Schema.String,
   /** The record's one-line summary when it has one; empty otherwise. */
   tagline: Schema.String,

@@ -27,7 +27,7 @@ import { requestConfirmDialog } from "~/confirmDialog";
 import { cn, randomUUID } from "~/lib/utils";
 import { useThreadShell } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
-import { errorText } from "~/state/tracker";
+import { errorText, trackerFolderForDisplay } from "~/state/tracker";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 
@@ -413,6 +413,13 @@ export function TrackerWorkView(props: {
         <h2 className={cn("font-serif", props.density === "page" ? "text-2xl" : "text-lg")}>
           {work.title}
         </h2>
+        {/* The id agents, ws and the folder use, so the record can be matched to what they say. */}
+        <p className="flex min-w-0 flex-wrap gap-x-2 font-mono text-muted-foreground text-xs">
+          <span>{work.id}</span>
+          {work.folder ? (
+            <span className="min-w-0 break-all">{trackerFolderForDisplay(work.folder)}</span>
+          ) : null}
+        </p>
         {props.density === "page" ? (
           work.goal ? (
             <p className="text-muted-foreground text-sm">{work.goal}</p>

@@ -49,6 +49,8 @@ import {
   CircleDotDashedIcon,
   ClockIcon,
   FolderGit2Icon,
+  FolderKanbanIcon,
+  FolderOpenIcon,
   GitBranchIcon,
   KanbanSquareIcon,
   MessageCircleQuestionIcon,
@@ -83,7 +85,7 @@ import { useNowSecond } from "../../hooks/useNowSecond";
 import { vcsEnvironment, vcsBranchRevalidation } from "../../state/vcs";
 import { useSidebarLinkedIssueState } from "../../state/issues";
 import { useEnvironmentQuery } from "../../state/query";
-import { useTrackerLinkedWorkTitle } from "../../state/tracker";
+import { useTrackerLinkedWorkTitle, useTrackerThreadProject } from "../../state/tracker";
 import { threadEnvironment } from "../../state/threads";
 import {
   readEnvironmentScope,
@@ -315,6 +317,7 @@ function SidebarThreadTooltip({
     .filter((instanceId) => instanceId !== modelInstanceId)
     .map((instanceId) => providerEntryByInstanceId.get(instanceId)?.displayName ?? instanceId);
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);
+  const trackerProject = useTrackerThreadProject(thread.environmentId, thread.id);
   const gt = useGT();
   const m = useMessages();
   return (
@@ -329,6 +332,19 @@ function SidebarThreadTooltip({
           ) : null
         }
       >
+        {trackerProject ? (
+          // The tracker id agents name, and the project folder it lives in.
+          <div className="flex min-w-0 items-center gap-2">
+            <FolderKanbanIcon className="size-3 shrink-0 stroke-muted-foreground" />
+            <div className="min-w-0 truncate text-foreground/75">{trackerProject.id}</div>
+          </div>
+        ) : null}
+        {trackerProject?.folder ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <FolderOpenIcon className="size-3 shrink-0 stroke-muted-foreground" />
+            <MiddleTruncate value={trackerProject.folder} className="flex" />
+          </div>
+        ) : null}
         {projectDisplayName ? (
           <div className="flex min-w-0 items-center gap-2">
             {project ? <ProjectFavicon project={project} className="size-3 shrink-0" /> : null}

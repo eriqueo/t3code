@@ -121,6 +121,45 @@ export function useTrackerLinkedWorkTitle(
   return useAtomValue(linkedWorkTitleAtom(`${environmentId}\n${threadId}`));
 }
 
+/** The hub's absolute folder, shown from the home folder as Eric types it. */
+export function trackerFolderForDisplay(folder: string): string {
+  return folder.replace(/^\/home\/[^/]+\//, "~/");
+}
+
+/**
+ * The tracker id and folder of the record a conversation owns, as one string so a row only
+ * re-renders when its own record changes: "<id>\n<folder>", or null when it owns none.
+ */
+const threadProjectAtom = Atom.family((key: string) => {
+  const [environmentId, threadId] = key.split("\n") as [EnvironmentId, string];
+  return Atom.make((get): string | null => {
+    if (
+      get(serverEnvironment.configValueAtom(environmentId))?.environment.capabilities.trackerHub !==
+      true
+    ) {
+      return null;
+    }
+    const portfolio = AsyncResult.getOrElse(
+      get(serverEnvironment.trackerPortfolio({ environmentId, input: {} })),
+      () => null,
+    );
+    const entry = portfolio?.threads.find((thread) => thread.threadId === threadId);
+    if (!entry?.workId) return null;
+    return `${entry.workId}\n${entry.folder ?? ""}`;
+  });
+});
+
+/** The tracker record a conversation owns, by its id and folder (Eric, 2026-12-01). */
+export function useTrackerThreadProject(
+  environmentId: EnvironmentId,
+  threadId: string,
+): { readonly id: string; readonly folder: string | null } | null {
+  const value = useAtomValue(threadProjectAtom(`${environmentId}\n${threadId}`));
+  if (value === null) return null;
+  const [id = "", folder = ""] = value.split("\n");
+  return { id, folder: folder === "" ? null : trackerFolderForDisplay(folder) };
+}
+
 /** What the sidebar groups and labels a conversation by. */
 type ThreadRecord = Pick<TrackerThreadRecord, "domain" | "domainLabel" | "subdomain" | "workId">;
 
