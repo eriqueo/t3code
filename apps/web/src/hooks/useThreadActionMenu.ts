@@ -51,12 +51,8 @@ import { buildPhysicalToLogicalProjectKeyMap } from "../sidebarProjectGrouping";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
-import { getClientSettings, useClientSettings } from "./useSettings";
-import {
-  handleThreadSectionMenuAction,
-  listThreadSectionNames,
-  readThreadSection,
-} from "../threadSections";
+import { useClientSettings } from "./useSettings";
+import { handleThreadPlacementMenuAction, readThreadPlacementMenu } from "../threadPlacement";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
 
 function failureToast(title: string, error: unknown) {
@@ -155,15 +151,14 @@ export function useThreadActionMenu(input: {
       hasCompletedRun: thread.latestRun?.completedAt != null,
       supports,
       snoozePresets,
-      sectionNames: listThreadSectionNames(getClientSettings().sidebarThreadSections),
-      currentSection: readThreadSection(threadRef),
+      placement: readThreadPlacementMenu(threadRef),
       canShareWithGuest,
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
     });
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();
       if (!api) return;
-      if (handleThreadSectionMenuAction(threadRef, action)) return;
+      if (handleThreadPlacementMenuAction(threadRef, action)) return;
       if (
         threadActionRequiresOperate(action) &&
         !(isThreadTriageAction(action)

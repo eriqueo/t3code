@@ -2084,6 +2084,14 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:tracker-unlink-thread",
       tag: WS_METHODS.trackerUnlinkThread,
     }),
+    trackerPlaceThread: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:tracker-place-thread",
+      tag: WS_METHODS.trackerPlaceThread,
+    }),
+    trackerCreateSubdomain: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:tracker-create-subdomain",
+      tag: WS_METHODS.trackerCreateSubdomain,
+    }),
     trackerAnswerCard: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:tracker-answer-card",
       tag: WS_METHODS.trackerAnswerCard,

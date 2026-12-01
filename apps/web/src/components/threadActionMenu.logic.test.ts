@@ -72,7 +72,6 @@ describe("buildThreadActionMenuItems", () => {
     const denied = buildThreadActionMenuItems({ ...baseState, canOperate: false, branch: "main" });
     expect(denied.filter((item) => !item.disabled).map((item) => item.id)).toEqual([
       "new-thread-on-branch",
-      "section",
       "mark-unread",
       "copy",
       "project-settings",
@@ -93,29 +92,47 @@ describe("buildThreadActionMenuItems", () => {
           titleRegeneration: false,
         },
       }),
-    ).toEqual([
-      "rename",
-      "section",
-      "mark-unread",
-      "copy",
-      "project-settings",
-      "archive",
-      "delete",
+    ).toEqual(["rename", "mark-unread", "copy", "project-settings", "archive", "delete"]);
+  });
+
+  it("moves a conversation to any tracker subdomain, and removes only a placement", () => {
+    const catalogue = [
+      {
+        id: "datax",
+        label: "DataX",
+        subdomains: [
+          { id: "support", label: "Support" },
+          { id: "development", label: "Development" },
+        ],
+      },
+      { id: "home", label: "Home", subdomains: [{ id: "kitchen", label: "Kitchen" }] },
+    ];
+    const moveTo = (placed: boolean) =>
+      buildThreadActionMenuItems({
+        ...baseState,
+        placement: { catalogue, current: { domain: "datax", subdomain: "support" }, placed },
+      }).find((item) => item.id === "place");
+    const placed = moveTo(true);
+    expect(placed?.children?.map((item) => item.id)).toEqual([
+      "place:domain:datax",
+      "place:domain:home",
+      "place:clear",
     ]);
+    expect(
+      placed?.children?.[0]?.children?.map((item) => [item.id, item.disabled ?? false]),
+    ).toEqual([
+      ["place:set:datax/support", true],
+      ["place:set:datax/development", false],
+      ["place:new:datax", false],
+    ]);
+    // A work item always keeps a subdomain, so its conversation cannot be removed.
+    expect(moveTo(false)?.children?.map((item) => item.id)).not.toContain("place:clear");
+    expect(
+      buildThreadActionMenuItems({ ...baseState, placement: null }).map((i) => i.id),
+    ).not.toContain("place");
   });
 
   it("groups project settings with utility actions before archive", () => {
-    const sections = buildThreadActionMenuItems({
-      ...baseState,
-      sectionNames: ["datax", "hwc"],
-      currentSection: "hwc",
-    }).find((item) => item.id === "section");
-    expect(sections?.children?.map((item) => [item.id, item.disabled ?? false])).toEqual([
-      ["section:set:datax", false],
-      ["section:set:hwc", true],
-      ["section:new", false],
-      ["section:clear", false],
-    ]);
     const items = buildThreadActionMenuItems(baseState);
     const copyIndex = items.findIndex((item) => item.id === "copy");
     expect(items[copyIndex + 1]).toMatchObject({

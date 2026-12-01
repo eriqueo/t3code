@@ -5,7 +5,10 @@ import {
   type TrackerCardSeen,
   type TrackerDoneDecidingInput,
   type TrackerAgentStart,
+  type TrackerCreatedSubdomain,
+  type TrackerCreateSubdomainInput,
   type TrackerGetWorkInput,
+  type TrackerPlaceThreadInput,
   type TrackerLinkedThread,
   type TrackerLinkThreadInput,
   type TrackerUnlinkThreadInput,
@@ -17,6 +20,7 @@ import {
   type TrackerThreadOwnerInput,
   type TrackerWorkDetail,
 } from "@t3tools/contracts";
+import * as NodeCrypto from "node:crypto";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -67,6 +71,12 @@ export class TrackerHub extends Context.Service<
     readonly updateWatch: (
       input: TrackerUpdateWatchInput,
     ) => Effect.Effect<TrackerWorkDetail, TrackerHubError>;
+    /** Files a conversation: the record it owns moves, otherwise the hub places it. */
+    readonly placeThread: (input: TrackerPlaceThreadInput) => Effect.Effect<void, TrackerHubError>;
+    /** Adds a subdomain to the hub's structure; one already listed is reused. */
+    readonly createSubdomain: (
+      input: TrackerCreateSubdomainInput,
+    ) => Effect.Effect<TrackerCreatedSubdomain, TrackerHubError>;
   }
 >()("t3/tracker/TrackerHub") {}
 
@@ -169,6 +179,17 @@ export const portfolioFromHub = (
       .map((target) => ({ workId: text(target.project), threadId: text(target.threadId) }))
       .filter((link) => link.workId !== "" && link.threadId !== ""),
     threads: threadRecords(portfolio, context.host),
+    catalogue: list(portfolio.domains)
+      .map(record)
+      .map((domain) => ({
+        id: text(domain.id),
+        label: text(domain.label) || text(domain.id),
+        subdomains: list(domain.subdomains)
+          .map(record)
+          .map((sub) => ({ id: text(sub.id), label: text(sub.label) || text(sub.id) }))
+          .filter((sub) => sub.id !== ""),
+      }))
+      .filter((domain) => domain.id !== "" && domain.subdomains.length > 0),
   };
 };
 
@@ -208,7 +229,36 @@ const threadRecords = (portfolio: Json, host: string): TrackerPortfolio["threads
       },
     });
   }
+  // A placement files a conversation that owns no record; a record always wins.
+  for (const placement of list(portfolio.placements).map(record)) {
+    const threadId = text(placement.threadId);
+    const domain = text(placement.domain);
+    if (threadId === "" || text(placement.host) !== host || domain === "" || chosen.has(threadId)) {
+      continue;
+    }
+    chosen.set(threadId, {
+      live: true,
+      entry: {
+        threadId,
+        workId: null,
+        domain,
+        domainLabel: labels.get(domain) || domain,
+        subdomain: textOrNull(placement.subdomain),
+      },
+    });
+  }
   return [...chosen.values()].map(({ entry }) => entry);
+};
+
+// The hub's subdomain id rule: 2 to 24 characters, a letter first, then letters, digits or -.
+const subdomainIdFromLabel = (label: string): string | null => {
+  const id = label
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 24)
+    .replace(/-+$/, "");
+  return /^[a-z][a-z0-9-]{1,23}$/.test(id) ? id : null;
 };
 
 /**
@@ -797,6 +847,96 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
         {},
       ),
     ),
+    placeThread: Effect.fn("TrackerHub.placeThread")(function* (input) {
+      // A link can land between the ownership read and the placement; the hub refuses
+      // that placement, so the second pass moves the record instead.
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const owner = threadRecords(record(yield* json("/api/portfolio")), host).find(
+          (entry) => entry.threadId === input.threadId && entry.workId !== null,
+        )?.workId;
+        if (owner) {
+          if (input.target === null) {
+            return yield* new TrackerHubError({
+              reason: "refused",
+              detail:
+                "This conversation owns a work item, which always keeps a subdomain. Move it instead.",
+            });
+          }
+          const path = `/api/v1/projects/${encodeURIComponent(owner)}`;
+          const revision = text(record(yield* json(path)).recordRevision);
+          const reply = yield* post(`${path}/commands`, {
+            schemaVersion: 1,
+            commandId: `t3-place-${NodeCrypto.randomUUID()}`,
+            expectedRecordRevision: revision,
+            command: { type: "setMetadata", set: input.target },
+          });
+          if (!reply.ok) {
+            return yield* new TrackerHubError({
+              reason: "refused",
+              detail: `The tracker hub did not move its work item: ${hubRefusal(reply.json).detail || "no reason given"}.`,
+            });
+          }
+          return;
+        }
+        const reply = yield* post("/api/v1/placements", {
+          schemaVersion: 1,
+          via: "t3",
+          command:
+            input.target === null
+              ? { type: "unplace", host, threadId: input.threadId }
+              : {
+                  type: "place",
+                  host,
+                  threadId: input.threadId,
+                  title: input.title,
+                  ...input.target,
+                },
+        });
+        if (reply.ok) return;
+        const refusal = hubRefusal(reply.json);
+        if (refusal.code === "owned-by-record" && attempt === 0) continue;
+        return yield* new TrackerHubError({
+          reason: reply.status === 404 && refusal.code === "" ? "notFound" : "refused",
+          detail: `The tracker hub did not file it: ${refusal.detail || "no reason given"}.`,
+        });
+      }
+      return yield* new TrackerHubError({
+        reason: "linkChanged",
+        detail: "This conversation's work item changed while it was being moved. Try again.",
+      });
+    }),
+    createSubdomain: Effect.fn("TrackerHub.createSubdomain")(function* (input) {
+      const id = subdomainIdFromLabel(input.label);
+      if (id === null) {
+        return yield* new TrackerHubError({
+          reason: "refused",
+          detail: "A subdomain name needs 2 to 24 letters or digits, starting with a letter.",
+        });
+      }
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const structure = record(yield* json("/api/v1/structure"));
+        const listed = list(structure.domains)
+          .map(record)
+          .find((domain) => text(domain.id) === input.domain);
+        if (list(listed?.subdomains).some((sub) => text(record(sub).id) === id)) return { id };
+        const reply = yield* post("/api/v1/structure", {
+          schemaVersion: 1,
+          expectedRevision: text(structure.revision),
+          via: "t3",
+          command: { type: "createSubdomain", domain: input.domain, id, label: input.label },
+        });
+        if (reply.ok) return { id };
+        const refusal = hubRefusal(reply.json);
+        if (refusal.code === "already-listed") return { id };
+        if (refusal.code !== "stale-revision" || attempt === 1) {
+          return yield* new TrackerHubError({
+            reason: "refused",
+            detail: `The tracker hub did not add the subdomain: ${refusal.detail || "no reason given"}.`,
+          });
+        }
+      }
+      return { id };
+    }),
     updateWatch: Effect.fn("TrackerHub.updateWatch")(function* (input) {
       const reply = yield* post(
         `/api/v1/watches/${encodeURIComponent(input.workId)}`,

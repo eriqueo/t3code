@@ -780,4 +780,193 @@ describe("TrackerHub", () => {
       assert.strictEqual(error.reason, "notFound");
     }).pipe(Effect.provide(hub.layer));
   });
+
+  it("files placed threads under their subdomain, lists every subdomain, and lets a record win", () => {
+    const portfolio = TrackerHub.portfolioFromHub(
+      {
+        portfolio: {
+          domains: [
+            { id: "datax", label: "DataX", subdomains: [{ id: "support", label: "Support" }] },
+            { id: "hwc", label: "HWC", subdomains: [] },
+          ],
+          groups: [],
+          projects: {
+            w: {
+              id: "w",
+              status: "active",
+              domain: "datax",
+              subdomain: "support",
+              thread: { host: context.host, threadId: "owned" },
+            },
+          },
+          placements: [
+            { host: context.host, threadId: "loose", domain: "datax", subdomain: "support" },
+            { host: context.host, threadId: "owned", domain: "home", subdomain: "kitchen" },
+            { host: "hwc-work", threadId: "elsewhere", domain: "datax", subdomain: "support" },
+          ],
+        },
+        attention: {},
+        observations: {},
+      },
+      context,
+    );
+    assert.deepStrictEqual(
+      portfolio.threads.map((t) => [t.threadId, t.workId, t.domain, t.subdomain]),
+      [
+        ["owned", "w", "datax", "support"],
+        ["loose", null, "datax", "support"],
+      ],
+    );
+    assert.deepStrictEqual(portfolio.catalogue, [
+      { id: "datax", label: "DataX", subdomains: [{ id: "support", label: "Support" }] },
+    ]);
+  });
+
+  it.effect("places a thread with no record, and moves the record a thread owns instead", () => {
+    const hub = hubWith({
+      "GET /api/portfolio": () =>
+        Response.json({
+          projects: {
+            w: {
+              id: "w",
+              status: "complete",
+              domain: "home",
+              thread: { host: context.host, threadId: "owned" },
+            },
+          },
+        }),
+      "POST /api/v1/placements": () => Response.json({ schemaVersion: 1, placements: [] }),
+      "GET /api/v1/projects/w": () => Response.json({ recordRevision: "rev-7" }),
+      "POST /api/v1/projects/w/commands": () => Response.json({ schemaVersion: 1 }),
+    });
+    return Effect.gen(function* () {
+      const tracker = yield* TrackerHub.TrackerHub;
+      const target = { domain: "datax", subdomain: "support" };
+      yield* tracker.placeThread({ threadId: "loose" as never, title: "SR thread", target });
+      yield* tracker.placeThread({ threadId: "loose" as never, title: "SR thread", target: null });
+      yield* tracker.placeThread({ threadId: "owned" as never, title: "Owned", target });
+      const removal = yield* Effect.flip(
+        tracker.placeThread({ threadId: "owned" as never, title: "Owned", target: null }),
+      );
+      const writes = hub.sent.filter((s) => s.method === "POST").map((s) => [s.url, s.body]);
+      assert.deepStrictEqual(writes.slice(0, 2), [
+        [
+          "/api/v1/placements",
+          {
+            schemaVersion: 1,
+            via: "t3",
+            command: {
+              type: "place",
+              host: context.host,
+              threadId: "loose",
+              title: "SR thread",
+              ...target,
+            },
+          },
+        ],
+        [
+          "/api/v1/placements",
+          {
+            schemaVersion: 1,
+            via: "t3",
+            command: { type: "unplace", host: context.host, threadId: "loose" },
+          },
+        ],
+      ]);
+      const [url, body] = writes[2] as [string, Record<string, unknown>];
+      assert.strictEqual(url, "/api/v1/projects/w/commands");
+      assert.deepStrictEqual(
+        { ...body, commandId: typeof body.commandId },
+        {
+          schemaVersion: 1,
+          commandId: "string",
+          expectedRecordRevision: "rev-7",
+          command: { type: "setMetadata", set: target },
+        },
+      );
+      assert.strictEqual(writes.length, 3, "a work item keeps a subdomain, so nothing is sent");
+      assert.strictEqual(removal.reason, "refused");
+    }).pipe(Effect.provide(hub.layer));
+  });
+
+  it.effect("moves the record when a link lands between the read and the placement", () => {
+    let reads = 0;
+    const hub = hubWith({
+      "GET /api/portfolio": () => {
+        reads += 1;
+        return Response.json({
+          projects:
+            reads === 1
+              ? {}
+              : {
+                  w: {
+                    id: "w",
+                    status: "active",
+                    domain: "home",
+                    thread: { host: context.host, threadId: "t" },
+                  },
+                },
+        });
+      },
+      "POST /api/v1/placements": () =>
+        Response.json(
+          { schemaVersion: 1, error: { code: "owned-by-record", detail: "w" } },
+          { status: 409 },
+        ),
+      "GET /api/v1/projects/w": () => Response.json({ recordRevision: "rev-1" }),
+      "POST /api/v1/projects/w/commands": () => Response.json({ schemaVersion: 1 }),
+    });
+    return Effect.gen(function* () {
+      const tracker = yield* TrackerHub.TrackerHub;
+      yield* tracker.placeThread({
+        threadId: "t" as never,
+        title: "T",
+        target: { domain: "datax", subdomain: "support" },
+      });
+      assert.deepStrictEqual(
+        hub.sent.filter((s) => s.method === "POST").map((s) => s.url),
+        ["/api/v1/placements", "/api/v1/projects/w/commands"],
+      );
+    }).pipe(Effect.provide(hub.layer));
+  });
+
+  it.effect("adds a subdomain under its label's id, reusing one already listed", () => {
+    const hub = hubWith({
+      "GET /api/v1/structure": () =>
+        Response.json({
+          revision: "s1",
+          domains: [{ id: "datax", subdomains: [{ id: "support" }] }],
+        }),
+      "POST /api/v1/structure": () => Response.json({ schemaVersion: 1, revision: "s2" }),
+    });
+    return Effect.gen(function* () {
+      const tracker = yield* TrackerHub.TrackerHub;
+      assert.deepStrictEqual(
+        yield* tracker.createSubdomain({ domain: "datax", label: "Support" }),
+        { id: "support" },
+      );
+      assert.deepStrictEqual(
+        yield* tracker.createSubdomain({ domain: "datax", label: "Connector Requests!" }),
+        { id: "connector-requests" },
+      );
+      const refused = yield* Effect.flip(tracker.createSubdomain({ domain: "datax", label: "42" }));
+      assert.strictEqual(refused.reason, "refused");
+      assert.deepStrictEqual(
+        hub.sent.filter((s) => s.method === "POST").map((s) => s.body),
+        [
+          {
+            schemaVersion: 1,
+            expectedRevision: "s1",
+            via: "t3",
+            command: {
+              type: "createSubdomain",
+              domain: "datax",
+              id: "connector-requests",
+              label: "Connector Requests!",
+            },
+          },
+        ],
+      );
+    }).pipe(Effect.provide(hub.layer));
+  });
 });

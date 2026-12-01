@@ -142,7 +142,7 @@ import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerSettleAndAdvance } from "../settleAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
 import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
-import { handleThreadSectionMenuAction, listThreadSectionNames } from "../threadSections";
+import { handleThreadPlacementMenuAction, readThreadPlacementMenu } from "../threadPlacement";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -2950,15 +2950,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 titleRegeneration: configLoaded,
               },
               snoozePresets,
-              sectionNames: listThreadSectionNames(threadSections),
-              currentSection: threadSections[threadKey] ?? null,
+              placement: readThreadPlacementMenu(threadRef),
             }),
             position,
             source,
           ),
         );
         if (clicked._tag === "Failure" || clicked.value === null) return;
-        if (handleThreadSectionMenuAction(threadRef, clicked.value)) return;
+        if (handleThreadPlacementMenuAction(threadRef, clicked.value)) return;
         if (
           threadActionRequiresOperate(clicked.value) &&
           !checkThreadOperations([thread], isThreadTriageAction(clicked.value))

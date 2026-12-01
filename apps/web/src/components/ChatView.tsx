@@ -356,7 +356,7 @@ import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { useStartFreshOffer } from "./chat/useStartFreshOffer";
-import { useThreadSectionPickerStore } from "../threadSections";
+import { useThreadPlacementPickerStore } from "../threadPlacement";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
@@ -2978,8 +2978,9 @@ export default function ChatView(props: ChatViewProps) {
         scrollToEnd(true);
         focusComposerStable();
       },
+      // The id predates tracker placement; saved keybindings still name it.
       "thread.moveToSection": () => {
-        if (activeThreadRef) useThreadSectionPickerStore.getState().open(activeThreadRef);
+        if (activeThreadRef) useThreadPlacementPickerStore.getState().open(activeThreadRef, null);
       },
       ...terminalShortcuts,
       ...rightPanelShortcuts,

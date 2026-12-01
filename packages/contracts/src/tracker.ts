@@ -80,16 +80,27 @@ export const TrackerThreadLink = Schema.Struct({
 });
 export type TrackerThreadLink = typeof TrackerThreadLink.Type;
 
-/** The record a conversation on this server's host owns, by the record's own `thread`. */
+/**
+ * Where a conversation on this server's host is filed: the record it owns, by the record's
+ * own `thread`, or (`workId` null) a placement, the hub's label for a conversation with no record.
+ */
 export const TrackerThreadRecord = Schema.Struct({
   threadId: Schema.String,
-  workId: Schema.String,
+  workId: Schema.NullOr(Schema.String),
   domain: Schema.String,
   /** The hub's name for the domain, or its id when the hub names none. */
   domainLabel: Schema.String,
   subdomain: Schema.NullOr(Schema.String),
 });
 export type TrackerThreadRecord = typeof TrackerThreadRecord.Type;
+
+/** A domain a conversation can be moved to, with every listed subdomain (empty ones too). */
+export const TrackerCatalogueDomain = Schema.Struct({
+  id: Schema.String,
+  label: Schema.String,
+  subdomains: Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
+});
+export type TrackerCatalogueDomain = typeof TrackerCatalogueDomain.Type;
 
 export const TrackerPortfolio = Schema.Struct({
   /** The host name this server reports to the hub; links are scoped to it. */
@@ -103,8 +114,10 @@ export const TrackerPortfolio = Schema.Struct({
   works: Schema.Array(TrackerWorkSummary),
   attention: Schema.Array(TrackerAttentionItem),
   links: Schema.Array(TrackerThreadLink),
-  /** One entry per conversation on this host that owns a record, finished records included. */
+  /** One entry per conversation on this host that owns a record (finished ones included) or is placed. */
   threads: Schema.Array(TrackerThreadRecord),
+  /** Absent from a server older than placements. */
+  catalogue: Schema.optionalKey(Schema.Array(TrackerCatalogueDomain)),
 });
 export type TrackerPortfolio = typeof TrackerPortfolio.Type;
 
@@ -292,6 +305,29 @@ export const TrackerLinkThreadInput = Schema.Struct({
   expectedThreadId: Schema.NullOr(Schema.String),
 });
 export type TrackerLinkThreadInput = typeof TrackerLinkThreadInput.Type;
+
+/**
+ * Files a conversation under a domain and subdomain: the record it owns moves, or it gets a
+ * placement. A null target removes a placement; a record always keeps a subdomain.
+ */
+export const TrackerPlaceThreadInput = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.String,
+  target: Schema.NullOr(
+    Schema.Struct({ domain: TrimmedNonEmptyString, subdomain: TrimmedNonEmptyString }),
+  ),
+});
+export type TrackerPlaceThreadInput = typeof TrackerPlaceThreadInput.Type;
+
+export const TrackerCreateSubdomainInput = Schema.Struct({
+  domain: TrimmedNonEmptyString,
+  label: TrimmedNonEmptyString.check(Schema.isMaxLength(60)),
+});
+export type TrackerCreateSubdomainInput = typeof TrackerCreateSubdomainInput.Type;
+
+/** The new subdomain's id, made from its label. */
+export const TrackerCreatedSubdomain = Schema.Struct({ id: Schema.String });
+export type TrackerCreatedSubdomain = typeof TrackerCreatedSubdomain.Type;
 
 /** This conversation leaves the record it owns; the record then has no conversation. */
 export const TrackerUnlinkThreadInput = Schema.Struct({

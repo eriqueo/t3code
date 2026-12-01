@@ -1147,7 +1147,8 @@ export function groupSidebarThreadsByProject<
 
 /** The tracker record a sidebar thread owns, as the boring sidebar groups and labels it. */
 export interface SidebarTrackerRecord {
-  readonly workId?: string;
+  /** Null for a placement: a conversation filed with no record of its own. */
+  readonly workId?: string | null;
   readonly domain: string;
   readonly domainLabel: string;
   readonly subdomain: string | null;

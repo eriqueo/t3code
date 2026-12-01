@@ -3,40 +3,55 @@ import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled"
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
+import type { ThreadPlacementMenuState } from "../threadPlacement";
 
-export type ThreadSectionMenuId =
-  | "section"
-  | `section:set:${string}`
-  | "section:new"
-  | "section:clear";
-function buildThreadSectionMenuItem(
-  input: {
-    readonly sectionNames: readonly string[];
-    readonly currentSection: string | null;
-  },
+export type ThreadPlacementMenuId =
+  | "place"
+  | `place:domain:${string}`
+  | `place:set:${string}`
+  | `place:new:${string}`
+  | "place:clear";
+/** "Move to": each tracker domain with its subdomains, and a way out for a placement. */
+function buildThreadPlacementMenuItem(
+  placement: ThreadPlacementMenuState,
   resolve: MessageResolver,
-): ContextMenuItem<ThreadSectionMenuId> {
+): ContextMenuItem<ThreadPlacementMenuId> {
+  const current = placement.current;
   return {
-    id: "section",
-    label: resolve(msg("Move to section")),
+    id: "place",
+    label: resolve(msg("Move to")),
     icon: "folder",
     children: [
-      ...input.sectionNames.map((name) => ({
-        id: `section:set:${name}` as const,
-        label: name === input.currentSection ? resolve(msg("{name} (current)", { name })) : name,
-        disabled: name === input.currentSection,
+      ...placement.catalogue.map((domain) => ({
+        id: `place:domain:${domain.id}` as const,
+        label: domain.label,
+        children: [
+          ...domain.subdomains.map((sub) => {
+            const here = current?.domain === domain.id && current.subdomain === sub.id;
+            return {
+              id: `place:set:${domain.id}/${sub.id}` as const,
+              label: here ? resolve(msg("{name} (current)", { name: sub.label })) : sub.label,
+              disabled: here,
+            };
+          }),
+          {
+            id: `place:new:${domain.id}` as const,
+            label: resolve(msg("New subdomain…")),
+            icon: "plus",
+            separatorBefore: domain.subdomains.length > 0,
+          },
+        ],
       })),
-      {
-        id: "section:new",
-        label: resolve(msg("New section…")),
-        icon: "plus",
-        separatorBefore: input.sectionNames.length > 0,
-      },
-      ...(input.currentSection === null
-        ? []
-        : [
-            { id: "section:clear" as const, label: resolve(msg("Remove from section")), icon: "x" },
-          ]),
+      ...(placement.placed
+        ? [
+            {
+              id: "place:clear" as const,
+              label: resolve(msg("Remove from domain")),
+              icon: "x",
+              separatorBefore: true,
+            },
+          ]
+        : []),
     ],
   };
 }
@@ -68,7 +83,7 @@ export type ThreadActionMenuId =
   | "copy-thread-id"
   | "archive"
   | "delete"
-  | ThreadSectionMenuId;
+  | ThreadPlacementMenuId;
 
 export type DraftActionMenuId =
   | "copy"
@@ -161,8 +176,8 @@ export interface ThreadActionMenuState {
     readonly titleRegeneration: boolean;
   };
   readonly snoozePresets: ReadonlyArray<SnoozePreset>;
-  readonly sectionNames?: readonly string[];
-  readonly currentSection?: string | null;
+  /** Null hides "Move to": this thread's server reads no tracker hub. */
+  readonly placement?: ThreadPlacementMenuState | null;
   /** Guest links need their own grant, so the caller checks it instead of `canOperate`. */
   readonly canShareWithGuest?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
@@ -171,7 +186,8 @@ export interface ThreadActionMenuState {
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
-  if (action === "section" || action.startsWith("section:")) return false;
+  // The server checks the operate scope for each tracker write.
+  if (action === "place" || action.startsWith("place:")) return false;
   return ![
     "find",
     "new-thread-on-branch",
@@ -274,13 +290,7 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    buildThreadSectionMenuItem(
-      {
-        sectionNames: state.sectionNames ?? [],
-        currentSection: state.currentSection ?? null,
-      },
-      resolve,
-    ),
+    ...(state.placement ? [buildThreadPlacementMenuItem(state.placement, resolve)] : []),
     ...(state.hasCompletedRun && !state.isRunning
       ? [{ id: "mark-unread" as const, label: resolve(msg("Mark unread")), icon: "mail-open" }]
       : []),
