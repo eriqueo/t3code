@@ -58,11 +58,12 @@ function ThreadPlacementPickerContent(props: {
   const [saving, setSaving] = useState(false);
   const title = readThreadShell(props.target)?.title ?? gt("this conversation");
   const domain = menu?.catalogue.find((entry) => entry.id === domainId) ?? null;
+  const currentDomain = menu?.catalogue.find((entry) => entry.id === menu.current?.domain);
   const currentLabel = menu?.current
     ? [
-        menu.catalogue.find((entry) => entry.id === menu.current?.domain)?.label ??
-          menu.current.domain,
-        menu.current.subdomain,
+        currentDomain?.label ?? menu.current.domain,
+        currentDomain?.subdomains.find((sub) => sub.id === menu.current?.subdomain)?.label ??
+          menu.current.subdomain,
       ]
         .filter(Boolean)
         .join(" · ")

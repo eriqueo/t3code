@@ -249,6 +249,22 @@ const threadRecords = (portfolio: Json, host: string): TrackerPortfolio["threads
   return [...chosen.values()].map(({ entry }) => entry);
 };
 
+/**
+ * The record `threadId` on `host` owns, live first, whatever its domain: the hub refuses a
+ * placement for any owned thread, so a record with no domain must still be the one that moves.
+ */
+const recordOwning = (portfolio: Json, host: string, threadId: string): string | null => {
+  let finished: string | null = null;
+  for (const work of Object.values(record(portfolio.projects)).map(record)) {
+    const thread = record(work.thread);
+    if (text(thread.threadId) !== threadId || text(thread.host) !== host || text(work.id) === "")
+      continue;
+    if (!TERMINAL_STATUSES.has(text(work.status))) return text(work.id);
+    finished ??= text(work.id);
+  }
+  return finished;
+};
+
 // The hub's subdomain id rule: 2 to 24 characters, a letter first, then letters, digits or -.
 const subdomainIdFromLabel = (label: string): string | null => {
   const id = label
@@ -850,9 +866,7 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
       // A link can land between the ownership read and the placement; the hub refuses
       // that placement, so the second pass moves the record instead.
       for (let attempt = 0; attempt < 2; attempt += 1) {
-        const owner = threadRecords(record(yield* json("/api/portfolio")), host).find(
-          (entry) => entry.threadId === input.threadId && entry.workId !== null,
-        )?.workId;
+        const owner = recordOwning(record(yield* json("/api/portfolio")), host, input.threadId);
         if (owner) {
           if (input.target === null) {
             return yield* new TrackerHubError({

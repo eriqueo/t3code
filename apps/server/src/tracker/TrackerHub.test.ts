@@ -827,12 +827,8 @@ describe("TrackerHub", () => {
       "GET /api/portfolio": () =>
         Response.json({
           projects: {
-            w: {
-              id: "w",
-              status: "complete",
-              domain: "home",
-              thread: { host: context.host, threadId: "owned" },
-            },
+            // A record with no domain still owns its conversation, so it is the one that moves.
+            w: { id: "w", status: "complete", thread: { host: context.host, threadId: "owned" } },
           },
         }),
       "POST /api/v1/placements": () => Response.json({ schemaVersion: 1, placements: [] }),
