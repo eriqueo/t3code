@@ -1186,6 +1186,7 @@ export function trackerSidebarBranches<T>(
       groups.set(domain, branches);
       branches.set(null, { domain, label: domainLabel, subdomain: null, threads: [], works: [] });
     }
+    if (domain === "bots") return branches.get(null)!;
     let branch = branches.get(sub);
     if (!branch) {
       branch = { domain, label: subLabel, subdomain: sub, threads: [], works: [] };
