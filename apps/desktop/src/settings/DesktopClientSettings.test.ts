@@ -61,11 +61,6 @@ const clientSettings: ClientSettings = {
     "environment-1:/tmp/project-a": "separate",
   },
   sidebarProjectSortOrder: "manual",
-  sidebarThreadSections: {
-    "environment-1:thread-1": "1_datax",
-    "environment-1:thread-2": "2_hwc",
-    "environment-2:thread-1": "3_personal",
-  },
   sidebarThreadSortOrder: "created_at",
   boringSidebarEnabled: false,
   boringSidebarMultilineRows: false,

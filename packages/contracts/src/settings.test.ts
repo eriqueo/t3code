@@ -142,13 +142,15 @@ describe("storage cleanup settings", () => {
 });
 
 describe("ClientSettings rich text composer", () => {
-  it("preserves saved per-environment thread sections while decoding and writing preferences", () => {
+  it("still loads settings saved with the retired thread sections", () => {
     const saved = {
-      sidebarThreadSections: { '["home","thread-one"]': "hwc", '["work","thread-one"]': "datax" },
+      sidebarThreadSections: { '["home","thread-one"]': "hwc" },
+      sendShortcut: "mod-enter",
     };
-    expect(encodeClientSettings(decodeClientSettings(saved))).toMatchObject(saved);
-    expect(decodeClientSettingsPatch(saved)).toEqual(saved);
-    expect(decodeClientSettings({}).sidebarThreadSections).toEqual({});
+    expect(decodeClientSettings(saved).sendShortcut).toBe("mod-enter");
+    expect(encodeClientSettings(decodeClientSettings(saved))).not.toHaveProperty(
+      "sidebarThreadSections",
+    );
   });
   it("enables rich text for new and existing settings without a saved preference", () => {
     expect(decodeClientSettings({}).composerRichTextEnabled).toBe(true);
