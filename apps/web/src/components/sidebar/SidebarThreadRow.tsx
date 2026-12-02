@@ -628,8 +628,10 @@ type SidebarThreadRowProps = {
   // Set when the sidebar heads rows by tracker domain: the row drops its folder name,
   // folder icon, branch and tracker icon, and shows `trackerLabel` instead.
   trackerGrouped: boolean;
-  // The record's subdomain on a grouped row, `domain·subdomain` on a pinned one.
+  // The record's subdomain on a grouped row, `domain·subdomain` on a pinned one, or "Orchestrator".
   trackerLabel: string | null;
+  trackerRoot?: boolean | undefined;
+  trackerNeedsYou?: boolean | undefined;
   navigationParent?: string | undefined;
   variantAction: SidebarSweepAction;
   settlementSupported: boolean;
@@ -1299,6 +1301,20 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     )
   ) : null;
 
+  const trackerAttentionDot =
+    props.trackerGrouped && props.trackerNeedsYou ? (
+      <SharedTooltipTrigger
+        label={gt("Needs you")}
+        render={
+          <span
+            role="img"
+            aria-label={gt("Needs you")}
+            className="size-1.5 shrink-0 rounded-full bg-warning"
+          />
+        }
+      />
+    ) : null;
+
   const trackerLinkIndicator = props.trackerGrouped ? (
     props.trackerLabel === null ? null : (
       <span className="max-w-[40%] shrink-0 truncate text-2xs text-sidebar-muted-foreground">
@@ -1405,8 +1421,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   ? "flex flex-col justify-center px-2.5 py-1.5"
                   : "flex h-9 items-center gap-2.5 px-2.5",
                 // Lines titles up with the folder name, past its chevron and icon; a
-                // domain heading has no icon, so its rows sit one step in from it.
-                inFolder && (props.trackerGrouped ? "ps-5" : "ps-9"),
+                // domain heading has no icon, so its rows sit one step in from it
+                // (`ps-3` for domain-root orchestrators, `ps-5` inside subdomains).
+                inFolder && (props.trackerGrouped ? (props.trackerRoot ? "ps-3" : "ps-5") : "ps-9"),
               )}
               onClick={handleClick}
               onPointerEnter={intentPrefetch.onPointerEnter}
@@ -1436,6 +1453,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             {draftIndicator}
             {title}
             {multiline ? titleLineIcons : null}
+            {trackerAttentionDot}
             {trackerLinkIndicator}
             {pinIndicator}
             {multiline ? null : terminalStatusIcon}
@@ -1639,8 +1657,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 label for the wider row controls. */}
             {pinIndicator}
             {props.trackerGrouped ? (
-              <span className="min-w-0 flex-1 truncate font-normal text-secondary-label text-xs">
-                {props.trackerLabel}
+              <span className="flex min-w-0 flex-1 items-center gap-1.5 font-normal text-secondary-label text-xs">
+                <span className="min-w-0 truncate">{props.trackerLabel}</span>
+                {trackerAttentionDot}
               </span>
             ) : props.projectDisplayName ? (
               <span

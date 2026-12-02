@@ -70,6 +70,17 @@ export function domainSections(
       placed.add(id);
       return [work];
     });
+    const orchestratorId =
+      domain.orchestration === undefined || domain.orchestration === "orchestrated"
+        ? domain.orchestratorRecord
+        : null;
+    if (orchestratorId) {
+      const index = works.findIndex((work) => work.id === orchestratorId);
+      if (index > 0) {
+        const [orchestrator] = works.splice(index, 1);
+        if (orchestrator !== undefined) works.unshift(orchestrator);
+      }
+    }
     return {
       id: domain.id,
       label: domain.label,

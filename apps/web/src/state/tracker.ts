@@ -26,7 +26,9 @@ export interface TrackerRead<A> {
 
 const EMPTY_READ = Atom.make(AsyncResult.initial<never, never>());
 
-type SidebarPortfolio = Pick<TrackerPortfolio, "domains" | "works">;
+type SidebarPortfolio = Pick<TrackerPortfolio, "domains" | "works"> & {
+  readonly catalogue?: TrackerPortfolio["catalogue"];
+};
 
 const sidebarPortfolioAtom = Atom.family((environmentId: EnvironmentId | null) =>
   Atom.make((get): SidebarPortfolio | null => {
@@ -36,7 +38,11 @@ const sidebarPortfolioAtom = Atom.family((environmentId: EnvironmentId | null) =
       () => null,
     );
     if (!portfolio) return null;
-    const next = { domains: portfolio.domains, works: portfolio.works };
+    const next: SidebarPortfolio = {
+      domains: portfolio.domains,
+      works: portfolio.works,
+      ...(portfolio.catalogue === undefined ? {} : { catalogue: portfolio.catalogue }),
+    };
     const previous = Option.getOrNull(get.self<SidebarPortfolio | null>());
     return previous && Equal.equals(previous, next) ? previous : next;
   }),

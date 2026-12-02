@@ -33,6 +33,7 @@ import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/en
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useSidebarPortfolio, useTrackerThreadRecords } from "../state/tracker";
+import { useUiStateStore } from "../uiStateStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { readLocalApi } from "../localApi";
 import type { Project } from "../types";
@@ -706,5 +707,163 @@ describe("sidebar tracker domains", () => {
       .toEqual([expect.stringContaining("datax-folder"), expect.stringContaining("nixos-folder")]);
     expect(texts('[data-testid="sidebar-domain-folder"]')).toEqual([]);
     expect(row("Refinery")).toContain("nixos-folder");
+  });
+
+  it("pins orchestrators at domain root, counts hidden works with attention dot, and uses hub catalogue labels", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    const previousExpanded = useUiStateStore.getState().projectExpandedById;
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    stack.defer(() => useUiStateStore.setState({ projectExpandedById: previousExpanded }));
+    stack.defer(() => vi.mocked(useTrackerThreadRecords).mockReset());
+    stack.defer(() => vi.mocked(useSidebarPortfolio).mockReset());
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+
+    const nixos = project("nixos-folder");
+    const datax = project("datax-folder");
+    const shell = (id: string, projectId: ProjectId) =>
+      makeThreadFixture({
+        environmentId: EnvironmentId.make("local"),
+        id: ThreadId.make(id),
+        projectId,
+        title: id,
+      }) as EnvironmentThreadShell;
+
+    vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
+    vi.mocked(useProjects).mockReturnValue([nixos, datax]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      shell("datax-orchestrator", datax.id),
+      shell("Server Query", nixos.id),
+    ]);
+
+    const key = (id: string) =>
+      scopedThreadKey(scopeThreadRef(EnvironmentId.make("local"), ThreadId.make(id)));
+    vi.mocked(useTrackerThreadRecords).mockReturnValue(
+      new Map([
+        [
+          key("datax-orchestrator"),
+          {
+            workId: "datax-orchestrator",
+            domain: "datax",
+            domainLabel: "DataX",
+            subdomain: "maintenance",
+          },
+        ],
+        [
+          key("Server Query"),
+          { workId: null, domain: "infra", domainLabel: "Infra", subdomain: "servers" },
+        ],
+      ]),
+    );
+    vi.mocked(useSidebarPortfolio).mockReturnValue({
+      catalogue: [
+        {
+          id: "datax",
+          label: "DataX",
+          subdomains: [{ id: "maintenance", label: "Maintenance" }],
+        },
+        {
+          id: "infra",
+          label: "Infra",
+          subdomains: [{ id: "servers", label: "Servers" }],
+        },
+      ],
+      domains: [
+        {
+          id: "datax",
+          label: "DataX",
+          colour: null,
+          orchestration: "orchestrated",
+          orchestratorRecord: "datax-orchestrator",
+          count: 2,
+          needYou: 1,
+          workIds: ["datax-orchestrator", "repairs"],
+          subdomains: [
+            {
+              id: "maintenance",
+              label: "Maintenance",
+              workIds: ["datax-orchestrator", "repairs"],
+            },
+          ],
+        },
+      ],
+      works: [
+        {
+          id: "datax-orchestrator",
+          title: "DataX Domain Orchestrator",
+          goal: "",
+          status: "active",
+          domain: "datax",
+          state: "ok",
+          waitingOnYou: true,
+          overdue: false,
+          openCards: 0,
+          lastWork: null,
+          progress: { done: 0, total: 0 },
+          standing: true,
+        },
+        {
+          id: "repairs",
+          title: "V3 repairs",
+          goal: "",
+          status: "active",
+          domain: "datax",
+          state: "you",
+          waitingOnYou: true,
+          overdue: false,
+          openCards: 1,
+          lastWork: null,
+          progress: { done: 0, total: 1 },
+        },
+      ],
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    await expect.element(screen.getByText("Orchestrator").first()).toBeInTheDocument();
+
+    const orchestratorRow = screen.container.querySelector(
+      `[data-sidebar-row="${key("datax-orchestrator")}"]`,
+    );
+    expect(orchestratorRow?.getAttribute("data-sidebar-parent")).toBe("domain:datax");
+    expect(orchestratorRow?.textContent).toContain("Orchestrator");
+    expect(orchestratorRow?.querySelector(".bg-warning")).not.toBeNull();
+    // Pinned once at domain root, not duplicated under Maintenance.
+    expect(
+      screen.container.querySelectorAll(`[data-sidebar-row="${key("datax-orchestrator")}"]`),
+    ).toHaveLength(1);
+
+    // Agentless work row displays work.id and keeps descriptive work.title in accessible label/tooltip.
+    const workButton = screen.container.querySelector('[data-sidebar-row="work:repairs"]');
+    expect(workButton?.getAttribute("data-sidebar-parent")).toBe("domain:datax/maintenance");
+    expect(workButton?.textContent).toBe("repairs");
+    expect(workButton?.getAttribute("aria-label")).toBe("repairs, V3 repairs");
+
+    // Placed thread under infra/servers resolves hub catalogue label "Servers".
+    expect(
+      screen.container.querySelector('[data-sidebar-row="domain:infra/servers"]')?.textContent,
+    ).toContain("Servers");
+
+    // Collapsing Maintenance hides its 1 agentless waitingOnYou work and shows count + amber dot.
+    const maintenanceHeader = screen
+      .getByRole("button", { name: /Maintenance/i })
+      .element() as HTMLButtonElement;
+    await act(() => maintenanceHeader.click());
+    await expect
+      .poll(
+        () =>
+          screen.container.querySelector('[data-sidebar-row="domain:datax/maintenance"]')
+            ?.textContent,
+      )
+      .toContain("1");
+    expect(
+      screen.container
+        .querySelector('[data-sidebar-row="domain:datax/maintenance"]')
+        ?.querySelector(".bg-warning"),
+    ).not.toBeNull();
   });
 });

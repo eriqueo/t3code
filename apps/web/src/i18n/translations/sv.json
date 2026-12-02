@@ -13235,5 +13235,9 @@
   "27d76249d09eb69f": "Granskningsguiden är klar",
   "faa3bb26abb39c93": "Granskningsguiden misslyckades",
   "b7df38b7d8792d78": "Öppna guiden",
-  "9e91e9a77b664e4e": "Kunde inte starta en granskningsguide"
+  "9e91e9a77b664e4e": "Kunde inte starta en granskningsguide",
+  "8b835293ea82f651": "Orkestrerare",
+  "9f63caf2290b8114": "Orkestrerare",
+  "d25661576338fcf0": "Behöver dig",
+  "fa68ee5d2a65efd8": "{pullRequest} tills {branch} nåtts"
 }

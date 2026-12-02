@@ -273,6 +273,7 @@ import {
 import { SidebarContent, SidebarGroup, useSidebar } from "./ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { TooltipScrollDismissArea } from "./ui/tooltip";
 import {
   composerDraftHasUserContent,
@@ -356,6 +357,7 @@ const sidebarProviderEntriesAtom = Atom.make((get) => {
 
 const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
 const EMPTY_THREADS: readonly EnvironmentThreadShell[] = [];
+const EMPTY_WORKS: readonly TrackerWorkSummary[] = [];
 const EMPTY_DRAFT_IDS: readonly DraftId[] = [];
 
 const SETTLED_TAIL_INITIAL_COUNT = 10;
@@ -411,15 +413,23 @@ type SidebarFolderSource =
       readonly domain: string | null;
       readonly label: string;
       readonly subdomain: string | null;
+      readonly orchestratorWorkId?: string | null | undefined;
       readonly parentRow: string | null;
       readonly works: readonly TrackerWorkSummary[];
       readonly threads: readonly EnvironmentThreadShell[];
     };
 
-type SidebarFolder = SidebarFolderSource & {
-  readonly collapsed: boolean;
-  readonly hiddenThreads: readonly EnvironmentThreadShell[];
-};
+type SidebarFolder =
+  | (Extract<SidebarFolderSource, { readonly kind: "project" }> & {
+      readonly collapsed: boolean;
+      readonly hiddenThreads: readonly EnvironmentThreadShell[];
+    })
+  | (Extract<SidebarFolderSource, { readonly kind: "domain" }> & {
+      readonly collapsed: boolean;
+      readonly hiddenThreads: readonly EnvironmentThreadShell[];
+      readonly hiddenWorks: readonly TrackerWorkSummary[];
+      readonly hiddenNeedsAttention: boolean;
+    });
 
 // Kept with the project folders' open state, under keys no project key can take.
 function sidebarDomainExpansionKey(domain: string | null): string {
@@ -623,6 +633,7 @@ function useSidebarThreads(input: {
     [order[index], order[other]] = [neighbor, domain];
     void updateClientSettings({ sidebarDomainOrder: order });
   };
+  const workById = new Map((portfolio?.works ?? []).map((work) => [work.id, work] as const));
   const folderSources: readonly SidebarFolderSource[] | null =
     folderGroups === null
       ? null
@@ -645,17 +656,23 @@ function useSidebarThreads(input: {
             .map((branch) => {
               const root = sidebarDomainRowId(branch.domain);
               const rowId = branch.subdomain ? root + "/" + branch.subdomain : root;
+              const domainCollapsed =
+                branch.subdomain === null &&
+                !resolveProjectExpanded(projectExpandedById, [
+                  sidebarDomainExpansionKey(branch.domain),
+                ]);
               return {
                 ...branch,
-                threads:
-                  branch.subdomain === null &&
-                  !resolveProjectExpanded(projectExpandedById, [
-                    sidebarDomainExpansionKey(branch.domain),
-                  ])
-                    ? branches
-                        .filter((child) => child.domain === branch.domain)
-                        .flatMap((child) => child.threads)
-                    : branch.threads,
+                threads: domainCollapsed
+                  ? branches
+                      .filter((child) => child.domain === branch.domain)
+                      .flatMap((child) => child.threads)
+                  : branch.threads,
+                works: domainCollapsed
+                  ? branches
+                      .filter((child) => child.domain === branch.domain)
+                      .flatMap((child) => child.works)
+                  : branch.works,
                 kind: "domain",
                 rowId,
                 parentRow: branch.subdomain ? root : null,
@@ -670,6 +687,28 @@ function useSidebarThreads(input: {
       ? null
       : folderSources.map((folder): SidebarFolder => {
           const collapsed = !resolveProjectExpanded(projectExpandedById, folder.expansionKeys);
+          const hiddenThreads = collapsed
+            ? folder.threads.filter((thread) => threadShellKey(thread) !== routeRowThreadKey)
+            : EMPTY_THREADS;
+          if (folder.kind === "project") {
+            return {
+              ...folder,
+              collapsed,
+              // A closed folder still shows the open thread, and hints at the rest.
+              threads: collapsed
+                ? routeThreadOnly(folder.threads, routeRowThreadKey)
+                : folder.threads,
+              hiddenThreads,
+            };
+          }
+          const hiddenWorks = collapsed ? folder.works : EMPTY_WORKS;
+          const hiddenNeedsAttention =
+            collapsed &&
+            (hiddenWorks.some((work) => work.waitingOnYou) ||
+              hiddenThreads.some((thread) => {
+                const workId = trackerRecords?.get(threadShellKey(thread))?.workId;
+                return workId ? workById.get(workId)?.waitingOnYou === true : false;
+              }));
           return {
             ...folder,
             collapsed,
@@ -677,9 +716,9 @@ function useSidebarThreads(input: {
             threads: collapsed
               ? routeThreadOnly(folder.threads, routeRowThreadKey)
               : folder.threads,
-            hiddenThreads: collapsed
-              ? folder.threads.filter((thread) => threadShellKey(thread) !== routeRowThreadKey)
-              : EMPTY_THREADS,
+            hiddenThreads,
+            hiddenWorks,
+            hiddenNeedsAttention,
           };
         });
   const orderedThreads = [
@@ -729,6 +768,7 @@ function useSidebarThreads(input: {
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
     projectFolders,
     groupedByTracker,
+    trackerWorkById: workById,
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
       setProjectExpanded(keys, !resolveProjectExpanded(projectExpandedById, keys));
@@ -1490,6 +1530,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     toggleWorkingShelf,
     projectFolders,
     groupedByTracker,
+    trackerWorkById,
     toggleProjectFolder,
     toggleDomainFolder,
     moveDomain,
@@ -3644,6 +3685,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       section: SidebarSection,
                       // The tree row of the project folder this row sits in.
                       folderRow?: string,
+                      folderDomain?: {
+                        readonly subdomain: string | null;
+                        readonly orchestratorWorkId?: string | null | undefined;
+                      },
                     ) => {
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
@@ -3665,6 +3710,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           : folderRow
                             ? "grouped"
                             : null;
+                      const trackerRecord = trackerRecords?.get(threadKey) ?? null;
+                      const trackerWorkId = trackerRecord?.workId ?? null;
+                      const isOrchestrator =
+                        folderDomain !== undefined &&
+                        folderDomain.subdomain === null &&
+                        folderDomain.orchestratorWorkId != null &&
+                        trackerWorkId === folderDomain.orchestratorWorkId;
+                      const trackerNeedsYou =
+                        trackerPlacement !== null &&
+                        trackerWorkId !== null &&
+                        trackerWorkById.get(trackerWorkId)?.waitingOnYou === true;
                       return (
                         <SortableThreadRow
                           key={threadKey}
@@ -3679,13 +3735,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           variant={rowVariant}
                           trackerGrouped={trackerPlacement !== null}
                           trackerLabel={
-                            trackerPlacement !== "pinned"
-                              ? null
-                              : sidebarTrackerRowLabel(
-                                  trackerRecords?.get(threadKey) ?? null,
-                                  trackerPlacement,
-                                )
+                            trackerPlacement === "pinned"
+                              ? sidebarTrackerRowLabel(trackerRecord, "pinned")
+                              : isOrchestrator
+                                ? gt("Orchestrator", { $context: "tracker domain role" })
+                                : null
                           }
+                          trackerRoot={isOrchestrator}
+                          trackerNeedsYou={trackerNeedsYou}
                           navigationParent={
                             folderRow ??
                             (section === "working" || section === "snoozed" || section === "settled"
@@ -3820,6 +3877,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 label={folder.label}
                                 collapsed={folder.collapsed}
                                 hiddenThreads={folder.hiddenThreads}
+                                hiddenWorksCount={folder.hiddenWorks.length}
+                                hiddenNeedsAttention={folder.hiddenNeedsAttention}
                                 subdomain={folder.subdomain}
                                 parentRow={folder.parentRow}
                                 rowId={folder.rowId}
@@ -3845,27 +3904,51 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             for (const work of folder.works) {
                               const refKey = trackerWorkThreadKeys.get(work.id);
                               const ref = refKey ? parseScopedThreadKey(refKey) : null;
+                              const isOrchestrator =
+                                folder.subdomain === null && folder.orchestratorWorkId === work.id;
                               const showWork = () => {
                                 if (isMobile) setOpenMobile(false);
                                 void router.navigate({ to: "/tracker", search: { work: work.id } });
                               };
                               items.push(
-                                <li key={"work:" + work.id} className="flex items-center ps-5">
-                                  <button
-                                    type="button"
-                                    data-sidebar-row={"work:" + work.id}
-                                    data-sidebar-parent={folder.rowId}
-                                    className="flex min-h-9 min-w-0 flex-1 items-center rounded px-2 text-left text-xs hover:bg-sidebar-row-hover"
-                                    onClick={() =>
-                                      ref && !needsYou ? navigateToThread(ref) : showWork()
+                                <li
+                                  key={"work:" + work.id}
+                                  className={cn(
+                                    "flex items-center",
+                                    isOrchestrator ? "ps-3" : "ps-5",
+                                  )}
+                                >
+                                  <SharedTooltipTrigger
+                                    label={work.title}
+                                    disabled={!work.title || work.title === work.id}
+                                    render={
+                                      <button
+                                        type="button"
+                                        data-sidebar-row={"work:" + work.id}
+                                        data-sidebar-parent={folder.rowId}
+                                        aria-label={
+                                          work.title && work.title !== work.id
+                                            ? `${work.id}, ${work.title}`
+                                            : work.id
+                                        }
+                                        className="flex h-9 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-(--control-radius) px-2.5 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                                        onClick={() =>
+                                          ref && !needsYou ? navigateToThread(ref) : showWork()
+                                        }
+                                      />
                                     }
                                   >
-                                    <span className="truncate">{work.title}</span>
-                                  </button>
+                                    <span className="min-w-0 truncate">{work.id}</span>
+                                    {isOrchestrator ? (
+                                      <span className="shrink-0 text-2xs text-sidebar-muted-foreground">
+                                        <T context="tracker domain role">Orchestrator</T>
+                                      </span>
+                                    ) : null}
+                                  </SharedTooltipTrigger>
                                   {work.waitingOnYou && (
                                     <button
                                       type="button"
-                                      className="text-xs text-warning-foreground"
+                                      className="shrink-0 cursor-pointer pe-2 text-xs text-warning-foreground hover:underline"
                                       onClick={showWork}
                                     >
                                       <T>Needs you</T>
@@ -3876,7 +3959,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             }
                           }
                           for (const thread of folder.threads) {
-                            items.push(renderThreadRow(thread, "active", folder.rowId));
+                            items.push(
+                              renderThreadRow(
+                                thread,
+                                "active",
+                                folder.rowId,
+                                folder.kind === "domain" ? folder : undefined,
+                              ),
+                            );
                           }
                         }
                         continue;

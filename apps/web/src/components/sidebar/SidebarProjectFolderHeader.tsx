@@ -66,6 +66,8 @@ export const SidebarDomainFolderHeader = memo(function SidebarDomainFolderHeader
   label: string;
   collapsed: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
+  hiddenWorksCount?: number | undefined;
+  hiddenNeedsAttention?: boolean | undefined;
   rowId: string;
   parentRow: string | null;
   subdomain: string | null;
@@ -75,7 +77,10 @@ export const SidebarDomainFolderHeader = memo(function SidebarDomainFolderHeader
 }) {
   const { collapsed, hiddenThreads } = props;
   const gt = useGT();
-  const dot = useHiddenThreadsDot(collapsed, hiddenThreads);
+  const resolve = useMessages();
+  const threadDot = useHiddenThreadsDot(collapsed, hiddenThreads);
+  const dot = collapsed && props.hiddenNeedsAttention ? "attention" : threadDot;
+  const hiddenCount = hiddenThreads.length + (props.hiddenWorksCount ?? 0);
   return (
     <li
       data-testid={props.subdomain ? "sidebar-subdomain-folder" : "sidebar-domain-folder"}
@@ -107,12 +112,12 @@ export const SidebarDomainFolderHeader = memo(function SidebarDomainFolderHeader
         </span>
         {dot ? (
           <span className={cn("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS_NAME[dot])}>
-            <span className="sr-only">{FOLDER_DOT_LABEL[dot]}</span>
+            <span className="sr-only">{resolve(FOLDER_DOT_LABEL[dot])}</span>
           </span>
         ) : null}
-        {collapsed && hiddenThreads.length > 0 ? (
+        {collapsed && hiddenCount > 0 ? (
           <span className="shrink-0 text-xs tabular-nums text-sidebar-muted-foreground">
-            {hiddenThreads.length}
+            {hiddenCount}
           </span>
         ) : null}
         <ChevronDownIcon

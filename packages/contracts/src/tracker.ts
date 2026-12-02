@@ -27,10 +27,17 @@ export const TrackerProgress = Schema.Struct({
 });
 export type TrackerProgress = typeof TrackerProgress.Type;
 
+export const TrackerDomainOrchestration = Schema.Literals(["manual", "driver", "orchestrated"]);
+export type TrackerDomainOrchestration = typeof TrackerDomainOrchestration.Type;
+
 export const TrackerDomain = Schema.Struct({
   id: Schema.String,
   label: Schema.String,
   colour: Schema.NullOr(Schema.String),
+  /** Domain automation mode from the hub (`manual`, `driver`, `orchestrated`); absent on older servers. */
+  orchestration: Schema.optionalKey(Schema.NullOr(TrackerDomainOrchestration)),
+  /** Standing orchestrator record pinned to the domain when orchestrated; absent on older servers. */
+  orchestratorRecord: Schema.optionalKey(Schema.NullOr(Schema.String)),
   count: Schema.Number,
   needYou: Schema.Number,
   workIds: Schema.Array(Schema.String),
@@ -59,6 +66,8 @@ export const TrackerWorkSummary = Schema.Struct({
   overdue: Schema.Boolean,
   lastWork: Schema.NullOr(Schema.String),
   progress: TrackerProgress,
+  /** True for permanent standing records; absent on older servers. */
+  standing: Schema.optionalKey(Schema.Boolean),
 });
 export type TrackerWorkSummary = typeof TrackerWorkSummary.Type;
 

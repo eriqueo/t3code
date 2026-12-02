@@ -13237,5 +13237,9 @@
   "27d76249d09eb69f": "Review guide ready",
   "faa3bb26abb39c93": "Review guide failed",
   "b7df38b7d8792d78": "Open guide",
-  "9e91e9a77b664e4e": "Could not start a review guide"
+  "9e91e9a77b664e4e": "Could not start a review guide",
+  "8b835293ea82f651": "Orchestrator",
+  "9f63caf2290b8114": "Orchestrator",
+  "d25661576338fcf0": "Needs you",
+  "fa68ee5d2a65efd8": "{pullRequest} to reach {branch}"
 }

@@ -137,6 +137,68 @@ describe("TrackerHub", () => {
     ]);
     assert.deepStrictEqual(portfolio.links, [{ workId: "a", threadId: "thread-1" }]);
     assert.strictEqual(portfolio.attention[0]?.workId, "a");
+    assert.strictEqual(portfolio.domains[0]?.orchestration, null);
+    assert.strictEqual(portfolio.domains[0]?.orchestratorRecord, null);
+    assert.strictEqual(portfolio.works[0]?.standing, false);
+  });
+
+  it("carries domain orchestration, orchestratorRecord, and standing from the hub portfolio", () => {
+    const portfolio = TrackerHub.portfolioFromHub(
+      {
+        portfolio: {
+          domains: [
+            {
+              id: "datax",
+              label: "DataX",
+              orchestration: "orchestrated",
+              orchestratorRecord: "datax-orchestrator",
+            },
+            { id: "mail", label: "Mail", orchestration: "manual", orchestratorRecord: null },
+          ],
+          groups: [
+            {
+              domain: "datax",
+              label: "DataX",
+              projects: ["datax-orchestrator"],
+              subdomains: [
+                { id: "maintenance", label: "Maintenance", projects: ["datax-orchestrator"] },
+              ],
+            },
+            {
+              domain: "mail",
+              label: "Mail",
+              projects: ["mail-commitments"],
+              subdomains: [{ id: "daily", label: "Daily", projects: ["mail-commitments"] }],
+            },
+          ],
+          projects: {
+            "datax-orchestrator": {
+              id: "datax-orchestrator",
+              title: "DataX Orchestrator",
+              status: "active",
+              state: "ok",
+              standing: true,
+            },
+            "mail-commitments": {
+              id: "mail-commitments",
+              title: "Mail",
+              status: "active",
+              state: "ok",
+            },
+          },
+        },
+        attention: {},
+        observations: {},
+      },
+      context,
+    );
+
+    assert.strictEqual(portfolio.domains[0]?.orchestration, "orchestrated");
+    assert.strictEqual(portfolio.domains[0]?.orchestratorRecord, "datax-orchestrator");
+    assert.strictEqual(portfolio.domains[1]?.orchestration, "manual");
+    assert.strictEqual(portfolio.domains[1]?.orchestratorRecord, null);
+    assert.strictEqual(portfolio.works.find((w) => w.id === "datax-orchestrator")?.standing, true);
+    assert.strictEqual(portfolio.works.find((w) => w.id === "mail-commitments")?.standing, false);
   });
 
   it("gives each thread on this host its record's domain, preferring work that can still move", () => {

@@ -106,6 +106,47 @@ describe("tracker logic", () => {
     expect(sections.map((section) => section.id)).toEqual(["infra"]);
   });
 
+  it("places an orchestrated domain's orchestrator first within its section", () => {
+    const sections = domainSections(
+      portfolio({
+        domains: [
+          {
+            id: "infra",
+            label: "Infra",
+            colour: null,
+            orchestration: "orchestrated",
+            orchestratorRecord: "infra-orchestrator",
+            count: 2,
+            needYou: 0,
+            workIds: ["agent-layout", "infra-orchestrator"],
+          },
+          {
+            id: "heartwood",
+            label: "Heartwood",
+            colour: null,
+            orchestration: "driver",
+            orchestratorRecord: "ignored-record",
+            count: 2,
+            needYou: 0,
+            workIds: ["crm", "ignored-record"],
+          },
+        ],
+        works: [
+          work("agent-layout", { domain: "infra" }),
+          work("infra-orchestrator", { domain: "infra", standing: true }),
+          work("crm", { domain: "heartwood" }),
+          work("ignored-record", { domain: "heartwood" }),
+        ],
+      }),
+      null,
+    );
+
+    expect(sections.map((section) => [section.id, section.works.map((item) => item.id)])).toEqual([
+      ["infra", ["infra-orchestrator", "agent-layout"]],
+      ["heartwood", ["crm", "ignored-record"]],
+    ]);
+  });
+
   it("shows no percentage for work without phases", () => {
     expect(progressFraction({ done: 0, total: 0 })).toBeNull();
     expect(progressFraction({ done: 1, total: 4 })).toBe(0.25);

@@ -13228,5 +13228,9 @@
   "27d76249d09eb69f": "Guia de revisão pronto",
   "faa3bb26abb39c93": "O guia de revisão falhou",
   "b7df38b7d8792d78": "Abrir guia",
-  "9e91e9a77b664e4e": "Não foi possível iniciar um guia de revisão"
+  "9e91e9a77b664e4e": "Não foi possível iniciar um guia de revisão",
+  "8b835293ea82f651": "Orquestrador",
+  "9f63caf2290b8114": "Orquestrador",
+  "d25661576338fcf0": "Precisa de você",
+  "fa68ee5d2a65efd8": "{pullRequest} até chegar em {branch}"
 }

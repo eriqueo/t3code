@@ -7,6 +7,7 @@ import {
   type TrackerAgentStart,
   type TrackerCreatedSubdomain,
   type TrackerCreateSubdomainInput,
+  type TrackerDomainOrchestration,
   type TrackerGetWorkInput,
   type TrackerPlaceThreadInput,
   type TrackerRunTrainInput,
@@ -103,6 +104,8 @@ const progressOf = (value: unknown) => {
   const progress = record(value);
   return { done: count(progress.done), total: count(progress.total) };
 };
+const orchestrationOf = (value: unknown): TrackerDomainOrchestration | null =>
+  value === "manual" || value === "driver" || value === "orchestrated" ? value : null;
 
 export interface HubPortfolioSources {
   readonly portfolio: unknown;
@@ -122,6 +125,21 @@ export const portfolioFromHub = (
   context: HubReadContext,
 ): TrackerPortfolio => {
   const portfolio = record(sources.portfolio);
+  const domainMeta = new Map<
+    string,
+    {
+      readonly orchestration: TrackerDomainOrchestration | null;
+      readonly orchestratorRecord: string | null;
+    }
+  >();
+  for (const domain of list(portfolio.domains).map(record)) {
+    const id = text(domain.id);
+    if (id === "") continue;
+    domainMeta.set(id, {
+      orchestration: orchestrationOf(domain.orchestration),
+      orchestratorRecord: textOrNull(domain.orchestratorRecord),
+    });
+  }
   const works = Object.values(record(portfolio.projects))
     .map(record)
     .filter((work) => !TERMINAL_STATUSES.has(text(work.status)))
@@ -137,6 +155,7 @@ export const portfolioFromHub = (
       overdue: work.overdue === true,
       lastWork: textOrNull(work.lastWork),
       progress: progressOf(work.progress),
+      standing: work.standing === true,
     }))
     .filter((work) => work.id !== "");
   const shown = new Set(works.map((work) => work.id));
@@ -147,25 +166,32 @@ export const portfolioFromHub = (
     liveProjects: count(record(portfolio.counts).projects),
     domains: list(portfolio.groups)
       .map(record)
-      .map((group) => ({
-        id: text(group.domain) || text(group.group),
-        label: text(group.label) || text(group.domain),
-        colour: textOrNull(group.colour),
-        count: count(group.count),
-        needYou: count(group.needYou),
-        subdomains: list(group.subdomains)
-          .map(record)
-          .map((sub) => ({
-            id: textOrNull(sub.id),
-            label: text(sub.label),
-            workIds: list(sub.projects)
-              .map(text)
-              .filter((id) => shown.has(id)),
-          })),
-        workIds: list(group.projects)
-          .map(text)
-          .filter((id) => shown.has(id)),
-      })),
+      .map((group) => {
+        const id = text(group.domain) || text(group.group);
+        const meta = domainMeta.get(id);
+        return {
+          id,
+          label: text(group.label) || text(group.domain),
+          colour: textOrNull(group.colour),
+          orchestration: orchestrationOf(group.orchestration) ?? meta?.orchestration ?? null,
+          orchestratorRecord:
+            textOrNull(group.orchestratorRecord) ?? meta?.orchestratorRecord ?? null,
+          count: count(group.count),
+          needYou: count(group.needYou),
+          subdomains: list(group.subdomains)
+            .map(record)
+            .map((sub) => ({
+              id: textOrNull(sub.id),
+              label: text(sub.label),
+              workIds: list(sub.projects)
+                .map(text)
+                .filter((workId) => shown.has(workId)),
+            })),
+          workIds: list(group.projects)
+            .map(text)
+            .filter((workId) => shown.has(workId)),
+        };
+      }),
     works,
     attention: list(record(sources.attention).cards)
       .map(record)

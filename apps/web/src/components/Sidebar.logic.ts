@@ -1161,6 +1161,8 @@ export interface TrackerSidebarBranch<T> {
   domain: string | null;
   label: string;
   subdomain: string | null;
+  /** Set on an orchestrated domain's root branch (`subdomain: null`). */
+  orchestratorWorkId?: string | null;
   threads: T[];
   works: TrackerWorkSummary[];
 }
@@ -1168,11 +1170,61 @@ export interface TrackerSidebarBranch<T> {
 export function trackerSidebarBranches<T>(
   threads: readonly T[],
   recordOf: (thread: T) => SidebarTrackerRecord | null,
-  portfolio: Pick<TrackerPortfolio, "domains" | "works"> | null,
+  portfolio:
+    | (Pick<TrackerPortfolio, "domains" | "works"> & {
+        readonly catalogue?: TrackerPortfolio["catalogue"];
+      })
+    | null,
   preferredOrder: readonly string[],
   needsYou: boolean,
   resolve: MessageResolver = m,
 ) {
+  const hubDomainOrder: string[] = [];
+  const seenHubDomains = new Set<string>();
+  const domainLabels = new Map<string, string>();
+  const subdomainLabels = new Map<string, Map<string, string>>();
+  const subdomainOrder = new Map<string, string[]>();
+
+  const registerSubdomain = (domainId: string, subId: string, subLabel: string) => {
+    let labels = subdomainLabels.get(domainId);
+    if (!labels) {
+      labels = new Map();
+      subdomainLabels.set(domainId, labels);
+    }
+    if (!labels.has(subId) && subLabel !== "") labels.set(subId, subLabel);
+    let order = subdomainOrder.get(domainId);
+    if (!order) {
+      order = [];
+      subdomainOrder.set(domainId, order);
+    }
+    if (!order.includes(subId)) order.push(subId);
+  };
+
+  for (const domain of portfolio?.catalogue ?? []) {
+    if (!seenHubDomains.has(domain.id)) {
+      seenHubDomains.add(domain.id);
+      hubDomainOrder.push(domain.id);
+    }
+    if (!domainLabels.has(domain.id) && domain.label !== "") {
+      domainLabels.set(domain.id, domain.label);
+    }
+    for (const sub of domain.subdomains) {
+      registerSubdomain(domain.id, sub.id, sub.label);
+    }
+  }
+  for (const domain of portfolio?.domains ?? []) {
+    if (!seenHubDomains.has(domain.id)) {
+      seenHubDomains.add(domain.id);
+      hubDomainOrder.push(domain.id);
+    }
+    if (!domainLabels.has(domain.id) && domain.label !== "") {
+      domainLabels.set(domain.id, domain.label);
+    }
+    for (const sub of domain.subdomains ?? []) {
+      if (sub.id !== null) registerSubdomain(domain.id, sub.id, sub.label);
+    }
+  }
+
   const groups = new Map<string | null, Map<string | null, TrackerSidebarBranch<T>>>();
   const ensure = (
     domain: string | null,
@@ -1186,7 +1238,6 @@ export function trackerSidebarBranches<T>(
       groups.set(domain, branches);
       branches.set(null, { domain, label: domainLabel, subdomain: null, threads: [], works: [] });
     }
-    if (domain === "bots") return branches.get(null)!;
     let branch = branches.get(sub);
     if (!branch) {
       branch = { domain, label: subLabel, subdomain: sub, threads: [], works: [] };
@@ -1216,13 +1267,24 @@ export function trackerSidebarBranches<T>(
       if (thread === undefined || needsYou) branch.works.push(work);
       else branch.threads.push(thread);
     };
+    const orchestratorId =
+      (domain.orchestration === undefined || domain.orchestration === "orchestrated") &&
+      domain.orchestratorRecord
+        ? domain.orchestratorRecord
+        : null;
+    if (orchestratorId !== null && domain.workIds.includes(orchestratorId)) {
+      place(orchestratorId, null, "");
+      const rootBranch = groups.get(domain.id)?.get(null);
+      if (rootBranch) rootBranch.orchestratorWorkId = orchestratorId;
+    }
     for (const sub of domain.subdomains ?? []) {
       for (const id of sub.workIds) place(id, sub.id, sub.label);
     }
     for (const id of domain.workIds) {
       const thread = byWork.get(id);
       const sub = thread === undefined ? null : (recordOf(thread)?.subdomain ?? null);
-      place(id, sub, sub ?? "");
+      const subLabel = sub === null ? "" : (subdomainLabels.get(domain.id)?.get(sub) ?? sub);
+      place(id, sub, subLabel);
     }
   }
   if (!needsYou) {
@@ -1231,17 +1293,46 @@ export function trackerSidebarBranches<T>(
       recordOf,
       resolve,
     )) {
+      const domainLabel =
+        group.domain === null ? group.label : (domainLabels.get(group.domain) ?? group.label);
       for (const thread of group.threads) {
         const sub = recordOf(thread)?.subdomain ?? null;
-        ensure(group.domain, group.label, sub, sub ?? "").threads.push(thread);
+        const subLabel =
+          sub === null
+            ? ""
+            : ((group.domain === null ? null : subdomainLabels.get(group.domain)?.get(sub)) ?? sub);
+        ensure(group.domain, domainLabel, sub, subLabel).threads.push(thread);
       }
     }
   }
-  return orderItemsByPreferredIds({
-    items: [...groups.values()],
-    preferredIds: preferredOrder,
-    getId: (branches) => branches.get(null)!.domain ?? "",
-  }).flatMap((branches) => [...branches.values()]);
+  const trackedGroups = [...groups.entries()]
+    .filter(([domain]) => domain !== null)
+    .map(([, branches]) => branches);
+  const untrackedBranches = groups.get(null);
+  const domainOrder = [...preferredOrder, ...hubDomainOrder];
+  const orderedTracked = orderItemsByPreferredIds({
+    items: trackedGroups,
+    preferredIds: domainOrder,
+    getId: (branches) => branches.get(null)!.domain!,
+  });
+  const orderedDomains = untrackedBranches
+    ? [...orderedTracked, untrackedBranches]
+    : orderedTracked;
+  return orderedDomains.flatMap((branches) => {
+    const root = branches.get(null);
+    const domainId = root?.domain ?? null;
+    const subOrder = domainId === null ? undefined : subdomainOrder.get(domainId);
+    const subs = [...branches.values()].filter((branch) => branch.subdomain !== null);
+    const orderedSubs =
+      subOrder && subOrder.length > 0
+        ? orderItemsByPreferredIds({
+            items: subs,
+            preferredIds: subOrder,
+            getId: (branch) => branch.subdomain!,
+          })
+        : subs;
+    return root ? [root, ...orderedSubs] : orderedSubs;
+  });
 }
 
 /**

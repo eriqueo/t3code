@@ -13228,5 +13228,9 @@
   "27d76249d09eb69f": "Review-Leitfaden bereit",
   "faa3bb26abb39c93": "Review-Leitfaden fehlgeschlagen",
   "b7df38b7d8792d78": "Leitfaden öffnen",
-  "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden"
+  "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden",
+  "8b835293ea82f651": "Orchestrator",
+  "9f63caf2290b8114": "Orchestrator",
+  "d25661576338fcf0": "Braucht dich",
+  "fa68ee5d2a65efd8": "{pullRequest}, bis {branch} erreicht ist"
 }

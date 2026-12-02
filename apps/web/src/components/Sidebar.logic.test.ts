@@ -45,6 +45,7 @@ import {
   resolveSidebarFolderDot,
   sidebarTrackerRowLabel,
   sidebarFolderExpansionKeys,
+  trackerSidebarBranches,
   withoutRemovedCheckout,
 } from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -55,7 +56,15 @@ import {
 } from "@t3tools/client-runtime/state/thread-sort";
 import { resolveProjectExpanded } from "../uiStateStore";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
-import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  type TrackerPortfolio,
+  type TrackerWorkSummary,
+} from "@t3tools/contracts";
 
 import {
   DEFAULT_INTERACTION_MODE,
@@ -1989,5 +1998,266 @@ describe("filterSidebarProjectScopeItems", () => {
 
     expect(filter("")).toEqual([ADD_PROJECT_SCOPE_ITEM_VALUE, "all", "p1"]);
     expect(filter("project")).toEqual(["p1"]);
+  });
+});
+
+describe("trackerSidebarBranches", () => {
+  const work = (id: string, patch: Partial<TrackerWorkSummary> = {}): TrackerWorkSummary => ({
+    id,
+    title: id,
+    goal: "",
+    domain: "infra",
+    status: "active",
+    state: "ok",
+    openCards: 0,
+    waitingOnYou: false,
+    overdue: false,
+    lastWork: null,
+    progress: { done: 0, total: 0 },
+    ...patch,
+  });
+
+  it("pins active and agentless orchestrators at the domain root without duplicating them in subdomains", () => {
+    const records = new Map([
+      [
+        "t-datax-orch",
+        {
+          workId: "datax-orchestrator",
+          domain: "datax",
+          domainLabel: "DataX",
+          subdomain: "maintenance",
+        },
+      ],
+      [
+        "t-v3",
+        {
+          workId: "v3-repairs",
+          domain: "datax",
+          domainLabel: "DataX",
+          subdomain: "maintenance",
+        },
+      ],
+    ]);
+    const portfolio: Pick<TrackerPortfolio, "domains" | "works"> = {
+      domains: [
+        {
+          id: "datax",
+          label: "DataX",
+          colour: null,
+          orchestration: "orchestrated",
+          orchestratorRecord: "datax-orchestrator",
+          count: 2,
+          needYou: 0,
+          workIds: ["v3-repairs", "datax-orchestrator"],
+          subdomains: [
+            {
+              id: "maintenance",
+              label: "Maintenance",
+              workIds: ["v3-repairs", "datax-orchestrator"],
+            },
+          ],
+        },
+        {
+          id: "infra",
+          label: "Infra",
+          colour: null,
+          orchestration: "orchestrated",
+          orchestratorRecord: "infra-orchestrator",
+          count: 2,
+          needYou: 0,
+          workIds: ["agent-layout", "infra-orchestrator"],
+          subdomains: [
+            { id: "agents", label: "Agents", workIds: ["infra-orchestrator"] },
+            { id: "apps", label: "apps", workIds: ["agent-layout"] },
+          ],
+        },
+      ],
+      works: [
+        work("datax-orchestrator", { domain: "datax", standing: true }),
+        work("v3-repairs", { domain: "datax" }),
+        work("infra-orchestrator", { domain: "infra", standing: true }),
+        work("agent-layout", { domain: "infra" }),
+      ],
+    };
+
+    const branches = trackerSidebarBranches(
+      ["t-datax-orch", "t-v3"],
+      (id) => records.get(id) ?? null,
+      portfolio,
+      [],
+      false,
+    );
+
+    expect(
+      branches.map((branch) => ({
+        domain: branch.domain,
+        sub: branch.subdomain,
+        orchestratorWorkId: branch.orchestratorWorkId ?? null,
+        threads: branch.threads,
+        works: branch.works.map((entry) => entry.id),
+      })),
+    ).toEqual([
+      {
+        domain: "datax",
+        sub: null,
+        orchestratorWorkId: "datax-orchestrator",
+        threads: ["t-datax-orch"],
+        works: [],
+      },
+      {
+        domain: "datax",
+        sub: "maintenance",
+        orchestratorWorkId: null,
+        threads: ["t-v3"],
+        works: [],
+      },
+      {
+        domain: "infra",
+        sub: null,
+        orchestratorWorkId: "infra-orchestrator",
+        threads: [],
+        works: ["infra-orchestrator"],
+      },
+      // Agents held only infra-orchestrator, so it is omitted completely.
+      {
+        domain: "infra",
+        sub: "apps",
+        orchestratorWorkId: null,
+        threads: [],
+        works: ["agent-layout"],
+      },
+    ]);
+  });
+
+  it("keeps bots subdomains normal and resolves placed labels/ordering from hub catalogue with Not tracked last", () => {
+    const records = new Map([
+      ["t-servers", { workId: null, domain: "infra", domainLabel: "Infra", subdomain: "servers" }],
+      ["t-bots", { workId: null, domain: "bots", domainLabel: "Bots", subdomain: "scheduled" }],
+    ]);
+    const portfolio: Pick<TrackerPortfolio, "domains" | "works" | "catalogue"> = {
+      catalogue: [
+        { id: "bots", label: "Bots", subdomains: [{ id: "scheduled", label: "Scheduled" }] },
+        {
+          id: "infra",
+          label: "Infra",
+          subdomains: [
+            { id: "agents", label: "Agents" },
+            { id: "servers", label: "Servers" },
+            { id: "apps", label: "Apps" },
+          ],
+        },
+        { id: "mail", label: "Mail", subdomains: [{ id: "daily", label: "Daily" }] },
+      ],
+      domains: [
+        {
+          id: "infra",
+          label: "Infra",
+          colour: null,
+          orchestration: "orchestrated",
+          orchestratorRecord: "infra-orchestrator",
+          count: 2,
+          needYou: 0,
+          workIds: ["infra-orchestrator", "scout-api"],
+          subdomains: [{ id: "apps", label: "Apps", workIds: ["scout-api"] }],
+        },
+        {
+          id: "mail",
+          label: "Mail",
+          colour: null,
+          orchestration: "manual",
+          orchestratorRecord: null,
+          count: 1,
+          needYou: 0,
+          workIds: ["mail-commitments"],
+          subdomains: [{ id: "daily", label: "Daily", workIds: ["mail-commitments"] }],
+        },
+      ],
+      works: [
+        work("infra-orchestrator", { domain: "infra", standing: true }),
+        work("scout-api", { domain: "infra" }),
+        work("mail-commitments", { domain: "mail", standing: true }),
+      ],
+    };
+
+    const branches = trackerSidebarBranches(
+      ["t-loose", "t-servers", "t-bots"],
+      (id) => records.get(id) ?? null,
+      portfolio,
+      ["", "mail"],
+      false,
+    );
+
+    expect(
+      branches.map((branch) => ({
+        domain: branch.domain,
+        sub: branch.subdomain,
+        label: branch.label,
+        threads: branch.threads,
+        works: branch.works.map((entry) => entry.id),
+      })),
+    ).toEqual([
+      { domain: "mail", sub: null, label: "Mail", threads: [], works: [] },
+      { domain: "mail", sub: "daily", label: "Daily", threads: [], works: ["mail-commitments"] },
+      { domain: "bots", sub: null, label: "Bots", threads: [], works: [] },
+      { domain: "bots", sub: "scheduled", label: "Scheduled", threads: ["t-bots"], works: [] },
+      { domain: "infra", sub: null, label: "Infra", threads: [], works: ["infra-orchestrator"] },
+      // Placed infra/servers thread takes hub label "Servers" and sits before "Apps" per catalogue.
+      { domain: "infra", sub: "servers", label: "Servers", threads: ["t-servers"], works: [] },
+      { domain: "infra", sub: "apps", label: "Apps", threads: [], works: ["scout-api"] },
+      { domain: null, sub: null, label: "Not tracked", threads: ["t-loose"], works: [] },
+    ]);
+  });
+
+  it("applies needsYou filtering to orchestrators without leaking quiet ones", () => {
+    const portfolio: Pick<TrackerPortfolio, "domains" | "works"> = {
+      domains: [
+        {
+          id: "datax",
+          label: "DataX",
+          colour: null,
+          orchestration: "orchestrated",
+          orchestratorRecord: "datax-orchestrator",
+          count: 1,
+          needYou: 0,
+          workIds: ["datax-orchestrator"],
+          subdomains: [
+            { id: "maintenance", label: "Maintenance", workIds: ["datax-orchestrator"] },
+          ],
+        },
+        {
+          id: "infra",
+          label: "Infra",
+          colour: null,
+          orchestration: "orchestrated",
+          orchestratorRecord: "infra-orchestrator",
+          count: 1,
+          needYou: 1,
+          workIds: ["infra-orchestrator"],
+          subdomains: [{ id: "agents", label: "Agents", workIds: ["infra-orchestrator"] }],
+        },
+      ],
+      works: [
+        work("datax-orchestrator", { domain: "datax", waitingOnYou: false, standing: true }),
+        work("infra-orchestrator", { domain: "infra", waitingOnYou: true, standing: true }),
+      ],
+    };
+
+    const branches = trackerSidebarBranches([], () => null, portfolio, [], true);
+
+    expect(
+      branches.map((branch) => ({
+        domain: branch.domain,
+        sub: branch.subdomain,
+        orchestratorWorkId: branch.orchestratorWorkId ?? null,
+        works: branch.works.map((entry) => entry.id),
+      })),
+    ).toEqual([
+      {
+        domain: "infra",
+        sub: null,
+        orchestratorWorkId: "infra-orchestrator",
+        works: ["infra-orchestrator"],
+      },
+    ]);
   });
 });
