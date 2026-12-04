@@ -132,6 +132,8 @@ export const TrackerPortfolio = Schema.Struct({
 });
 export type TrackerPortfolio = typeof TrackerPortfolio.Type;
 
+const TrackerPhaseGate = Schema.Literals(["auto", "review"]);
+
 export const TrackerPhase = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
@@ -140,6 +142,11 @@ export const TrackerPhase = Schema.Struct({
   done: Schema.NullOr(Schema.String),
   terminal: Schema.Boolean,
   wait: Schema.NullOr(Schema.String),
+  /** Absent from a server older than autonomous loop fields. */
+  detail: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  check: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  gate: Schema.optionalKey(Schema.NullOr(TrackerPhaseGate)),
+  budget: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export type TrackerPhase = typeof TrackerPhase.Type;
 

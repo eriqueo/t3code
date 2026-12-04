@@ -145,6 +145,38 @@ export function currentPhase(phases: ReadonlyArray<TrackerPhase>): TrackerPhase 
   );
 }
 
+export type LoopStage = "setup" | "looping" | "review" | "waiting" | "done";
+
+/** High-level lifecycle stage of a work item's autonomous loop. */
+export function deriveLoopStage(
+  work: Pick<TrackerWorkDetail, "phases" | "cards" | "waitingOnYou">,
+): LoopStage {
+  if (work.phases.length === 0) return "setup";
+  const phase = currentPhase(work.phases);
+  if (phase === null) return "done";
+  if (phase.status === "waiting") {
+    return phase.gate === "review" ? "review" : "waiting";
+  }
+  const hasOpenCard = work.cards.some((card) => card.status === "open");
+  if (hasOpenCard || work.waitingOnYou) return "waiting";
+  return "looping";
+}
+
+export function loopStageLabel(stage: LoopStage, resolve: MessageResolver = m): string {
+  switch (stage) {
+    case "setup":
+      return resolve(msg("Setup", { $context: "loop lifecycle stage" }));
+    case "looping":
+      return resolve(msg("Looping", { $context: "loop lifecycle stage" }));
+    case "review":
+      return resolve(msg("Review", { $context: "loop lifecycle stage" }));
+    case "waiting":
+      return resolve(msg("Waiting", { $context: "loop lifecycle stage" }));
+    case "done":
+      return resolve(msg("Done", { $context: "loop lifecycle stage" }));
+  }
+}
+
 /**
  * Why this conversation may not act on the record, or null when it owns it. The record's
  * own `thread` is the hub's owner; one released by settling has none.

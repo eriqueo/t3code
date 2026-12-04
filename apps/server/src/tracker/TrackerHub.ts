@@ -385,15 +385,23 @@ export const workFromHub = (value: unknown, context: HubReadContext): TrackerWor
     progress: progressOf(clock.progress),
     phases: list(work.phases)
       .map(record)
-      .map((phase) => ({
-        id: text(phase.id),
-        title: text(phase.title),
-        status: text(phase.status),
-        planned: textOrNull(phase.planned),
-        done: textOrNull(phase.done),
-        terminal: phase.terminal === true,
-        wait: textOrNull(record(phase.wait).what ?? phase.wait),
-      })),
+      .map((phase) => {
+        const rawGate = textOrNull(phase.gate);
+        const gate = rawGate === "auto" || rawGate === "review" ? rawGate : null;
+        return {
+          id: text(phase.id),
+          title: text(phase.title),
+          status: text(phase.status),
+          planned: textOrNull(phase.planned),
+          done: textOrNull(phase.done),
+          terminal: phase.terminal === true,
+          wait: textOrNull(record(phase.wait).ask ?? record(phase.wait).what ?? phase.wait),
+          detail: textOrNull(phase.detail),
+          check: textOrNull(phase.check),
+          gate,
+          budget: textOrNull(phase.budget),
+        };
+      }),
     cards: cards.map((card) => ({
       id: text(card.id),
       kind: text(card.kind),

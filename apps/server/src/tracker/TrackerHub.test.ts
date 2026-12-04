@@ -1076,4 +1076,55 @@ describe("TrackerHub", () => {
       assert.match(refused.detail, /no train for web/);
     }).pipe(Effect.provide(hub.layer));
   });
+
+  it("maps loop fields and prefers hub wait.ask over legacy wait.what", () => {
+    const work = TrackerHub.workFromHub(
+      {
+        project: "loop-demo",
+        title: "Loop demo",
+        domain: "infra",
+        goal: "Ship loop",
+        status: "active",
+        phases: [
+          {
+            id: "P1",
+            title: "Build",
+            status: "next",
+            gate: "auto",
+            check: "cargo test --locked",
+            budget: "3 tries",
+            detail: "Rust hub changes",
+          },
+          {
+            id: "P2",
+            title: "Review",
+            status: "waiting",
+            gate: "review",
+            wait: { on: "eric", since: "2026-12-04", ask: "Check preview", need: "decide" },
+            terminal: true,
+          },
+          {
+            id: "P3",
+            title: "Legacy",
+            status: "waiting",
+            wait: { what: "Old wait text" },
+          },
+        ],
+        cards: [],
+        briefs: [],
+        clock: { progress: { done: 0, total: 3 } },
+      },
+      context,
+    );
+
+    assert.isNotNull(work);
+    if (work === null) return;
+    assert.strictEqual(work.phases[0]?.gate, "auto");
+    assert.strictEqual(work.phases[0]?.check, "cargo test --locked");
+    assert.strictEqual(work.phases[0]?.budget, "3 tries");
+    assert.strictEqual(work.phases[0]?.detail, "Rust hub changes");
+    assert.strictEqual(work.phases[1]?.gate, "review");
+    assert.strictEqual(work.phases[1]?.wait, "Check preview");
+    assert.strictEqual(work.phases[2]?.wait, "Old wait text");
+  });
 });

@@ -5,6 +5,7 @@ import {
   cardStatusLabel,
   currentPhase,
   decisionCards,
+  deriveLoopStage,
   doneDecidingText,
   domainSections,
   linkedWorkIdForThread,
@@ -181,6 +182,53 @@ describe("tracker logic", () => {
     expect(currentPhase([phase("P1", "done")])).toBeNull();
     expect(currentPhase([phase("P1", "dropped"), phase("P2", "next")])?.id).toBe("P2");
     expect(currentPhase([phase("P1", "done"), phase("P2", "dropped")])).toBeNull();
+  });
+
+  it("derives loop lifecycle stages from phases, gates, and open cards", () => {
+    const phase = (
+      id: string,
+      status: string,
+      extra?: { gate?: "auto" | "review" | null; wait?: string | null },
+    ) => ({
+      id,
+      title: id,
+      status,
+      planned: null,
+      done: null,
+      terminal: false,
+      wait: extra?.wait ?? null,
+      gate: extra?.gate ?? null,
+    });
+
+    expect(deriveLoopStage({ phases: [], cards: [], waitingOnYou: false })).toBe("setup");
+    expect(
+      deriveLoopStage({
+        phases: [phase("P1", "done"), phase("P2", "next", { gate: "auto" })],
+        cards: [],
+        waitingOnYou: false,
+      }),
+    ).toBe("looping");
+    expect(
+      deriveLoopStage({
+        phases: [phase("P1", "waiting", { gate: "review", wait: "Review UI" })],
+        cards: [],
+        waitingOnYou: true,
+      }),
+    ).toBe("review");
+    expect(
+      deriveLoopStage({
+        phases: [phase("P1", "waiting", { wait: "External reply" })],
+        cards: [],
+        waitingOnYou: false,
+      }),
+    ).toBe("waiting");
+    expect(
+      deriveLoopStage({
+        phases: [phase("P1", "done"), phase("P2", "dropped")],
+        cards: [],
+        waitingOnYou: false,
+      }),
+    ).toBe("done");
   });
 
   it("sends actions only from the conversation that owns the record", () => {

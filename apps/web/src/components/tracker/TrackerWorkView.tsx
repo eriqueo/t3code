@@ -14,6 +14,8 @@ import { ThreadId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ArchiveIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
   MapIcon,
   TrainFrontIcon,
   ArrowUpRightIcon,
@@ -43,6 +45,8 @@ import { useTrackerAgentStart, useTrackerModelChoice } from "./useTrackerAgentSt
 import {
   currentPhase,
   decisionCards,
+  deriveLoopStage,
+  loopStageLabel,
   phaseStatusLabel,
   progressFraction,
   trackerDocUrl,
@@ -50,8 +54,17 @@ import {
   resumableThreadId,
   watchStateLabel,
   workStatus,
+  type LoopStage,
   type TrackerTone,
 } from "./tracker.logic";
+
+const LOOP_STAGE_CLASS: Record<LoopStage, string> = {
+  setup: "bg-muted text-muted-foreground",
+  looping: "bg-primary/15 text-primary",
+  review: "bg-warning/20 text-warning-foreground",
+  waiting: "bg-warning/20 text-warning-foreground",
+  done: "bg-success/15 text-success-foreground",
+};
 
 const TONE_CLASS: Record<TrackerTone, string> = {
   attention: "text-warning-foreground",
@@ -102,10 +115,13 @@ export function TrackerProgressBar(props: {
   );
 }
 
-function Section(props: { title: string; children: ReactNode }) {
+function Section(props: { title: string; aside?: ReactNode; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-2">
-      <h3 className="border-border border-b pb-1 font-serif text-base">{props.title}</h3>
+      <div className="flex items-center justify-between gap-2 border-border border-b pb-1">
+        <h3 className="font-serif text-base">{props.title}</h3>
+        {props.aside}
+      </div>
       {props.children}
     </section>
   );
@@ -441,6 +457,9 @@ export function TrackerWorkView(props: {
   );
   const navigate = useNavigate();
   const phase = currentPhase(work.phases);
+  const loopStage = deriveLoopStage(work);
+  const [expandedPhases, setExpandedPhases] = useState<Record<string, boolean>>({});
+  const togglePhase = (id: string) => setExpandedPhases((prev) => ({ ...prev, [id]: !prev[id] }));
   const { open: openCards, decided: decidedCards } = decisionCards(work.cards);
   // Decisions are answered on the full Tracker page inside T3, not in a browser.
   const openDecisions = () => void navigate({ to: "/tracker", search: { work: work.id } });
@@ -577,49 +596,124 @@ export function TrackerWorkView(props: {
         </Section>
       ) : null}
 
-      <Section title={gt("Roadmap")}>
+      <Section
+        title={gt("Loop")}
+        aside={
+          <span
+            className={cn(
+              "inline-flex items-center rounded-full px-2 py-0.5 font-medium text-2xs",
+              LOOP_STAGE_CLASS[loopStage],
+            )}
+          >
+            {loopStageLabel(loopStage, resolve)}
+          </span>
+        }
+      >
         {work.phases.length === 0 ? (
           <p className="text-muted-foreground text-sm">
             <T>
-              A task with no phases. Status: <Var>{work.status}</Var>.
+              No loop steps yet. Status: <Var>{work.status}</Var>.
             </T>
           </p>
         ) : (
-          <ol className="flex flex-col">
+          <ol className="flex flex-col gap-0.5">
             {work.phases.map((item) => {
               const isCurrent = item.id === phase?.id;
+              const hasDetails = Boolean(item.check || item.budget || item.detail);
+              const isExpanded =
+                expandedPhases[item.id] ?? (props.density === "page" && isCurrent && hasDetails);
               return (
                 <li
                   key={item.id}
                   aria-current={isCurrent ? "step" : undefined}
                   className={cn(
-                    "flex min-h-9 items-center gap-3 rounded-md px-2 py-1.5 text-sm",
+                    "flex flex-col rounded-md px-2 py-1.5 text-sm",
                     isCurrent ? "bg-accent ring-1 ring-primary ring-inset" : "odd:bg-muted/40",
                   )}
                 >
-                  <span className="w-8 shrink-0 font-mono text-muted-foreground text-xs">
-                    {item.id}
-                  </span>
-                  <span
-                    className={cn(
-                      // Wraps rather than truncates: the roadmap is read at a glance.
-                      "min-w-0 flex-1 text-pretty",
-                      item.status === "done" && "text-muted-foreground line-through",
-                      isCurrent && "font-medium",
+                  <div className="flex min-h-7 items-center gap-2">
+                    {hasDetails ? (
+                      <button
+                        type="button"
+                        onClick={() => togglePhase(item.id)}
+                        aria-expanded={isExpanded}
+                        aria-label={gt("Toggle step details")}
+                        className="-ml-1 inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+                      >
+                        {isExpanded ? (
+                          <ChevronDownIcon className="size-3.5" />
+                        ) : (
+                          <ChevronRightIcon className="size-3.5" />
+                        )}
+                      </button>
+                    ) : (
+                      <span className="size-4 shrink-0" aria-hidden />
                     )}
-                  >
-                    {item.title}
-                  </span>
-                  {isCurrent ? (
-                    <span className="shrink-0 font-medium text-primary text-xs">
-                      <T context="roadmap: the phase being worked on">Now</T>
+                    <span className="w-7 shrink-0 font-mono text-muted-foreground text-xs">
+                      {item.id}
                     </span>
-                  ) : null}
-                  {/* Strike-through and "Now" carry status; only a wait says something new. */}
-                  {item.status === "waiting" ? (
-                    <span className="shrink-0 text-warning-foreground text-xs">
-                      {phaseStatusLabel(item, resolve)}
-                    </span>
+                    <button
+                      type="button"
+                      disabled={!hasDetails}
+                      onClick={() => hasDetails && togglePhase(item.id)}
+                      className={cn(
+                        // Wraps rather than truncates: the loop is read at a glance.
+                        "min-w-0 flex-1 text-left text-pretty",
+                        hasDetails && "cursor-pointer",
+                        item.status === "done" && "text-muted-foreground line-through",
+                        isCurrent && "font-medium",
+                      )}
+                    >
+                      {item.title}
+                    </button>
+                    {item.gate ? (
+                      <span
+                        className={cn(
+                          "shrink-0 rounded px-1.5 py-0.5 font-medium text-3xs uppercase tracking-wide",
+                          item.gate === "review"
+                            ? "bg-warning/20 text-warning-foreground"
+                            : "bg-primary/15 text-primary",
+                        )}
+                      >
+                        {item.gate === "review" ? (
+                          <T context="loop step gate">Review</T>
+                        ) : (
+                          <T context="loop step gate">Auto</T>
+                        )}
+                      </span>
+                    ) : null}
+                    {isCurrent ? (
+                      <span className="shrink-0 font-medium text-primary text-xs">
+                        <T context="roadmap: the phase being worked on">Now</T>
+                      </span>
+                    ) : null}
+                    {/* Strike-through and "Now" carry status; only a wait says something new. */}
+                    {item.status === "waiting" ? (
+                      <span className="shrink-0 text-warning-foreground text-xs">
+                        {phaseStatusLabel(item, resolve)}
+                      </span>
+                    ) : null}
+                  </div>
+                  {isExpanded && hasDetails ? (
+                    <div className="mt-1.5 ml-11 flex flex-col gap-1 border-border/60 border-l pl-2.5 text-muted-foreground text-xs">
+                      {item.check ? (
+                        <p className="text-pretty">
+                          <span className="font-medium text-foreground">
+                            <T context="loop step check label">Check:</T>{" "}
+                          </span>
+                          <span className="font-mono">{item.check}</span>
+                        </p>
+                      ) : null}
+                      {item.budget ? (
+                        <p className="text-pretty">
+                          <span className="font-medium text-foreground">
+                            <T context="loop step budget label">Budget:</T>{" "}
+                          </span>
+                          {item.budget}
+                        </p>
+                      ) : null}
+                      {item.detail ? <p className="text-pretty">{item.detail}</p> : null}
+                    </div>
                   ) : null}
                 </li>
               );
@@ -628,7 +722,7 @@ export function TrackerWorkView(props: {
         )}
         {phase === null && work.phases.length > 0 ? (
           <p className="text-muted-foreground text-sm">
-            <T>Every phase is done.</T>
+            <T>Every loop step is done.</T>
           </p>
         ) : null}
       </Section>
