@@ -3104,7 +3104,7 @@ effectIt.effect.each([
 
 effectIt.effect("reads current startup state after waiting for the workspace lease", () =>
   Effect.gen(function* () {
-    const worktreePath = "/tmp/provider-start-fresh-state";
+    const worktreePath = "/tmp/provider-start-current-state";
     const release = yield* Deferred.make<void>();
     const readEntered = yield* Deferred.make<void>();
     const harness = makeLocalCommandHarness({

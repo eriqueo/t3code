@@ -84,7 +84,6 @@ import {
   resolvePreferredThreadWorktreePath,
   stagePendingTerminalLaunch,
 } from "../terminal/terminalLaunchContext";
-import { StartFreshCard } from "./StartFreshCard";
 import type { ThreadDetailScreenProps } from "./ThreadDetailScreen";
 import { ThreadScreenBinding, ThreadScreenFallback, ThreadScreenHost } from "./ThreadScreenHost";
 import { draftRouteIdentity } from "./thread-route-state";
@@ -1050,13 +1049,6 @@ function ThreadRouteContent(
         onOpenPullRequest={openPullRequest}
       />
       <ThreadScreenBinding
-        startFreshCard={
-          <StartFreshCard
-            environmentId={selectedThread.environmentId}
-            projection={selectedThreadDetail}
-            snapshotCurrent={selectedThreadDetailState.status === "live"}
-          />
-        }
         header={
           props.inspectorPresentation ? null : (
             <ThreadHeader

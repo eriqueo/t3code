@@ -355,7 +355,6 @@ import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullReq
 import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
-import { useStartFreshOffer } from "./chat/useStartFreshOffer";
 import { useThreadPlacementPickerStore } from "../threadPlacement";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
@@ -2791,15 +2790,7 @@ export default function ChatView(props: ChatViewProps) {
       : null,
     messages,
   );
-  const startFreshBanner = useStartFreshOffer({
-    environmentId,
-    projection: serverProjection,
-    snapshotCurrent: threadSyncPhase === null,
-    nowMinute,
-    usedTokens: activeContextWindow?.usedTokens ?? null,
-  });
   const composerBannerItems = (() => {
-    const startFreshItems = startFreshBanner === null ? [] : [startFreshBanner];
     const fallbackSelection = draftFallback?.selection;
     const defaultSelection =
       draftDefaultModelSelection ??
@@ -2879,7 +2870,6 @@ export default function ChatView(props: ChatViewProps) {
         ...freshSessionItems,
         ...heldSendItems,
         ...systemComposerBannerItems,
-        ...startFreshItems,
       ];
     }
     return [
@@ -2892,7 +2882,6 @@ export default function ChatView(props: ChatViewProps) {
       ...freshSessionItems,
       ...heldSendItems,
       ...systemComposerBannerItems,
-      ...startFreshItems,
       branchMismatchBannerItem(
         {
           mismatchKey: activeBranchMismatchKey,

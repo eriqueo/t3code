@@ -3,10 +3,6 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./startFresh": {
-      "types": "./src/startFresh.ts",
-      "import": "./src/startFresh.ts"
-    },
     "./githubMarkdownLinks": {
       "types": "./src/githubMarkdownLinks.ts",
       "import": "./src/githubMarkdownLinks.ts"
