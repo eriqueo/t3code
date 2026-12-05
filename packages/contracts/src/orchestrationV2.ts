@@ -1951,10 +1951,15 @@ export const OrchestrationV2DecisionDigestDecision = Schema.Struct({
 export type OrchestrationV2DecisionDigestDecision =
   typeof OrchestrationV2DecisionDigestDecision.Type;
 
+/** A wait on Eric with a `key` and a `project` can be accepted or replied to on the card. */
 export const OrchestrationV2DecisionDigestWait = Schema.Struct({
   text: Schema.String,
+  /** Stable across digests, such as `wait:{project}/{phase}`. */
+  key: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
   project: Schema.optional(Schema.String),
   projectTitle: Schema.optional(Schema.String),
+  /** The project's waiting phase. */
+  phase: Schema.optional(Schema.String),
   on: Schema.optional(Schema.String),
   link: Schema.optional(Schema.String),
   url: Schema.optional(Schema.String),
@@ -2015,6 +2020,48 @@ export const OrchestrationV2DecisionDigestAnswer = Schema.Struct({
 });
 export type OrchestrationV2DecisionDigestAnswer = typeof OrchestrationV2DecisionDigestAnswer.Type;
 
+/** `done` accepts the wait; `reply` sends Eric's comment back and needs one. */
+export const OrchestrationV2DecisionDigestWaitActionKind = Schema.Literals(["done", "reply"]);
+export type OrchestrationV2DecisionDigestWaitActionKind =
+  typeof OrchestrationV2DecisionDigestWaitActionKind.Type;
+
+/** What the user did with one wait. `actionId` is stable for the card and key. */
+export const OrchestrationV2DecisionDigestWaitAction = Schema.Struct({
+  key: TrimmedNonEmptyString,
+  action: OrchestrationV2DecisionDigestWaitActionKind,
+  comment: Schema.optional(Schema.String),
+  actionId: TrimmedNonEmptyString,
+  submittedAt: IsoDateTime,
+});
+export type OrchestrationV2DecisionDigestWaitAction =
+  typeof OrchestrationV2DecisionDigestWaitAction.Type;
+
+/** `steer` sends a note to the project and needs one; `close` and `park` end or pause it. */
+export const OrchestrationV2DecisionDigestProjectActionKind = Schema.Literals([
+  "steer",
+  "close",
+  "park",
+]);
+export type OrchestrationV2DecisionDigestProjectActionKind =
+  typeof OrchestrationV2DecisionDigestProjectActionKind.Type;
+
+/** What the user asked of one active project. `actionId` is stable for the card and project. */
+export const OrchestrationV2DecisionDigestProjectAction = Schema.Struct({
+  project: Schema.String,
+  action: OrchestrationV2DecisionDigestProjectActionKind,
+  comment: Schema.optional(Schema.String),
+  actionId: TrimmedNonEmptyString,
+  submittedAt: IsoDateTime,
+});
+export type OrchestrationV2DecisionDigestProjectAction =
+  typeof OrchestrationV2DecisionDigestProjectAction.Type;
+
+/** A wait the card can act on: it is on Eric and names its key and project. */
+export const isActionableDecisionDigestWait = (
+  wait: OrchestrationV2DecisionDigestWait,
+): wait is OrchestrationV2DecisionDigestWait & { readonly key: string; readonly project: string } =>
+  wait.on === "eric" && wait.key !== undefined && wait.project !== undefined;
+
 /** Decisions still answerable here: not answered yet, and not answered on their own page. */
 export const decisionDigestUnansweredCount = (card: {
   readonly digest: { readonly decisions: ReadonlyArray<OrchestrationV2DecisionDigestDecision> };
@@ -2038,6 +2085,13 @@ const OrchestrationV2DecisionDigestFields = {
   digest: OrchestrationV2DecisionDigest,
   digestStatus: OrchestrationV2DecisionDigestStatus,
   answers: Schema.Array(OrchestrationV2DecisionDigestAnswer),
+  // Cards stored before wait and project actions have neither key.
+  waitActions: Schema.Array(OrchestrationV2DecisionDigestWaitAction).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  projectActions: Schema.Array(OrchestrationV2DecisionDigestProjectAction).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
 } as const;
 
 export const OrchestrationV2TurnItem = Schema.Union([
@@ -4004,7 +4058,10 @@ export const OrchestrationV2Command = Schema.Union([
     createdAt: IsoDateTime,
     digest: OrchestrationV2DecisionDigest,
   }),
-  /** Records the user's answers on a current digest card and sends them to the thread. */
+  /**
+   * Records the user's answers, wait actions and project actions on a current digest card and
+   * sends them to the thread. At least one of the three lists has an entry.
+   */
   Schema.Struct({
     type: Schema.Literal("thread.decisionDigest.submit"),
     commandId: CommandId,
@@ -4016,7 +4073,27 @@ export const OrchestrationV2Command = Schema.Union([
         optionId: Schema.optional(TrimmedNonEmptyString),
         comment: Schema.optional(Schema.String),
       }),
-    ).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
+    )
+      .check(Schema.isMaxLength(50))
+      .pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+    waitActions: Schema.Array(
+      Schema.Struct({
+        key: TrimmedNonEmptyString,
+        action: OrchestrationV2DecisionDigestWaitActionKind,
+        comment: Schema.optional(Schema.String),
+      }),
+    )
+      .check(Schema.isMaxLength(50))
+      .pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+    projectActions: Schema.Array(
+      Schema.Struct({
+        project: TrimmedNonEmptyString,
+        action: OrchestrationV2DecisionDigestProjectActionKind,
+        comment: Schema.optional(Schema.String),
+      }),
+    )
+      .check(Schema.isMaxLength(100))
+      .pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   }),
 ]);
 export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;

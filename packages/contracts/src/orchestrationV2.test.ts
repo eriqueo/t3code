@@ -13,6 +13,7 @@ import {
 } from "./index.ts";
 import {
   decisionDigestUnansweredCount,
+  isActionableDecisionDigestWait,
   latestProviderTurnForAttempt,
   OrchestrationV2Command,
   OrchestrationV2DecisionDigest,
@@ -801,17 +802,29 @@ describe("decision digests", () => {
     ).toThrow();
   });
 
-  it("requires at least one answer to submit", () => {
-    const submit = (answers: ReadonlyArray<unknown>) =>
+  it("takes answers, wait actions and project actions, each defaulting to none", () => {
+    const submit = (fields: Record<string, unknown>) =>
       decodeCommand({
         type: "thread.decisionDigest.submit",
         commandId: "submit-1",
         threadId: "thread-orchestrator",
         itemId: "turn-item:decision-digest:pulse-build-3",
-        answers,
+        ...fields,
       });
-    expect(() => submit([])).toThrow();
-    expect(submit([{ key: "alpha/c1", optionId: "a" }]).type).toBe("thread.decisionDigest.submit");
+    // A client from before wait and project actions sends answers only.
+    expect(submit({ answers: [{ key: "alpha/c1", optionId: "a" }] })).toMatchObject({
+      answers: [{ key: "alpha/c1", optionId: "a" }],
+      waitActions: [],
+      projectActions: [],
+    });
+    expect(
+      submit({
+        waitActions: [{ key: "wait:alpha/p2", action: "done" }],
+        projectActions: [{ project: "alpha", action: "park" }],
+      }),
+    ).toMatchObject({ answers: [] });
+    expect(() => submit({ waitActions: [{ key: "wait:alpha/p2", action: "later" }] })).toThrow();
+    expect(() => submit({ projectActions: [{ project: "alpha", action: "delete" }] })).toThrow();
   });
 
   it("round-trips a digest card through the JSON item schema", () => {
@@ -838,8 +851,31 @@ describe("decision digests", () => {
       answers: [],
     });
     expect(item.type === "decision_digest" && decisionDigestUnansweredCount(item)).toBe(1);
+    // A card stored before wait and project actions has neither list.
+    expect(item).toMatchObject({ waitActions: [], projectActions: [] });
     expect(decodeOrchestrationV2TurnItemJson(encodeOrchestrationV2TurnItemJson(item))).toEqual(
       item,
     );
+  });
+
+  it("keeps a wait's key and phase, and acts only on Eric's waits that name both", () => {
+    const command = decodeCommand(
+      upsert({
+        waits: [
+          {
+            text: "Review the deck",
+            on: "eric",
+            key: "wait:alpha/p2",
+            project: "alpha",
+            phase: "p2",
+          },
+          { text: "Quote", on: "external", key: "wait:beta/p1", project: "beta" },
+          { text: "3 more decisions are open on the hub", on: "eric" },
+        ],
+      }),
+    );
+    if (command.type !== "thread.decisionDigest.upsert") throw new Error("Unexpected command");
+    expect(command.digest.waits[0]).toMatchObject({ key: "wait:alpha/p2", phase: "p2" });
+    expect(command.digest.waits.map(isActionableDecisionDigestWait)).toEqual([true, false, false]);
   });
 });

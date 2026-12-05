@@ -563,6 +563,8 @@ export const submitDecisionDigest = Effect.fn("EnvironmentCommands.submitDecisio
       threadId: input.threadId,
       itemId: input.itemId,
       answers: input.answers,
+      waitActions: input.waitActions,
+      projectActions: input.projectActions,
     });
   },
 );

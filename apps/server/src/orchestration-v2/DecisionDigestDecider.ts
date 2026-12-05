@@ -3,7 +3,10 @@ import * as NodeCrypto from "node:crypto";
 
 import {
   decisionDigestUnansweredCount,
+  isActionableDecisionDigestWait,
   type OrchestrationV2DecisionDigestAnswer,
+  type OrchestrationV2DecisionDigestProjectAction,
+  type OrchestrationV2DecisionDigestWaitAction,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
@@ -28,9 +31,33 @@ const itemStatus = (item: Pick<DecisionDigestItem, "digest" | "answers" | "diges
     ? ("waiting" as const)
     : ("completed" as const);
 
-/** Stable across retries of the same answer, so its receiver can replay it. */
-export const decisionDigestAnswerId = (itemId: string, key: string) =>
-  `dd-${NodeCrypto.createHash("sha256").update(`${itemId}|${key}`).digest("hex").slice(0, 32)}`;
+const stableId = (prefix: string, value: string) =>
+  `${prefix}-${NodeCrypto.createHash("sha256").update(value).digest("hex").slice(0, 32)}`;
+
+// Ids depend on the digest group and what was asked, not on the card: a newer card replaces the
+// old one while a submit can still be queued, and the same answer sent again from it must keep
+// its id so the receiver replays or drops it instead of acting twice.
+
+/** One answer per decision and card version, whichever card of the group carried it. */
+export const decisionDigestAnswerId = (groupKey: string, key: string, version: string) =>
+  stableId("dd", `${groupKey}|${key}|${version}`);
+
+/** The same action on the same wait, from any card of the group. */
+export const decisionDigestWaitActionId = (
+  groupKey: string,
+  key: string,
+  text: string,
+  action: string,
+  comment: string | undefined,
+) => stableId("ddw", `${groupKey}|wait|${key}|${text}|${action}|${comment ?? ""}`);
+
+/** The same action and note for the same project, from any card of the group. */
+export const decisionDigestProjectActionId = (
+  groupKey: string,
+  project: string,
+  action: string,
+  comment: string | undefined,
+) => stableId("ddp", `${groupKey}|project|${project}|${action}|${comment ?? ""}`);
 
 /**
  * The new card and the cards it supersedes, or nothing when a current card of the group is
@@ -69,6 +96,8 @@ export function decideDecisionDigestUpsert(input: {
     digest: command.digest,
     digestStatus: "current",
     answers: [],
+    waitActions: [],
+    projectActions: [],
   };
   const status = itemStatus(card);
   return {
@@ -87,7 +116,10 @@ export function decideDecisionDigestUpsert(input: {
 export const decisionDigestItemId = (commandId: string) =>
   `turn-item:decision-digest:${commandId}` as DecisionDigestItem["id"];
 
-/** The card with the answers recorded, and the message that tells the thread. */
+/**
+ * The card with the answers, wait actions and project actions recorded, and the message that
+ * tells the thread.
+ */
 export function decideDecisionDigestSubmit(input: {
   readonly command: SubmitCommand;
   readonly card: DecisionDigestItem | null;
@@ -97,6 +129,9 @@ export function decideDecisionDigestSubmit(input: {
   if (card === null) return Result.fail(`Decision digest ${command.itemId} was not found.`);
   if (card.digestStatus !== "current") {
     return Result.fail("This digest was replaced by a newer one.");
+  }
+  if (command.answers.length + command.waitActions.length + command.projectActions.length === 0) {
+    return Result.fail("Nothing to submit.");
   }
   const answered = new Set(card.answers.map((answer) => answer.key));
   const submittedAt = DateTime.formatIso(now);
@@ -125,7 +160,7 @@ export function decideDecisionDigestSubmit(input: {
     if (decision.kind === "question" && comment === undefined) {
       return Result.fail(`Decision ${answer.key} needs a written answer.`);
     }
-    const answerId = decisionDigestAnswerId(card.id, answer.key);
+    const answerId = decisionDigestAnswerId(card.digest.groupKey, answer.key, decision.version);
     recorded.push({
       key: answer.key,
       ...(option === undefined ? {} : { optionId: option.id, label: option.label }),
@@ -143,6 +178,88 @@ export function decideDecisionDigestSubmit(input: {
       answerId,
     });
   }
+
+  const actedWaits = new Set(card.waitActions.map((action) => action.key));
+  const recordedWaits: Array<OrchestrationV2DecisionDigestWaitAction> = [];
+  const sentWaits: Array<Record<string, string | null>> = [];
+  for (const waitAction of command.waitActions) {
+    const wait = card.digest.waits.find((candidate) => candidate.key === waitAction.key);
+    if (wait === undefined || !isActionableDecisionDigestWait(wait)) {
+      return Result.fail(`Wait ${waitAction.key} cannot be acted on from this card.`);
+    }
+    if (actedWaits.has(waitAction.key)) {
+      return Result.fail(`Wait ${waitAction.key} was already acted on.`);
+    }
+    actedWaits.add(waitAction.key);
+    const comment = waitAction.comment?.trim() || undefined;
+    if (waitAction.action === "reply" && comment === undefined) {
+      return Result.fail(`Wait ${waitAction.key} needs a reply.`);
+    }
+    const actionId = decisionDigestWaitActionId(
+      card.digest.groupKey,
+      wait.key,
+      wait.text,
+      waitAction.action,
+      comment,
+    );
+    recordedWaits.push({
+      key: waitAction.key,
+      action: waitAction.action,
+      ...(comment === undefined ? {} : { comment }),
+      actionId,
+      submittedAt,
+    });
+    sentWaits.push({
+      key: wait.key,
+      project: wait.project,
+      phase: wait.phase ?? null,
+      text: wait.text,
+      action: waitAction.action,
+      comment: comment ?? null,
+      actionId,
+    });
+  }
+
+  const actedProjects = new Set(card.projectActions.map((action) => action.project));
+  const recordedProjects: Array<OrchestrationV2DecisionDigestProjectAction> = [];
+  const sentProjects: Array<Record<string, string | null>> = [];
+  for (const projectAction of command.projectActions) {
+    const project = card.digest.activeProjects.find(
+      (candidate) => candidate.project === projectAction.project,
+    );
+    if (project === undefined) {
+      return Result.fail(`Project ${projectAction.project} is not on this card.`);
+    }
+    if (actedProjects.has(projectAction.project)) {
+      return Result.fail(`Project ${projectAction.project} was already acted on.`);
+    }
+    actedProjects.add(projectAction.project);
+    const comment = projectAction.comment?.trim() || undefined;
+    if (projectAction.action === "steer" && comment === undefined) {
+      return Result.fail(`Project ${projectAction.project} needs a note to steer it.`);
+    }
+    const actionId = decisionDigestProjectActionId(
+      card.digest.groupKey,
+      projectAction.project,
+      projectAction.action,
+      comment,
+    );
+    recordedProjects.push({
+      project: projectAction.project,
+      action: projectAction.action,
+      ...(comment === undefined ? {} : { comment }),
+      actionId,
+      submittedAt,
+    });
+    sentProjects.push({
+      project: project.project,
+      title: project.title,
+      action: projectAction.action,
+      comment: comment ?? null,
+      actionId,
+    });
+  }
+
   const answers = [...card.answers, ...recorded];
   const remaining = decisionDigestUnansweredCount({ digest: card.digest, answers });
   const json = JSON.stringify({
@@ -150,9 +267,17 @@ export function decideDecisionDigestSubmit(input: {
     digestId: card.digest.digestId,
     generation: card.digest.generation,
     answers: sent,
+    ...(sentWaits.length === 0 ? {} : { waitActions: sentWaits }),
+    ...(sentProjects.length === 0 ? {} : { projectActions: sentProjects }),
     remaining,
   });
-  const next: DecisionDigestItem = { ...card, answers, updatedAt: now };
+  const next: DecisionDigestItem = {
+    ...card,
+    answers,
+    waitActions: [...card.waitActions, ...recordedWaits],
+    projectActions: [...card.projectActions, ...recordedProjects],
+    updatedAt: now,
+  };
   const status = itemStatus(next);
   return Result.succeed({
     card: {

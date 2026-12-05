@@ -6,28 +6,95 @@ import {
   AuthOrchestrationOperateScope,
   decisionDigestUnansweredCount,
   type EnvironmentId,
+  isActionableDecisionDigestWait,
+  type OrchestrationV2DecisionDigestActiveProject,
   type OrchestrationV2DecisionDigestDecision,
+  type OrchestrationV2DecisionDigestProjectAction,
+  type OrchestrationV2DecisionDigestProjectActionKind,
   type OrchestrationV2DecisionDigestProjectState,
+  type OrchestrationV2DecisionDigestWait,
+  type OrchestrationV2DecisionDigestWaitAction,
+  type OrchestrationV2DecisionDigestWaitActionKind,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { T, useGT, Var } from "gt-react";
-import { CheckIcon, ExternalLinkIcon, HistoryIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { CheckIcon, ChevronDownIcon, ExternalLinkIcon, HistoryIcon } from "lucide-react";
+import { Fragment, type MouseEvent, useId, useState } from "react";
 
+import { cn } from "~/lib/utils";
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
+import { formatMonthDayTime } from "../../timestampFormat";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { Textarea } from "../ui/textarea";
+import { Toggle } from "../ui/toggle";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { MarkdownThreadLink } from "./MarkdownThreadLink";
 import { WorkLogRow } from "./WorkLog";
 
 type DecisionDigestItem = Extract<OrchestrationV2TurnItem, { readonly type: "decision_digest" }>;
 type Draft = { readonly optionId: string | null; readonly comment: string };
 type SubmitAnswer = { key: string; optionId?: string; comment?: string };
+/** `later` keeps the wait open without sending anything. */
+type WaitChoice = OrchestrationV2DecisionDigestWaitActionKind | "later";
+type WaitDraft = { readonly action: WaitChoice | null; readonly comment: string };
+type SubmitWaitAction = {
+  key: string;
+  action: OrchestrationV2DecisionDigestWaitActionKind;
+  comment?: string;
+};
+type ProjectDraft = {
+  readonly action: OrchestrationV2DecisionDigestProjectActionKind | null;
+  readonly comment: string;
+};
+type SubmitProjectAction = {
+  project: string;
+  action: OrchestrationV2DecisionDigestProjectActionKind;
+  comment?: string;
+};
+type ActionableWait = OrchestrationV2DecisionDigestWait & {
+  readonly key: string;
+  readonly project: string;
+};
+
+const emptyWaitDraft: WaitDraft = { action: null, comment: "" };
+const emptyProjectDraft: ProjectDraft = { action: null, comment: "" };
+
+/** Accept may carry a comment; Reply needs one. Later and no choice send nothing. */
+function readyWaitAction(key: string, draft: WaitDraft): SubmitWaitAction | null {
+  const comment = draft.comment.trim();
+  if (draft.action === "done") return { key, action: "done", ...(comment ? { comment } : {}) };
+  if (draft.action === "reply" && comment) return { key, action: "reply", comment };
+  return null;
+}
+
+/** Close and Park go as chosen; a note with no other choice steers the project. */
+function readyProjectAction(project: string, draft: ProjectDraft): SubmitProjectAction | null {
+  const comment = draft.comment.trim();
+  if (draft.action === "close" || draft.action === "park") {
+    return { project, action: draft.action, ...(comment ? { comment } : {}) };
+  }
+  if (comment) return { project, action: "steer", comment };
+  return null;
+}
+
+/** Waits on Eric that the card can act on, first of each key only. */
+function actionableWaits(
+  waits: ReadonlyArray<OrchestrationV2DecisionDigestWait>,
+): ReadonlySet<OrchestrationV2DecisionDigestWait> {
+  const keys = new Set<string>();
+  const out = new Set<OrchestrationV2DecisionDigestWait>();
+  for (const wait of waits) {
+    if (!isActionableDecisionDigestWait(wait) || keys.has(wait.key)) continue;
+    keys.add(wait.key);
+    out.add(wait);
+  }
+  return out;
+}
 
 // Lines can repeat, so each key is the text plus how many times it appeared before.
 const keyedByText = <A,>(
@@ -97,9 +164,14 @@ function CurrentDecisionDigestCard(props: {
     label: "submit decision digest",
   });
   const [drafts, setDrafts] = useState<Readonly<Record<string, Draft>>>({});
+  const [waitDrafts, setWaitDrafts] = useState<Readonly<Record<string, WaitDraft>>>({});
+  const [projectDrafts, setProjectDrafts] = useState<Readonly<Record<string, ProjectDraft>>>({});
+  const [openProjects, setOpenProjects] = useState<ReadonlySet<string>>(() => new Set());
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const answers = new Map(item.answers.map((answer) => [answer.key, answer]));
+  const waitActions = new Map(item.waitActions.map((action) => [action.key, action]));
+  const projectActions = new Map(item.projectActions.map((action) => [action.project, action]));
   const draftOf = (decision: OrchestrationV2DecisionDigestDecision) =>
     drafts[decision.key] ?? initialDraft(decision);
   const setDraft = (decision: OrchestrationV2DecisionDigestDecision, next: Partial<Draft>) =>
@@ -107,25 +179,73 @@ function CurrentDecisionDigestCard(props: {
       ...current,
       [decision.key]: { ...(current[decision.key] ?? initialDraft(decision)), ...next },
     }));
+  const setWaitDraft = (key: string, next: Partial<WaitDraft>) =>
+    setWaitDrafts((current) => ({
+      ...current,
+      [key]: { ...(current[key] ?? emptyWaitDraft), ...next },
+    }));
+  const setProjectDraft = (project: string, next: ProjectDraft) =>
+    setProjectDrafts((current) => ({ ...current, [project]: next }));
+  const toggleProject = (project: string) =>
+    setOpenProjects((current) => {
+      const next = new Set(current);
+      if (!next.delete(project)) next.add(project);
+      return next;
+    });
   const ready = digest.decisions.flatMap((decision) => {
     if (answers.has(decision.key) || decision.kind === "hub") return [];
     const answer = readyAnswer(decision, draftOf(decision));
     return answer === null ? [] : [answer];
   });
+  const actionable = actionableWaits(digest.waits);
+  const openWaits = [...actionable].filter(
+    (wait): wait is ActionableWait =>
+      isActionableDecisionDigestWait(wait) && !waitActions.has(wait.key),
+  );
+  const readyWaits = openWaits.flatMap((wait) => {
+    const action = readyWaitAction(wait.key, waitDrafts[wait.key] ?? emptyWaitDraft);
+    return action === null ? [] : [action];
+  });
+  const readyProjects = digest.activeProjects.flatMap((project) => {
+    if (projectActions.has(project.project)) return [];
+    const action = readyProjectAction(
+      project.project,
+      projectDrafts[project.project] ?? emptyProjectDraft,
+    );
+    return action === null ? [] : [action];
+  });
   const unanswered = decisionDigestUnansweredCount(item);
   const hasNeeds = digest.decisions.length > 0 || digest.waits.length > 0;
+  const readyCount = ready.length + readyWaits.length + readyProjects.length;
+  const showFooter = unanswered > 0 || openWaits.length > 0 || readyProjects.length > 0;
+  const everythingReady =
+    unanswered + openWaits.length > 0 &&
+    ready.length === unanswered &&
+    readyWaits.length === openWaits.length;
+  const generatedLabel = formatMonthDayTime(digest.generatedAt) || digest.generatedAt;
+  // The set keeps the digest's order, so W1 is the first actionable wait.
+  const numberedWaits = [...actionable].filter(isActionableDecisionDigestWait);
 
   const submit = async () => {
-    if (ready.length === 0 || submitting) return;
+    if (readyCount === 0 || submitting) return;
     setSubmitting(true);
     setError(null);
     const result = await submitDigest({
       environmentId,
-      input: { threadId: item.threadId, itemId: item.id, answers: ready },
+      input: {
+        threadId: item.threadId,
+        itemId: item.id,
+        answers: ready,
+        waitActions: readyWaits,
+        projectActions: readyProjects,
+      },
     });
     setSubmitting(false);
     if (result._tag === "Success") {
       setDrafts({});
+      setWaitDrafts({});
+      setProjectDrafts({});
+      setOpenProjects(new Set());
       return;
     }
     if (isAtomCommandInterrupted(result)) return;
@@ -144,7 +264,14 @@ function CurrentDecisionDigestCard(props: {
         <h2 id={headingId} className="text-sm font-medium wrap-anywhere text-foreground">
           {digest.title}
         </h2>
-        <p className="text-xs text-muted-foreground">{digest.generatedAt}</p>
+        <p className="text-xs text-muted-foreground">
+          <Tooltip>
+            <TooltipTrigger tabIndex={0} render={<time dateTime={digest.generatedAt} />}>
+              {generatedLabel}
+            </TooltipTrigger>
+            <TooltipPopup>{digest.generatedAt}</TooltipPopup>
+          </Tooltip>
+        </p>
       </header>
 
       <section className="flex min-w-0 flex-col gap-3">
@@ -167,9 +294,28 @@ function CurrentDecisionDigestCard(props: {
             ))}
           </ol>
         ) : null}
-        {digest.waits.length > 0 ? (
+        {numberedWaits.length > 0 ? (
+          <ol className="flex min-w-0 flex-col gap-3">
+            {numberedWaits.map((wait, index) => (
+              <WaitRow
+                key={wait.key}
+                environmentId={environmentId}
+                number={index + 1}
+                wait={wait}
+                draft={waitDrafts[wait.key] ?? emptyWaitDraft}
+                action={waitActions.get(wait.key)}
+                disabled={submitting || !canOperate}
+                onChange={(next) => setWaitDraft(wait.key, next)}
+              />
+            ))}
+          </ol>
+        ) : null}
+        {digest.waits.length > actionable.size ? (
           <ul className="flex min-w-0 flex-col gap-1 text-sm text-muted-foreground">
-            {keyedByText(digest.waits, (wait) => wait.text).map(([key, wait]) => (
+            {keyedByText(
+              digest.waits.filter((wait) => !actionable.has(wait)),
+              (wait) => wait.text,
+            ).map(([key, wait]) => (
               <li key={key} className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
                 {wait.projectTitle !== undefined ? (
                   <ProjectTitle
@@ -218,23 +364,22 @@ function CurrentDecisionDigestCard(props: {
                 <th>{gt("Project", { $context: "table column" })}</th>
                 <th>{gt("State", { $context: "table column: a project's state" })}</th>
                 <th>{gt("Status", { $context: "table column: a project's one-line summary" })}</th>
+                <th>{gt("Actions", { $context: "table column: act on a project" })}</th>
               </tr>
             </thead>
             <tbody>
               {digest.activeProjects.map((project) => (
-                <tr key={project.project} className="border-t border-border/40 align-top">
-                  <td className="max-w-40 py-1.5 pe-2 wrap-anywhere">
-                    <ProjectTitle
-                      environmentId={environmentId}
-                      title={project.title}
-                      link={project.link}
-                    />
-                  </td>
-                  <td className="py-1.5 pe-2">
-                    <ProjectStatePill state={project.state} />
-                  </td>
-                  <td className="py-1.5 text-muted-foreground wrap-anywhere">{project.summary}</td>
-                </tr>
+                <ProjectRow
+                  key={project.project}
+                  environmentId={environmentId}
+                  project={project}
+                  open={openProjects.has(project.project)}
+                  draft={projectDrafts[project.project] ?? emptyProjectDraft}
+                  action={projectActions.get(project.project)}
+                  disabled={submitting || !canOperate}
+                  onToggle={() => toggleProject(project.project)}
+                  onChange={(next) => setProjectDraft(project.project, next)}
+                />
               ))}
             </tbody>
           </table>
@@ -249,7 +394,7 @@ function CurrentDecisionDigestCard(props: {
         </p>
       ) : null}
 
-      {unanswered > 0 ? (
+      {showFooter ? (
         <footer className="flex min-w-0 flex-wrap items-center justify-end gap-2">
           {error !== null ? (
             <p id={errorId} role="alert" className="me-auto text-xs text-destructive">
@@ -259,20 +404,23 @@ function CurrentDecisionDigestCard(props: {
           <Button
             type="button"
             size="sm"
-            disabled={ready.length === 0 || submitting || !canOperate}
+            disabled={readyCount === 0 || submitting || !canOperate}
             aria-describedby={error !== null ? errorId : undefined}
             onClick={() => void submit()}
           >
-            {ready.length === 0
+            {readyCount === 0
               ? gt("Submit", { $context: "button: send answers to decisions" })
-              : ready.length === unanswered
+              : everythingReady
                 ? gt("Submit all")
-                : gt(
-                    "{count, plural, one {Submit {count} answer} other {Submit {count} answers}}",
-                    {
-                      count: ready.length,
-                    },
-                  )}
+                : readyCount === ready.length
+                  ? gt(
+                      "{count, plural, one {Submit {count} answer} other {Submit {count} answers}}",
+                      { count: ready.length },
+                    )
+                  : gt("{count, plural, one {Submit {count} item} other {Submit {count} items}}", {
+                      count: readyCount,
+                      $context: "button: send answers, wait replies and project actions",
+                    })}
           </Button>
         </footer>
       ) : null}
@@ -407,6 +555,248 @@ function DecisionRow(props: {
         </>
       )}
     </li>
+  );
+}
+
+function WaitRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly number: number;
+  readonly wait: ActionableWait;
+  readonly draft: WaitDraft;
+  readonly action: OrchestrationV2DecisionDigestWaitAction | undefined;
+  readonly disabled: boolean;
+  readonly onChange: (next: Partial<WaitDraft>) => void;
+}) {
+  const { wait, draft, action } = props;
+  const gt = useGT();
+  const textId = useId();
+  const commentId = useId();
+  const choices: ReadonlyArray<readonly [WaitChoice, string]> = [
+    ["done", gt("Accept", { $context: "accept a wait: the work it waited on is done" })],
+    ["reply", gt("Reply", { $context: "reply to a wait: needs changes" })],
+    ["later", gt("Later", { $context: "leave a wait for later" })],
+  ];
+  return (
+    <li
+      data-wait-key={wait.key}
+      className="flex min-w-0 flex-col gap-2 rounded-lg border border-border/40 p-3"
+    >
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
+        <span className="font-mono text-xs text-muted-foreground">W{props.number}</span>
+        <span id={textId} className="min-w-0 text-sm font-medium wrap-break-word text-foreground">
+          {wait.text}
+        </span>
+        {wait.projectTitle !== undefined ? (
+          <span className="text-xs text-muted-foreground">
+            <ProjectTitle
+              environmentId={props.environmentId}
+              title={wait.projectTitle}
+              link={wait.link}
+            />
+          </span>
+        ) : null}
+      </div>
+      {action !== undefined ? (
+        <div className="flex min-w-0 flex-col gap-0.5 text-sm" data-acted="true">
+          <p className="flex min-w-0 items-center gap-1.5 text-foreground">
+            <CheckIcon className="size-3.5 shrink-0 text-success-foreground" aria-hidden />
+            <span>
+              {/* Sent to the orchestrator, which applies it; not yet recorded on the hub. */}
+              {action.action === "done"
+                ? gt("Sent: Accept", { $context: "a wait acceptance sent to the orchestrator" })
+                : gt("Sent: Reply", { $context: "a wait reply sent to the orchestrator" })}
+            </span>
+          </p>
+          {action.comment !== undefined ? (
+            <p className="ps-5 wrap-break-word text-muted-foreground">{action.comment}</p>
+          ) : null}
+        </div>
+      ) : (
+        <>
+          <RadioGroup
+            aria-labelledby={textId}
+            className="flex-row flex-wrap"
+            value={draft.action}
+            onValueChange={(value) => props.onChange({ action: value as WaitChoice })}
+            disabled={props.disabled}
+          >
+            {choices.map(([value, label]) => (
+              <label key={value} className="flex cursor-pointer items-center gap-2 text-sm">
+                <Radio value={value} />
+                <span className="text-foreground">{label}</span>
+              </label>
+            ))}
+          </RadioGroup>
+          {draft.action === "done" || draft.action === "reply" ? (
+            <>
+              <label htmlFor={commentId} className="sr-only">
+                {draft.action === "reply" ? gt("Your reply") : gt("Comment (optional)")}
+              </label>
+              <Textarea
+                id={commentId}
+                size="sm"
+                rows={2}
+                placeholder={draft.action === "reply" ? gt("Your reply") : gt("Comment (optional)")}
+                value={draft.comment}
+                disabled={props.disabled}
+                onChange={(event) => props.onChange({ comment: event.currentTarget.value })}
+              />
+            </>
+          ) : null}
+        </>
+      )}
+    </li>
+  );
+}
+
+function ProjectRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly project: OrchestrationV2DecisionDigestActiveProject;
+  readonly open: boolean;
+  readonly draft: ProjectDraft;
+  readonly action: OrchestrationV2DecisionDigestProjectAction | undefined;
+  readonly disabled: boolean;
+  readonly onToggle: () => void;
+  readonly onChange: (next: ProjectDraft) => void;
+}) {
+  const { project, draft, action } = props;
+  const gt = useGT();
+  const drawerId = useId();
+  const noteId = useId();
+  const staged = action === undefined ? readyProjectAction(project.project, draft) : null;
+  const actionLabel = (kind: OrchestrationV2DecisionDigestProjectActionKind) => {
+    switch (kind) {
+      case "steer":
+        return gt("Steer", { $context: "send a project a note that steers its work" });
+      case "close":
+        return gt("Close", { $context: "close a project" });
+      case "park":
+        return gt("Park", { $context: "pause a project" });
+    }
+  };
+  const canToggle = action === undefined;
+  const open = props.open && canToggle;
+  const onRowClick = (event: MouseEvent<HTMLTableRowElement>) => {
+    if (!canToggle) return;
+    // The project link and the chevron act on their own.
+    if ((event.target as Element).closest("a, button, input, textarea, label")) return;
+    props.onToggle();
+  };
+  return (
+    <Fragment>
+      <tr
+        data-project={project.project}
+        data-open={open ? "true" : undefined}
+        className={cn(
+          "border-t border-border/40 align-top",
+          canToggle && "cursor-pointer transition-colors hover:bg-muted/40",
+          open && "bg-muted/30",
+        )}
+        onClick={onRowClick}
+      >
+        <td className="w-2/5 py-1.5 ps-1 pe-2 wrap-break-word">
+          <ProjectTitle
+            environmentId={props.environmentId}
+            title={project.title}
+            link={project.link}
+          />
+        </td>
+        <td className="py-1.5 pe-2">
+          <ProjectStatePill state={project.state} />
+        </td>
+        <td className="py-1.5 wrap-break-word text-muted-foreground">
+          <span>{project.summary}</span>
+          {action !== undefined ? (
+            <Badge variant="success" size="sm" className="ms-1.5 align-middle">
+              <CheckIcon aria-hidden />
+              {gt("Sent: {action}", { action: actionLabel(action.action) })}
+            </Badge>
+          ) : staged !== null ? (
+            <Badge variant="info" size="sm" className="ms-1.5 align-middle">
+              {gt("{action} staged", {
+                action: actionLabel(staged.action),
+                $context: "badge: a project action waiting for Submit",
+              })}
+            </Badge>
+          ) : null}
+        </td>
+        <td className="w-8 py-1 text-end">
+          {canToggle ? (
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost"
+              aria-expanded={open}
+              aria-controls={open ? drawerId : undefined}
+              aria-label={gt("Act on {project}", { project: project.title })}
+              onClick={props.onToggle}
+            >
+              <ChevronDownIcon
+                aria-hidden
+                className={cn("transition-transform", open && "rotate-180")}
+              />
+            </Button>
+          ) : null}
+        </td>
+      </tr>
+      {open ? (
+        <tr id={drawerId} data-project-drawer={project.project}>
+          <td colSpan={4} className="pb-2 ps-1">
+            <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-border/40 bg-muted/20 p-2">
+              <div
+                role="group"
+                aria-label={gt("Action for {project}", { project: project.title })}
+                className="flex flex-wrap gap-1.5"
+              >
+                {(["steer", "close", "park"] as const).map((kind) => (
+                  <Toggle
+                    key={kind}
+                    size="xs"
+                    variant="outline"
+                    pressed={draft.action === kind}
+                    disabled={props.disabled}
+                    onPressedChange={(pressed) =>
+                      props.onChange({ ...draft, action: pressed ? kind : null })
+                    }
+                  >
+                    {kind === "steer" ? gt("Steer / Note") : actionLabel(kind)}
+                  </Toggle>
+                ))}
+              </div>
+              <label htmlFor={noteId} className="sr-only">
+                {gt("Note for {project}", { project: project.title })}
+              </label>
+              <Textarea
+                id={noteId}
+                size="sm"
+                rows={2}
+                placeholder={
+                  draft.action === "close" || draft.action === "park"
+                    ? gt("Comment (optional)")
+                    : gt("Note for the project")
+                }
+                value={draft.comment}
+                disabled={props.disabled}
+                onChange={(event) =>
+                  props.onChange({ ...draft, comment: event.currentTarget.value })
+                }
+              />
+              <div>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost-muted"
+                  disabled={props.disabled || (draft.action === null && draft.comment === "")}
+                  onClick={() => props.onChange(emptyProjectDraft)}
+                >
+                  {gt("Clear", { $context: "button: discard a staged project action" })}
+                </Button>
+              </div>
+            </div>
+          </td>
+        </tr>
+      ) : null}
+    </Fragment>
   );
 }
 

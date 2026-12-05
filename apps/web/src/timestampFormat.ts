@@ -208,6 +208,19 @@ export function formatDateTimeTimestamp(isoDate: string, timestampFormat: Timest
   return formatter.format(date);
 }
 
+const monthDayTimeFormatter = new Intl.DateTimeFormat(timestampLocale, {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+/** A short local date and time without the year, such as `Dec 5, 3:53 PM`; `""` if unreadable. */
+export function formatMonthDayTime(isoDate: string): string {
+  const date = parseTimestampDate(isoDate);
+  return date ? monthDayTimeFormatter.format(date) : "";
+}
+
 /** A wall-clock `H:MM` or `HH:MM` that names no date or zone, such as a daily schedule's time. */
 export function formatTimeOfDay(timeOfDay: string, timestampFormat: TimestampFormat): string {
   const match = /^(\d{1,2}):(\d{2})$/.exec(timeOfDay);

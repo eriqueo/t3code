@@ -21,7 +21,12 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
-import { decisionDigestAnswerId, decisionDigestItemId } from "./DecisionDigestDecider.ts";
+import {
+  decisionDigestAnswerId,
+  decisionDigestItemId,
+  decisionDigestProjectActionId,
+  decisionDigestWaitActionId,
+} from "./DecisionDigestDecider.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -162,6 +167,29 @@ const submit = (
     threadId,
     itemId,
     answers,
+    waitActions: [],
+    projectActions: [],
+  });
+
+type SubmitCommand = Extract<
+  Parameters<Orchestrator.OrchestratorV2["Service"]["dispatch"]>[0],
+  { readonly type: "thread.decisionDigest.submit" }
+>;
+const submitActions = (
+  orchestrator: Orchestrator.OrchestratorV2["Service"],
+  commandId: string,
+  itemId: TurnItemId,
+  fields: Partial<Pick<SubmitCommand, "answers" | "waitActions" | "projectActions">>,
+) =>
+  orchestrator.dispatch({
+    type: "thread.decisionDigest.submit",
+    commandId: CommandId.make(commandId),
+    threadId,
+    itemId,
+    answers: [],
+    waitActions: [],
+    projectActions: [],
+    ...fields,
   });
 
 const digestCards = Effect.gen(function* () {
@@ -298,7 +326,7 @@ it.effect("records partial then full answers and sends them as one user message 
       ["user", "user"],
     );
     const [first, second] = messages.map((message) => message.text);
-    const alphaAnswerId = decisionDigestAnswerId(itemId, "alpha/c1");
+    const alphaAnswerId = decisionDigestAnswerId("domain:build", "alpha/c1", "v1");
     assert.match(alphaAnswerId, /^dd-[0-9a-f]{32}$/);
     assert.equal(
       first,
@@ -334,10 +362,180 @@ it.effect("records partial then full answers and sends them as one user message 
         label: null,
         comment: "Aurora",
         version: "",
-        answerId: decisionDigestAnswerId(itemId, "beta/c2"),
+        answerId: decisionDigestAnswerId("domain:build", "beta/c2", ""),
       },
     ]);
     assert.equal(secondJson.remaining, 0);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("records wait and project actions with no answers and sends them to the thread", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* createThread;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const withWaits = digest(1, {
+      waits: [
+        {
+          text: "Review the deck",
+          key: "wait:alpha/p2",
+          project: "alpha",
+          projectTitle: "Alpha",
+          phase: "p2",
+          on: "eric",
+        },
+        { text: "Sign the lease", key: "wait:beta/wait", project: "beta", on: "eric" },
+        { text: "Supplier quote", key: "wait:gamma/p1", project: "gamma", on: "external" },
+      ],
+      activeProjects: [
+        { project: "alpha", title: "Alpha", state: "running", summary: "Building", watches: 0 },
+        { project: "beta", title: "Beta", state: "idle", summary: "Quiet", watches: 0 },
+      ],
+    });
+    yield* upsert(orchestrator, "digest", withWaits);
+    const itemId = decisionDigestItemId("digest");
+
+    const refused = (commandId: string, fields: Parameters<typeof submitActions>[3]) =>
+      Effect.exit(submitActions(orchestrator, commandId, itemId, fields)).pipe(
+        Effect.map((exit) => assert.isTrue(Exit.isFailure(exit), commandId)),
+      );
+    yield* refused("nothing", {});
+    yield* refused("unknown-wait", { waitActions: [{ key: "wait:alpha/p9", action: "done" }] });
+    yield* refused("not-on-eric", { waitActions: [{ key: "wait:gamma/p1", action: "done" }] });
+    yield* refused("blank-reply", {
+      waitActions: [{ key: "wait:alpha/p2", action: "reply", comment: " " }],
+    });
+    yield* refused("same-wait-twice", {
+      waitActions: [
+        { key: "wait:alpha/p2", action: "done" },
+        { key: "wait:alpha/p2", action: "done" },
+      ],
+    });
+    yield* refused("unknown-project", { projectActions: [{ project: "delta", action: "park" }] });
+    yield* refused("blank-steer", { projectActions: [{ project: "alpha", action: "steer" }] });
+    assert.lengthOf((yield* projections.getThreadProjection(threadId)).messages, 0);
+
+    yield* submitActions(orchestrator, "actions", itemId, {
+      waitActions: [
+        { key: "wait:alpha/p2", action: "done" },
+        { key: "wait:beta/wait", action: "reply", comment: " Not yet " },
+      ],
+      projectActions: [
+        { project: "alpha", action: "steer", comment: "Ship the parser first" },
+        { project: "beta", action: "close" },
+      ],
+    });
+    // Waits and projects are not decisions: both decisions stay pending.
+    assert.equal(yield* pendingDecisionCount, 2);
+    yield* refused("repeat-wait", { waitActions: [{ key: "wait:alpha/p2", action: "done" }] });
+    yield* refused("repeat-project", { projectActions: [{ project: "beta", action: "park" }] });
+
+    const projection = yield* projections.getThreadProjection(threadId);
+    const card = projection.turnItems.find((item) => item.id === itemId);
+    assert.deepEqual(
+      card?.type === "decision_digest"
+        ? [
+            card.waitActions.map((action) => [action.key, action.action, action.comment]),
+            card.projectActions.map((action) => [action.project, action.action, action.comment]),
+            card.status,
+          ]
+        : null,
+      [
+        [
+          ["wait:alpha/p2", "done", undefined],
+          ["wait:beta/wait", "reply", "Not yet"],
+        ],
+        [
+          ["alpha", "steer", "Ship the parser first"],
+          ["beta", "close", undefined],
+        ],
+        "waiting",
+      ],
+    );
+    const [message] = projection.messages.filter((candidate) => candidate.role === "user");
+    const [title, , ...rest] = message!.text.split("\n");
+    assert.equal(title, "[Decision digest submitted] Build — morning");
+    const sent = JSON.parse(rest.slice(0, -1).join("\n"));
+    const deckActionId = decisionDigestWaitActionId(
+      "domain:build",
+      "wait:alpha/p2",
+      "Review the deck",
+      "done",
+      undefined,
+    );
+    const closeBetaId = decisionDigestProjectActionId("domain:build", "beta", "close", undefined);
+    assert.deepEqual(sent, {
+      groupKey: "domain:build",
+      digestId: "digest-1",
+      generation: 1,
+      answers: [],
+      waitActions: [
+        {
+          key: "wait:alpha/p2",
+          project: "alpha",
+          phase: "p2",
+          text: "Review the deck",
+          action: "done",
+          comment: null,
+          actionId: deckActionId,
+        },
+        {
+          key: "wait:beta/wait",
+          project: "beta",
+          phase: null,
+          text: "Sign the lease",
+          action: "reply",
+          comment: "Not yet",
+          actionId: decisionDigestWaitActionId(
+            "domain:build",
+            "wait:beta/wait",
+            "Sign the lease",
+            "reply",
+            "Not yet",
+          ),
+        },
+      ],
+      projectActions: [
+        {
+          project: "alpha",
+          title: "Alpha",
+          action: "steer",
+          comment: "Ship the parser first",
+          actionId: decisionDigestProjectActionId(
+            "domain:build",
+            "alpha",
+            "steer",
+            "Ship the parser first",
+          ),
+        },
+        {
+          project: "beta",
+          title: "Beta",
+          action: "close",
+          comment: null,
+          actionId: closeBetaId,
+        },
+      ],
+      remaining: 2,
+    });
+
+    // A newer card can replace this one while the submit still waits in the queue. The same
+    // actions and answer sent again from it keep their ids, so the receiver acts once.
+    yield* upsert(orchestrator, "digest-2", { ...withWaits, generation: 2, digestId: "digest-2" });
+    yield* submitActions(orchestrator, "again", decisionDigestItemId("digest-2"), {
+      answers: [{ key: "beta/c2", comment: "Aurora" }],
+      waitActions: [{ key: "wait:alpha/p2", action: "done" }],
+      projectActions: [{ project: "beta", action: "close" }],
+    });
+    const again = (yield* projections.getThreadProjection(threadId)).messages
+      .filter((candidate) => candidate.role === "user")
+      .at(-1)!.text;
+    const againJson = JSON.parse(again.split("\n").slice(2, -1).join("\n"));
+    assert.equal(againJson.waitActions[0].actionId, deckActionId);
+    assert.equal(againJson.projectActions[0].actionId, closeBetaId);
+    assert.equal(
+      againJson.answers[0].answerId,
+      decisionDigestAnswerId("domain:build", "beta/c2", ""),
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 

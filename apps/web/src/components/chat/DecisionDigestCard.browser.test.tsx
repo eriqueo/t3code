@@ -55,6 +55,8 @@ const card = (overrides: Partial<DigestItem> = {}): DigestItem => ({
   type: "decision_digest",
   digestStatus: "current",
   answers: [],
+  waitActions: [],
+  projectActions: [],
   digest: {
     groupKey: "domain:build",
     digestId: "digest-1",
@@ -143,9 +145,187 @@ it("pre-selects the recommended option and submits only the decisions that are r
         threadId: "thread:orchestrator",
         itemId: "turn-item:decision-digest:one",
         answers: [{ key: "alpha/c1", optionId: "sqlite" }],
+        waitActions: [],
+        projectActions: [],
       },
     },
   ]);
+});
+
+type Digest = DigestItem["digest"];
+const deckWait: Digest["waits"][number] = {
+  text: "Review the deck",
+  key: "wait:alpha/p2",
+  project: "alpha",
+  projectTitle: "Alpha",
+  phase: "p2",
+  on: "eric",
+};
+const leaseWait: Digest["waits"][number] = {
+  text: "Sign the lease",
+  key: "wait:beta/wait",
+  project: "beta",
+  projectTitle: "Beta",
+  on: "eric",
+};
+const projects: Digest["activeProjects"] = [
+  { project: "alpha", title: "Alpha", state: "blocked", summary: "Needs D1", watches: 0 },
+  {
+    project: "closeout",
+    title: "Closeout automation for orchestrator wakeups",
+    state: "running",
+    summary: "Shipping the tracker fix",
+    watches: 0,
+  },
+];
+const withActions = (digest: Partial<Digest>, overrides: Partial<DigestItem> = {}) => {
+  const base = card();
+  return card({ ...overrides, digest: { ...base.digest, ...digest } });
+};
+
+it("acts on waits and project rows with the decisions under one submit", async () => {
+  state.submitted = [];
+  const phone = document.createElement("div");
+  phone.style.width = "360px";
+  await using screen = await render(
+    <DecisionDigestCard
+      environmentId={environmentId}
+      item={withActions({
+        generatedAt: "2026-12-05T15:53:12.123456789-07:00",
+        waits: [deckWait, leaseWait, { text: "Supplier quote", on: "external" }],
+        activeProjects: projects,
+      })}
+    />,
+    { container: phone },
+  );
+  const time = screen.container.querySelector("time")!;
+  expect(time.getAttribute("datetime")).toBe("2026-12-05T15:53:12.123456789-07:00");
+  expect(time.textContent).toMatch(/^Dec \d{1,2}, \d{1,2}:\d{2}\s[AP]M$/);
+  await expect.element(screen.getByText("W1")).toBeVisible();
+  await expect.element(screen.getByText("W2")).toBeVisible();
+  // Waits not on Eric stay one informational line.
+  await expect.element(screen.getByText("Supplier quote")).toBeVisible();
+  expect(screen.container.querySelectorAll("[data-wait-key]")).toHaveLength(2);
+  // Nothing is chosen for a wait until Eric picks.
+  await expect.element(screen.getByRole("radio", { name: "Accept" }).first()).not.toBeChecked();
+  // D1's recommended option is ready already.
+  await expect.element(screen.getByRole("button", { name: "Submit 1 answer" })).toBeVisible();
+
+  await screen.getByRole("radio", { name: "Accept" }).first().click();
+  await screen.getByRole("radio", { name: "Reply" }).nth(1).click();
+  // A reply with no text is not ready.
+  await expect.element(screen.getByRole("button", { name: "Submit 2 items" })).toBeVisible();
+  await screen.getByPlaceholder("Your reply").fill("Not until Monday");
+
+  // Clicking the row opens its drawer; the chevron opens another.
+  await screen.getByText("Needs D1").click();
+  await screen.getByRole("button", { name: "Close", exact: true }).click();
+  await expect.element(screen.getByText("Close staged")).toBeVisible();
+  await screen
+    .getByRole("button", { name: "Act on Closeout automation for orchestrator wakeups" })
+    .click();
+  expect(screen.container.querySelectorAll("[data-project-drawer]")).toHaveLength(2);
+  await screen.getByPlaceholder("Note for the project").fill("Rebase first");
+  await expect.element(screen.getByText("Steer staged")).toBeVisible();
+  const section = screen.container.querySelector("section")!;
+  expect(section.scrollWidth).toBeLessThanOrEqual(section.clientWidth);
+
+  await screen.getByRole("button", { name: "Submit 5 items" }).click();
+  expect(state.submitted).toEqual([
+    {
+      environmentId,
+      input: {
+        threadId: "thread:orchestrator",
+        itemId: "turn-item:decision-digest:one",
+        answers: [{ key: "alpha/c1", optionId: "pg" }],
+        waitActions: [
+          { key: "wait:alpha/p2", action: "done" },
+          { key: "wait:beta/wait", action: "reply", comment: "Not until Monday" },
+        ],
+        projectActions: [
+          { project: "alpha", action: "close" },
+          { project: "closeout", action: "steer", comment: "Rebase first" },
+        ],
+      },
+    },
+  ]);
+});
+
+it("submits a staged project alone and clears a staged one", async () => {
+  state.submitted = [];
+  await using screen = await render(
+    <DecisionDigestCard
+      environmentId={environmentId}
+      item={withActions({ decisions: [], waits: [], activeProjects: projects })}
+    />,
+  );
+  await expect.element(screen.getByText("Nothing waiting on you")).toBeVisible();
+  // No footer until something is staged.
+  await expect.element(screen.getByRole("button", { name: /^Submit/ })).not.toBeInTheDocument();
+  await screen.getByText("Needs D1").click();
+  await screen.getByRole("button", { name: "Park" }).click();
+  await expect.element(screen.getByText("Park staged")).toBeVisible();
+  await screen.getByRole("button", { name: "Clear" }).click();
+  await expect.element(screen.getByText("Park staged")).not.toBeInTheDocument();
+  // Clicking the row again closes its drawer.
+  await screen.getByText("Needs D1").click();
+  expect(screen.container.querySelectorAll("[data-project-drawer]")).toHaveLength(0);
+
+  await screen.getByText("Shipping the tracker fix").click();
+  await screen.getByRole("button", { name: "Park" }).click();
+  await screen.getByRole("button", { name: "Submit 1 item" }).click();
+  expect(state.submitted).toEqual([
+    {
+      environmentId,
+      input: {
+        threadId: "thread:orchestrator",
+        itemId: "turn-item:decision-digest:one",
+        answers: [],
+        waitActions: [],
+        projectActions: [{ project: "closeout", action: "park" }],
+      },
+    },
+  ]);
+});
+
+it("shows submitted wait and project actions read-only", async () => {
+  await using screen = await render(
+    <DecisionDigestCard
+      environmentId={environmentId}
+      item={withActions(
+        { decisions: [], waits: [deckWait, leaseWait], activeProjects: projects },
+        {
+          waitActions: [
+            {
+              key: "wait:alpha/p2",
+              action: "done",
+              actionId: "ddw-1",
+              submittedAt: "2026-12-05T08:05:00Z",
+            },
+          ],
+          projectActions: [
+            {
+              project: "alpha",
+              action: "close",
+              actionId: "ddp-1",
+              submittedAt: "2026-12-05T08:05:00Z",
+            },
+          ],
+        },
+      )}
+    />,
+  );
+  await expect.element(screen.getByText("Sent: Accept")).toBeVisible();
+  await expect.element(screen.getByText("Sent: Close")).toBeVisible();
+  // Only the open wait offers choices, and the acted project has no drawer.
+  expect(screen.getByRole("radio", { name: "Accept" }).all()).toHaveLength(1);
+  await expect
+    .element(screen.getByRole("button", { name: "Act on Alpha" }))
+    .not.toBeInTheDocument();
+  await screen.getByText("Needs D1").click();
+  expect(screen.container.querySelectorAll("[data-project-drawer]")).toHaveLength(0);
+  await screen.getByRole("radio", { name: "Accept" }).click();
+  await expect.element(screen.getByRole("button", { name: "Submit all" })).toBeEnabled();
 });
 
 it("shows submitted answers read-only and a superseded card as one line", async () => {
