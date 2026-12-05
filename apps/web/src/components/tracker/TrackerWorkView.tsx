@@ -61,9 +61,9 @@ import {
 const LOOP_STAGE_CLASS: Record<LoopStage, string> = {
   setup: "bg-muted text-muted-foreground",
   looping: "bg-primary/15 text-primary",
-  review: "bg-warning/20 text-warning-foreground",
-  waiting: "bg-warning/20 text-warning-foreground",
-  done: "bg-success/15 text-success-foreground",
+  review: "bg-warning-surface text-warning",
+  waiting: "bg-warning-surface text-warning",
+  done: "bg-success/15 text-success",
 };
 
 const TONE_CLASS: Record<TrackerTone, string> = {
@@ -631,14 +631,14 @@ export function TrackerWorkView(props: {
                     isCurrent ? "bg-accent ring-1 ring-primary ring-inset" : "odd:bg-muted/40",
                   )}
                 >
-                  <div className="flex min-h-7 items-center gap-2">
+                  <div className="flex min-h-7 items-start gap-2 pt-0.5">
                     {hasDetails ? (
                       <button
                         type="button"
                         onClick={() => togglePhase(item.id)}
                         aria-expanded={isExpanded}
                         aria-label={gt("Toggle step details")}
-                        className="-ml-1 inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+                        className="-ml-1 mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
                       >
                         {isExpanded ? (
                           <ChevronDownIcon className="size-3.5" />
@@ -649,7 +649,7 @@ export function TrackerWorkView(props: {
                     ) : (
                       <span className="size-4 shrink-0" aria-hidden />
                     )}
-                    <span className="w-7 shrink-0 font-mono text-muted-foreground text-xs">
+                    <span className="mt-0.5 w-7 shrink-0 font-mono text-muted-foreground text-xs">
                       {item.id}
                     </span>
                     <button
@@ -658,7 +658,7 @@ export function TrackerWorkView(props: {
                       onClick={() => hasDetails && togglePhase(item.id)}
                       className={cn(
                         // Wraps rather than truncates: the loop is read at a glance.
-                        "min-w-0 flex-1 text-left text-pretty",
+                        "min-w-0 flex-1 text-left text-pretty leading-snug",
                         hasDetails && "cursor-pointer",
                         item.status === "done" && "text-muted-foreground line-through",
                         isCurrent && "font-medium",
@@ -666,34 +666,36 @@ export function TrackerWorkView(props: {
                     >
                       {item.title}
                     </button>
-                    {item.gate ? (
-                      <span
-                        className={cn(
-                          "shrink-0 rounded px-1.5 py-0.5 font-medium text-3xs uppercase tracking-wide",
-                          item.gate === "review"
-                            ? "bg-warning/20 text-warning-foreground"
-                            : "bg-primary/15 text-primary",
-                        )}
-                      >
-                        {item.gate === "review" ? (
-                          <T context="loop step gate">Review</T>
-                        ) : (
-                          <T context="loop step gate">Auto</T>
-                        )}
-                      </span>
-                    ) : null}
-                    {isCurrent ? (
-                      <span className="shrink-0 font-medium text-primary text-xs">
-                        <T context="roadmap: the phase being worked on">Now</T>
-                      </span>
-                    ) : null}
-                    {/* Strike-through and "Now" carry status; only a wait says something new. */}
-                    {item.status === "waiting" ? (
-                      <span className="shrink-0 text-warning-foreground text-xs">
-                        {phaseStatusLabel(item, resolve)}
-                      </span>
-                    ) : null}
+                    <div className="mt-0.5 flex shrink-0 items-center gap-1.5">
+                      {item.gate ? (
+                        <span
+                          className={cn(
+                            "rounded px-1.5 py-0.5 font-medium text-3xs uppercase tracking-wide",
+                            item.gate === "review"
+                              ? "bg-warning-surface text-warning"
+                              : "bg-primary/15 text-primary",
+                          )}
+                        >
+                          {item.gate === "review" ? (
+                            <T context="loop step gate">Review</T>
+                          ) : (
+                            <T context="loop step gate">Auto</T>
+                          )}
+                        </span>
+                      ) : null}
+                      {isCurrent ? (
+                        <span className="font-medium text-primary text-xs">
+                          <T context="roadmap: the phase being worked on">Now</T>
+                        </span>
+                      ) : null}
+                    </div>
                   </div>
+                  {/* Long wait instructions wrap below the title row instead of crushing it. */}
+                  {item.status === "waiting" ? (
+                    <p className="mt-1 ml-11 text-pretty text-warning text-xs leading-snug">
+                      {phaseStatusLabel(item, resolve)}
+                    </p>
+                  ) : null}
                   {isExpanded && hasDetails ? (
                     <div className="mt-1.5 ml-11 flex flex-col gap-1 border-border/60 border-l pl-2.5 text-muted-foreground text-xs">
                       {item.check ? (
