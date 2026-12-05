@@ -247,6 +247,7 @@ const STANDALONE_V2_ITEM_TYPES = new Set<OrchestrationV2ProjectedTurnItem["item"
   "secret_request",
   "feedback_request",
   "link_request",
+  "decision_digest",
   "subagent",
 ]);
 
@@ -257,6 +258,8 @@ const PERSISTENT_RESOURCE_V2_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"
   "secret_request",
   "feedback_request",
   "link_request",
+  // A digest belongs to no run, so no run's state may hide it.
+  "decision_digest",
 ]);
 
 export function timelineEntryIsPersistentResourceCard(entry: TimelineEntry): boolean {

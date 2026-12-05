@@ -12,6 +12,7 @@ import { ChevronDownIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { Collapsible, CollapsibleTrigger, CollapsiblePanel } from "../ui/collapsible";
 import { EnvironmentSubagentAvatar, SubagentElapsed, V2LifecycleRow } from "./V2LifecycleRow";
+import { DecisionDigestCard } from "./DecisionDigestCard";
 import { FeedbackRequestCard } from "./FeedbackRequestCard";
 import { LinkRequestCard } from "./LinkRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
@@ -41,6 +42,9 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
         visibility={visibility}
       />
     );
+  }
+  if (item.type === "decision_digest") {
+    return <DecisionDigestCard environmentId={ctx.activeThreadEnvironmentId} item={item} />;
   }
   if (item.type === "link_request") {
     return (

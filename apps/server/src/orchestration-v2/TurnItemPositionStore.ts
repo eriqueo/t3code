@@ -23,7 +23,8 @@ export interface TurnItemPositionStoreV2Shape {
     readonly runId: RunId | null;
     readonly runOrdinal?: number;
     // `run_start` takes the run's unused first slot, ahead of its items, and appends once it is taken.
-    readonly placement?: "append" | "run_start";
+    // `thread_end` puts a runless item after the thread's newest item instead of before every run.
+    readonly placement?: "append" | "run_start" | "thread_end";
     // Keep an existing position even when it lies outside the run's range.
     readonly keepExisting?: boolean;
   }) => Effect.Effect<number, TurnItemPositionStoreError>;
@@ -106,8 +107,7 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
               }
             FROM orchestration_v2_turn_item_positions
             WHERE thread_id = ${threadId}
-              AND ordinal >= ${lowerBound}
-              AND ordinal <= ${upperBound}
+              ${placement === "thread_end" ? sql`` : sql`AND ordinal >= ${lowerBound} AND ordinal <= ${upperBound}`}
             ON CONFLICT(thread_id, turn_item_id) DO NOTHING
           `;
           }
@@ -147,6 +147,10 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           runId: item.runId,
           // Queued steers keep their submission order until their run starts (see Orchestrator).
           keepExisting: item.status === "pending",
+          // A digest has no run but must land where it was posted, at the end of the timeline.
+          ...(item.type === "decision_digest" && item.runId === null
+            ? { placement: "thread_end" as const }
+            : {}),
           ...(runOrdinal === undefined ? {} : { runOrdinal }),
         }).pipe(Effect.map((ordinal) => (item.ordinal === ordinal ? item : { ...item, ordinal })));
       }),

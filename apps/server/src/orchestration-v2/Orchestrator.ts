@@ -170,6 +170,11 @@ import {
   decideGuestShareCommand,
   type GuestShareCommand,
 } from "./GuestShareDecider.ts";
+import {
+  decideDecisionDigestSubmit,
+  decideDecisionDigestUpsert,
+  type DecisionDigestItem,
+} from "./DecisionDigestDecider.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
@@ -706,6 +711,8 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.interrupt.unresponsive":
     case "thread.stop":
     case "provider.switch":
+    case "thread.decisionDigest.upsert":
+    case "thread.decisionDigest.submit":
       return command.threadId;
     case "delegated_task.request":
     case "delegated_task.remote.request":
@@ -11537,6 +11544,109 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  const currentDecisionDigests = (command: OrchestrationV2ServerCommand, threadId: ThreadId) =>
+    projectionStore
+      .getThreadRecords(threadId, ["turnItems"], {
+        turnItemTypes: ["decision_digest"],
+        turnItemStatuses: ["waiting", "completed"],
+        messageRoles: [],
+      })
+      .pipe(
+        mapDispatchError(command),
+        Effect.map(({ thread, turnItems }) => ({
+          thread,
+          cards: turnItems.filter(
+            (item): item is DecisionDigestItem =>
+              item.type === "decision_digest" && item.digestStatus === "current",
+          ),
+        })),
+      );
+
+  /** Posts a digest card. It belongs to no run, so it neither starts nor waits for one. */
+  const dispatchDecisionDigestUpsert = Effect.fn("orchestrationV2.dispatch.decisionDigestUpsert")(
+    function* (
+      command: Extract<OrchestrationV2Command, { readonly type: "thread.decisionDigest.upsert" }>,
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    ) {
+      const { thread, cards } = yield* currentDecisionDigests(command, command.threadId);
+      if (thread.deletedAt !== null) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Thread ${command.threadId} is deleted.`,
+        });
+      }
+      const now = yield* DateTime.now;
+      const decided = decideDecisionDigestUpsert({ command, currentCards: cards, now });
+      if (decided === null) return;
+      for (const item of [...decided.superseded, decided.card]) {
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "turn-item.updated",
+          threadId: command.threadId,
+          occurredAt: now,
+          payload: item,
+        });
+      }
+    },
+  );
+
+  /**
+   * Records answers on the current digest card and sends them as one user message, in the
+   * same commit, queued behind any active run.
+   */
+  const dispatchDecisionDigestSubmit = Effect.fn("orchestrationV2.dispatch.decisionDigestSubmit")(
+    function* (
+      command: Extract<OrchestrationV2Command, { readonly type: "thread.decisionDigest.submit" }>,
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+      effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    ) {
+      const { thread, cards } = yield* currentDecisionDigests(command, command.threadId);
+      const now = yield* DateTime.now;
+      const decided =
+        thread.deletedAt !== null || thread.archivedAt !== null
+          ? Result.fail(`Thread ${command.threadId} is closed.`)
+          : decideDecisionDigestSubmit({
+              command,
+              card: cards.find((card) => card.id === command.itemId) ?? null,
+              now,
+            });
+      if (Result.isFailure(decided)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: decided.failure,
+        });
+      }
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "turn-item.updated",
+        threadId: command.threadId,
+        occurredAt: now,
+        payload: decided.success.card,
+      });
+      yield* dispatchMessage(
+        {
+          type: "message.dispatch",
+          commandId: command.commandId,
+          threadId: command.threadId,
+          messageId: MessageId.make(`decision-digest-submit:${command.commandId}`),
+          text: decided.success.text,
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "user",
+          creationSource: "web",
+        },
+        events,
+        effects,
+      );
+    },
+  );
+
   /**
    * Closes the link cards still waiting for the user. Their agent stopped
    * waiting long ago, so nobody is woken: stopping, settling or archiving the
@@ -16471,6 +16581,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "link_request.record":
         yield* dispatchLinkRequestRecord(command, events, effects);
         break;
+      case "thread.decisionDigest.upsert":
+        yield* dispatchDecisionDigestUpsert(command, events);
+        break;
+      case "thread.decisionDigest.submit":
+        yield* dispatchDecisionDigestSubmit(command, events, effects);
+        break;
       default:
         return yield* dispatchUnsupported(command);
     }
@@ -16605,6 +16721,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "subagent.stop" ||
           // Closing a share again, or after it ended, is not an error.
           command.type === "thread.guest-share.close" ||
+          // A stale or repeated digest delivery changes nothing and succeeds.
+          command.type === "thread.decisionDigest.upsert" ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),
         (_planned) =>
           new OrchestratorDispatchError({

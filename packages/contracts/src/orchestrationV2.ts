@@ -1910,6 +1910,136 @@ const OrchestrationV2FeedbackRequestFields = {
   feedbackStatus: AgentFeedbackRequestStatus,
 } as const;
 
+export const OrchestrationV2DecisionDigestOption = Schema.Struct({
+  id: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  label: Schema.String,
+  consequence: Schema.optional(Schema.String),
+  recommended: Schema.optional(Schema.Boolean),
+});
+export type OrchestrationV2DecisionDigestOption = typeof OrchestrationV2DecisionDigestOption.Type;
+
+/**
+ * `choice` is answered with one option and an optional comment, `question` with a comment only.
+ * `hub` is not answerable here; its card opens `url`.
+ */
+export const OrchestrationV2DecisionDigestDecisionKind = Schema.Literals([
+  "choice",
+  "question",
+  "hub",
+]);
+export type OrchestrationV2DecisionDigestDecisionKind =
+  typeof OrchestrationV2DecisionDigestDecisionKind.Type;
+
+export const OrchestrationV2DecisionDigestDecision = Schema.Struct({
+  key: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  project: Schema.String,
+  projectTitle: Schema.String,
+  cardId: Schema.String,
+  title: Schema.String,
+  question: Schema.String,
+  kind: OrchestrationV2DecisionDigestDecisionKind,
+  options: Schema.Array(OrchestrationV2DecisionDigestOption).check(Schema.isMaxLength(50)),
+  urgency: Schema.Literals(["blocking", "normal"]),
+  /** The source's hash of the card's options; echoed back so a changed card is refused there. */
+  version: Schema.String.check(Schema.isMaxLength(128)),
+  /** A `t3-thread://` link to the project's thread. */
+  link: Schema.optional(Schema.String),
+  /** The card's page at its source. */
+  url: Schema.optional(Schema.String),
+  createdAt: Schema.optional(IsoDateTime),
+});
+export type OrchestrationV2DecisionDigestDecision =
+  typeof OrchestrationV2DecisionDigestDecision.Type;
+
+export const OrchestrationV2DecisionDigestWait = Schema.Struct({
+  text: Schema.String,
+  project: Schema.optional(Schema.String),
+  projectTitle: Schema.optional(Schema.String),
+  on: Schema.optional(Schema.String),
+  link: Schema.optional(Schema.String),
+  url: Schema.optional(Schema.String),
+});
+export type OrchestrationV2DecisionDigestWait = typeof OrchestrationV2DecisionDigestWait.Type;
+
+export const OrchestrationV2DecisionDigestProjectState = Schema.Literals([
+  "running",
+  "waiting-on-eric",
+  "blocked",
+  "pr-watch",
+  "hold",
+  "idle",
+]);
+export type OrchestrationV2DecisionDigestProjectState =
+  typeof OrchestrationV2DecisionDigestProjectState.Type;
+
+export const OrchestrationV2DecisionDigestActiveProject = Schema.Struct({
+  project: Schema.String,
+  title: Schema.String,
+  link: Schema.optional(Schema.String),
+  url: Schema.optional(Schema.String),
+  state: OrchestrationV2DecisionDigestProjectState,
+  summary: Schema.String,
+  watches: NonNegativeInt,
+});
+export type OrchestrationV2DecisionDigestActiveProject =
+  typeof OrchestrationV2DecisionDigestActiveProject.Type;
+
+/**
+ * Decisions and status an outside service gathered for this thread's user. One card per
+ * `groupKey` is current; a higher `generation` replaces it.
+ */
+export const OrchestrationV2DecisionDigest = Schema.Struct({
+  groupKey: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  digestId: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  generation: PositiveInt,
+  title: Schema.String.check(Schema.isMaxLength(200)),
+  generatedAt: IsoDateTime,
+  decisions: Schema.Array(OrchestrationV2DecisionDigestDecision).check(Schema.isMaxLength(50)),
+  waits: Schema.Array(OrchestrationV2DecisionDigestWait).check(Schema.isMaxLength(50)),
+  moved: Schema.Array(Schema.String).check(Schema.isMaxLength(20)),
+  activeProjects: Schema.Array(OrchestrationV2DecisionDigestActiveProject).check(
+    Schema.isMaxLength(100),
+  ),
+  watching: Schema.Array(Schema.String).check(Schema.isMaxLength(20)),
+});
+export type OrchestrationV2DecisionDigest = typeof OrchestrationV2DecisionDigest.Type;
+
+/** What the user submitted for one decision. `answerId` is stable for the card and key. */
+export const OrchestrationV2DecisionDigestAnswer = Schema.Struct({
+  key: TrimmedNonEmptyString,
+  optionId: Schema.optional(TrimmedNonEmptyString),
+  label: Schema.optional(Schema.String),
+  comment: Schema.optional(Schema.String),
+  answerId: TrimmedNonEmptyString,
+  submittedAt: IsoDateTime,
+});
+export type OrchestrationV2DecisionDigestAnswer = typeof OrchestrationV2DecisionDigestAnswer.Type;
+
+/** Decisions still answerable here: not answered yet, and not answered on their own page. */
+export const decisionDigestUnansweredCount = (card: {
+  readonly digest: { readonly decisions: ReadonlyArray<OrchestrationV2DecisionDigestDecision> };
+  readonly answers: ReadonlyArray<{ readonly key: string }>;
+}): number => {
+  const answered = new Set(card.answers.map((answer) => answer.key));
+  return card.digest.decisions.filter(
+    (decision) => decision.kind !== "hub" && !answered.has(decision.key),
+  ).length;
+};
+
+export const OrchestrationV2DecisionDigestStatus = Schema.Literals(["current", "superseded"]);
+export type OrchestrationV2DecisionDigestStatus = typeof OrchestrationV2DecisionDigestStatus.Type;
+
+/**
+ * A digest card. It belongs to no run: posting it starts no turn. Item status is `waiting`
+ * while a current card has unanswered decisions, `completed` otherwise.
+ */
+const OrchestrationV2DecisionDigestFields = {
+  type: Schema.Literal("decision_digest"),
+  digest: OrchestrationV2DecisionDigest,
+  digestStatus: OrchestrationV2DecisionDigestStatus,
+  answers: Schema.Array(OrchestrationV2DecisionDigestAnswer),
+} as const;
+
 export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -2121,6 +2251,10 @@ export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
     ...OrchestrationV2FeedbackRequestFields,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2TurnItemBaseFields,
+    ...OrchestrationV2DecisionDigestFields,
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -2459,6 +2593,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   pendingRuntimeRequest: Schema.NullOr(OrchestrationV2PendingRuntimeRequestSummary),
   /** Guest messages waiting for the owner to send or dismiss. Absent from older servers. */
   pendingGuestMessageCount: Schema.optional(NonNegativeInt),
+  /** Unanswered decisions on the thread's current digest cards. Absent from older servers. */
+  pendingDecisionCount: Schema.optional(NonNegativeInt),
   latestVisibleMessage: Schema.NullOr(OrchestrationV2LatestVisibleMessageSummary),
   latestUserMessageAt: Schema.NullOr(Schema.DateTimeUtc),
   /** Excludes wakes and agent messages that advance latestUserMessageAt through the user role. */
@@ -3020,6 +3156,10 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
     ...OrchestrationV2FeedbackRequestFields,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2TurnItemJsonBaseFields,
+    ...OrchestrationV2DecisionDigestFields,
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
@@ -3852,6 +3992,31 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     modelSelection: ModelSelection,
+  }),
+  /**
+   * Posts a digest card without starting a turn. A `generation` at or below the current card's
+   * for the same `groupKey` changes nothing; a higher one replaces that card.
+   */
+  Schema.Struct({
+    type: Schema.Literal("thread.decisionDigest.upsert"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    createdAt: IsoDateTime,
+    digest: OrchestrationV2DecisionDigest,
+  }),
+  /** Records the user's answers on a current digest card and sends them to the thread. */
+  Schema.Struct({
+    type: Schema.Literal("thread.decisionDigest.submit"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    itemId: TurnItemId,
+    answers: Schema.Array(
+      Schema.Struct({
+        key: TrimmedNonEmptyString,
+        optionId: Schema.optional(TrimmedNonEmptyString),
+        comment: Schema.optional(Schema.String),
+      }),
+    ).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
   }),
 ]);
 export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;

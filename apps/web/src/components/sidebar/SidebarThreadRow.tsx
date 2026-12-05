@@ -1121,9 +1121,35 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       </span>
     ) : null;
 
+  const pendingDecisionCount = thread.pendingDecisionCount ?? 0;
+  const pendingDecisionLabel =
+    pendingDecisionCount > 0
+      ? gt("{count, plural, one {{count} decision waiting} other {{count} decisions waiting}}", {
+          count: pendingDecisionCount,
+        })
+      : null;
+  const decisionBadge =
+    pendingDecisionLabel !== null ? (
+      <SharedTooltipTrigger
+        label={pendingDecisionLabel}
+        render={
+          <span
+            aria-hidden
+            data-testid="sidebar-decision-count"
+            className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-sm bg-warning/12 px-1 text-2xs font-medium text-warning-foreground"
+          >
+            {pendingDecisionCount}
+          </span>
+        }
+      />
+    ) : null;
+  const rowStatusLabel = pendingSync ? gt("Pending") : (topStatus?.label ?? null);
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
-    statusLabel: pendingSync ? gt("Pending") : (topStatus?.label ?? null),
+    statusLabel:
+      pendingDecisionLabel === null
+        ? rowStatusLabel
+        : [rowStatusLabel, pendingDecisionLabel].filter((part) => part !== null).join(", "),
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
   });
@@ -1452,6 +1478,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             )}
             {draftIndicator}
             {title}
+            {decisionBadge}
             {multiline ? titleLineIcons : null}
             {trackerAttentionDot}
             {trackerLinkIndicator}
@@ -1814,6 +1841,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           </div>
           <div className="mt-1 flex min-w-0 items-center gap-1.5">
             {title}
+            {decisionBadge}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
                 <T>Regenerating title</T>

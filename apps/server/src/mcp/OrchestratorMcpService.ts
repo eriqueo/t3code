@@ -1222,6 +1222,18 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
       return item.linkStatus === "linked"
         ? `Linked ${item.linkedLabel ?? item.url ?? "an environment"} (${item.linkedAccess}).`
         : `Asked the user to link ${item.url ?? "an environment"}: ${item.linkStatus}.`;
+    case "decision_digest":
+      return [
+        `Decision digest ${item.digest.title} (${item.digestStatus})`,
+        ...item.digest.decisions.map((decision) => {
+          const answer = item.answers.find((candidate) => candidate.key === decision.key);
+          const answered =
+            answer === undefined
+              ? "unanswered"
+              : [answer.label, answer.comment].filter((part) => part !== undefined).join(": ");
+          return `- ${decision.key}: ${decision.title} [${answered}]`;
+        }),
+      ].join("\n");
     case "subagent":
       return item.result ?? item.progress ?? item.prompt;
     case "dynamic_tool":

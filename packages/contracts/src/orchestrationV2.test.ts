@@ -12,7 +12,10 @@ import {
   TrimmedNonEmptyString,
 } from "./index.ts";
 import {
+  decisionDigestUnansweredCount,
   latestProviderTurnForAttempt,
+  OrchestrationV2Command,
+  OrchestrationV2DecisionDigest,
   OrchestrationV2CheckpointFileSummary,
   repositoryRewindCheckpoint,
   OrchestrationV2ProviderCapabilities,
@@ -35,6 +38,7 @@ const encodeOrchestrationV2TurnItemJson = Schema.encodeSync(OrchestrationV2TurnI
 const decodeOrchestrationV2Subagent = Schema.decodeUnknownSync(OrchestrationV2Subagent);
 const decodeCheckpointFileSummary = Schema.decodeSync(OrchestrationV2CheckpointFileSummary);
 const encodeOrchestrationV2SubagentJson = Schema.encodeSync(OrchestrationV2SubagentJson);
+const encodeOrchestrationV2DecisionDigest = Schema.encodeSync(OrchestrationV2DecisionDigest);
 const decodeOrchestrationV2ProviderThreadJson = Schema.decodeUnknownSync(
   OrchestrationV2ProviderThreadJson,
 );
@@ -743,5 +747,99 @@ describe("withMessageSenderNote", () => {
     [{ createdBy: "agent", creationSource: "server" }, "Hi", "Hi"],
   ] as const)("labels %j's message %j for the provider", (message, text, expected) => {
     expect(withMessageSenderNote(message, text)).toBe(expected);
+  });
+});
+
+describe("decision digests", () => {
+  const decodeCommand = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2Command));
+  // The shape the Tracker relay sends, as plain JSON.
+  const upsert = (digest: Record<string, unknown>) => ({
+    type: "thread.decisionDigest.upsert",
+    commandId: "pulse-build-3",
+    threadId: "thread-orchestrator",
+    createdAt: "2026-12-05T08:00:00+00:00",
+    digest: {
+      groupKey: "domain:build",
+      digestId: "pulse-build-3",
+      generation: 3,
+      title: "Build",
+      generatedAt: "2026-12-05T08:00:00+00:00",
+      decisions: [
+        {
+          key: "alpha/c1",
+          project: "alpha",
+          projectTitle: "Alpha",
+          cardId: "c1",
+          title: "Pick",
+          question: "Which?",
+          kind: "choice",
+          options: [{ id: "a", label: "A", recommended: true }],
+          urgency: "blocking",
+          version: "",
+          link: "t3-thread://v2/env/thread",
+        },
+      ],
+      waits: [{ text: "Quote", on: "external" }],
+      moved: [],
+      activeProjects: [
+        { project: "alpha", title: "Alpha", state: "waiting-on-eric", summary: "", watches: 0 },
+      ],
+      watching: [],
+      ...digest,
+    },
+  });
+
+  it("accepts the relay's upsert and refuses digests outside the contract", () => {
+    expect(decodeCommand(upsert({})).type).toBe("thread.decisionDigest.upsert");
+    expect(() => decodeCommand(upsert({ generation: 0 }))).toThrow();
+    expect(() => decodeCommand(upsert({ groupKey: "x".repeat(129) }))).toThrow();
+    expect(() => decodeCommand(upsert({ moved: Array.from({ length: 21 }, () => "m") }))).toThrow();
+    expect(() =>
+      decodeCommand(
+        upsert({ activeProjects: [{ project: "a", title: "A", state: "lost", summary: "" }] }),
+      ),
+    ).toThrow();
+  });
+
+  it("requires at least one answer to submit", () => {
+    const submit = (answers: ReadonlyArray<unknown>) =>
+      decodeCommand({
+        type: "thread.decisionDigest.submit",
+        commandId: "submit-1",
+        threadId: "thread-orchestrator",
+        itemId: "turn-item:decision-digest:pulse-build-3",
+        answers,
+      });
+    expect(() => submit([])).toThrow();
+    expect(submit([{ key: "alpha/c1", optionId: "a" }]).type).toBe("thread.decisionDigest.submit");
+  });
+
+  it("round-trips a digest card through the JSON item schema", () => {
+    const command = decodeCommand(upsert({}));
+    if (command.type !== "thread.decisionDigest.upsert") throw new Error("Unexpected command");
+    const item = decodeOrchestrationV2TurnItemJson({
+      id: "turn-item:decision-digest:pulse-build-3",
+      threadId: "thread-orchestrator",
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "waiting",
+      title: "Build",
+      startedAt: "2026-12-05T08:00:00.000Z",
+      completedAt: null,
+      updatedAt: "2026-12-05T08:00:00.000Z",
+      type: "decision_digest",
+      digest: encodeOrchestrationV2DecisionDigest(command.digest),
+      digestStatus: "current",
+      answers: [],
+    });
+    expect(item.type === "decision_digest" && decisionDigestUnansweredCount(item)).toBe(1);
+    expect(decodeOrchestrationV2TurnItemJson(encodeOrchestrationV2TurnItemJson(item))).toEqual(
+      item,
+    );
   });
 });

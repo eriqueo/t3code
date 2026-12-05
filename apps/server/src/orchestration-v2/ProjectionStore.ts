@@ -1,5 +1,9 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
-import { applyOrchestrationV2ThreadVisit, pendingGuestMessageCount } from "@t3tools/contracts";
+import {
+  applyOrchestrationV2ThreadVisit,
+  decisionDigestUnansweredCount,
+  pendingGuestMessageCount,
+} from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import * as Stream from "effect/Stream";
@@ -1289,6 +1293,7 @@ type ShellThreadRow = {
   readonly pending_request_payload_json: string | null;
   readonly pending_secret_request_payload_json: string | null;
   readonly pending_link_request_payload_json: string | null;
+  readonly pending_decision_count: number;
   readonly latest_user_message_at: string | null;
   readonly latest_user_authored_message_at: string | null;
   readonly has_actionable_proposed_plan: number;
@@ -1996,6 +2001,13 @@ export function threadShellFromProjection(
       latestRun != null && isBackgroundWakeRunForShell(latestRun, projection),
     activeRunId: activeRun?.id ?? null,
     blockedOnThreadWait: deriveBlockedOnThreadWait({ activeRun, turnItems: projection.turnItems }),
+    pendingDecisionCount: projection.turnItems.reduce(
+      (count, item) =>
+        item.type === "decision_digest" && item.digestStatus === "current"
+          ? count + decisionDigestUnansweredCount(item)
+          : count,
+      0,
+    ),
     activityRunStatus: activityRun?.status ?? null,
     activityRunStartedAt:
       activityRun === null ? null : orchestrationV2RunWorkStartedAt(activityRun),
@@ -2134,6 +2146,7 @@ type ShellThreadState = {
   readonly latestRunBackgroundWake: boolean;
   readonly activeRunId: RunId | null;
   readonly blockedOnThreadWait: boolean;
+  readonly pendingDecisionCount: number;
   readonly activityRunStatus: ShellActivityRunStatus | null;
   readonly activityRunStartedAt: DateTime.Utc | null;
   readonly lastError: string | null;
@@ -2312,6 +2325,7 @@ function shellFromState(input: {
     latestRunBackgroundWake: input.state.latestRunBackgroundWake,
     activeRunId: input.state.activeRunId,
     blockedOnThreadWait: input.state.blockedOnThreadWait,
+    pendingDecisionCount: input.state.pendingDecisionCount,
     activityRunStatus: input.state.activityRunStatus,
     activityRunStartedAt: input.state.activityRunStartedAt,
     status: input.state.latestRunStatus,
@@ -8473,10 +8487,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         threadIds,
         listedOnly = false,
         includeDeleted = false,
+        pendingDecisions = true,
       }: ShellSnapshotOptions & {
         readonly listedOnly?: boolean;
         // A retained fork still shows the history of a deleted source run.
         readonly includeDeleted?: boolean;
+        // Agent awareness never reads the count, so its startup read skips it.
+        readonly pendingDecisions?: boolean;
       } = {},
     ) =>
       sql<ShellThreadRow>`
@@ -8605,6 +8622,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 ORDER BY link.updated_at DESC, link.turn_item_id DESC
                 LIMIT 1
               ) AS pending_link_request_payload_json,
+              ${
+                pendingDecisions
+                  ? sql`(
+                -- Only a current card with unanswered decisions is 'waiting'.
+                SELECT COUNT(*)
+                FROM orchestration_v2_projection_turn_items digest
+                  INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+                CROSS JOIN json_each(digest.payload_json, '$.digest.decisions') decision
+                WHERE digest.thread_id = t.thread_id
+                  AND digest.type = 'decision_digest' AND digest.status = 'waiting'
+                  AND json_extract(decision.value, '$.kind') <> 'hub'
+                  AND NOT EXISTS (
+                    SELECT 1 FROM json_each(digest.payload_json, '$.answers') answer
+                    WHERE json_extract(answer.value, '$.key') = json_extract(decision.value, '$.key')
+                  )
+              )`
+                  : sql`0`
+              } AS pending_decision_count,
               (
                 SELECT message.updated_at
                 FROM orchestration_v2_projection_messages message
@@ -9279,6 +9314,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           latestRunStopRequested,
           latestRunBackgroundWake,
           activeRunId: row.active_run_id === null ? null : RunId.make(row.active_run_id),
+          pendingDecisionCount: row.pending_decision_count,
           blockedOnThreadWait: deriveBlockedOnThreadWait({
             activeRun:
               row.active_run_id === null || row.active_run_status !== "running"
@@ -9509,7 +9545,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             Effect.gen(function* () {
               const threadRows = yield* selectShellThreadRows(
                 threadId,
-                threadId === undefined ? { location: "active", listedOnly: true } : {},
+                threadId === undefined
+                  ? { location: "active", listedOnly: true, pendingDecisions: false }
+                  : { pendingDecisions: false },
               );
               const ids = threadRows.map((row) => ThreadId.make(row.thread_id));
               const providerThreadRows =
