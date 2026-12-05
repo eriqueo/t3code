@@ -1,5 +1,8 @@
 import type { ProviderInteractionMode } from "@t3tools/contracts";
 
+/** Names `preview_*`, so sessions that are not listed those tools omit it. */
+const T3_CODE_PREVIEW_TOOL_BULLET = `- Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`;
+
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
 export const T3_CODE_ORCHESTRATION_SECTIONS: ReadonlyArray<string> = [
   `## T3 Code orchestration
@@ -21,13 +24,16 @@ Ordinary coding tasks need no T3 tools.
   `### Visuals and preview
 
 - Answer data with a trend or comparison with a chart and show any visual the user asks for here: pass an HTML file path or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot on disk or a text description doesn't show it. Never start a server for it. Page tools write only on user request. Never use them to show results. Asked for an image to post, send or use elsewhere: a \`.png\` file and its path, never \`html_render\`.
-- Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
+${T3_CODE_PREVIEW_TOOL_BULLET}`,
 ];
 
 export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = `
 
 ${T3_CODE_ORCHESTRATION_SECTIONS.join("\n\n")}
 `;
+
+const T3_CODE_ORCHESTRATION_INSTRUCTIONS_WITHOUT_PREVIEW =
+  T3_CODE_ORCHESTRATION_INSTRUCTIONS.replace(`\n${T3_CODE_PREVIEW_TOOL_BULLET}`, "");
 
 export const T3_CODE_BROWSER_TOOL_INSTRUCTIONS = `
 
@@ -71,6 +77,8 @@ export interface T3AcpInstructionState {
   readonly interactionMode: ProviderInteractionMode;
   readonly hasT3Mcp: boolean;
   readonly hasDeviceTools: boolean;
+  /** The session's tool list leaves out `preview_*` (McpHttpServer compact exposure). */
+  readonly hidesBrowserTools?: boolean;
 }
 
 /** ACP lacks system/developer fields; inject context on first prompt and tool/mode changes. */
@@ -84,19 +92,24 @@ export function t3AcpPromptWithInstructions(input: {
   if (
     input.previousState?.interactionMode === input.state.interactionMode &&
     input.previousState.hasT3Mcp === input.state.hasT3Mcp &&
-    input.previousState.hasDeviceTools === input.state.hasDeviceTools
+    input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
+    (input.previousState.hidesBrowserTools === true) === (input.state.hidesBrowserTools === true)
   ) {
     return input.prompt;
   }
+  const hidesBrowserTools = input.state.hidesBrowserTools === true;
   const instructions = [
     input.state.interactionMode === "plan"
       ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
       : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
     ...(input.state.hasT3Mcp
       ? [
-          T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(),
+          ...(hidesBrowserTools ? [] : [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()]),
           ...(input.state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
-          T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
+          (hidesBrowserTools
+            ? T3_CODE_ORCHESTRATION_INSTRUCTIONS_WITHOUT_PREVIEW
+            : T3_CODE_ORCHESTRATION_INSTRUCTIONS
+          ).trim(),
           T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
         ]
       : []),

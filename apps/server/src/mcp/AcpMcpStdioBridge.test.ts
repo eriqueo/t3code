@@ -12,12 +12,14 @@ import { mcpToolSession, runAcpMcpCliFastPath, runAcpMcpStdioBridge } from "./Ac
 function makeHarness(
   responder: (request: Request) => Promise<Response> | Response,
   input = new NodeStream.PassThrough(),
+  toolExposure?: string,
 ) {
   const written: Array<string> = [];
   const requests: Array<{ readonly headers: Headers; readonly body: string }> = [];
   const bridge = runAcpMcpStdioBridge({
     endpoint: "http://127.0.0.1:1/mcp",
     authorization: "Bearer bridge-test",
+    ...(toolExposure === undefined ? {} : { toolExposure }),
     input,
     output: {
       write: (chunk: string) => {
@@ -164,6 +166,29 @@ describe("AcpMcpStdioBridge", () => {
       expect(requests[0]?.headers.get("authorization")).toBe("Bearer bridge-test");
       expect(requests[1]?.headers.get("mcp-session-id")).toBe("session-42");
       expect(requests[1]?.headers.get("mcp-protocol-version")).toBe("2025-06-18");
+      expect(requests[0]?.headers.get("t3-tool-exposure")).toBeNull();
+    }),
+  );
+
+  // agy advertises no HTTP MCP, so it reaches T3 through this bridge; its compact listing
+  // (McpHttpServer COMPACT_UNLISTED) works only if the bridge forwards the exposure header.
+  it.effect("forwards the tool exposure header on every request", () =>
+    Effect.gen(function* () {
+      const { input, requests, bridge } = makeHarness(
+        () =>
+          new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        new NodeStream.PassThrough(),
+        "compact",
+      );
+      const fiber = yield* Effect.forkChild(bridge);
+      input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })}\n`);
+      input.end();
+      yield* Fiber.join(fiber);
+      expect(requests).toHaveLength(1);
+      expect(requests[0]?.headers.get("t3-tool-exposure")).toBe("compact");
     }),
   );
 

@@ -1583,9 +1583,16 @@ const layerToolExposure = Layer.effect(
 );
 
 /**
- * A provider session that sends `MCP_TOOL_EXPOSURE_HEADER: deferred` lists only
- * the direct tools and what its `tool_search` calls loaded. Calls are never
- * gated, and every other client lists everything but `tool_search`.
+ * Never listed to a `compact` client. Antigravity silently drops the largest session tools past a
+ * size budget (`excludedTools`), which cost it delegate_task, t3_thread_launch and schedule_task
+ * (2026-12-05). It has its own browser, so these extras go instead.
+ */
+const COMPACT_UNLISTED =
+  /^(?:preview_|device_|t3_theme_|t3_project_(?:create|update|delete|clone)$)/u;
+
+/**
+ * `MCP_TOOL_EXPOSURE_HEADER: deferred` lists direct tools plus what `tool_search` loaded;
+ * `compact` drops `COMPACT_UNLISTED`. Others list all but `tool_search`. Calls are never gated.
  */
 const layerDeferredListing = McpServer.visibility(
   Effect.gen(function* () {
@@ -1593,6 +1600,9 @@ const layerDeferredListing = McpServer.visibility(
     // Untraced: it runs once per tool on every list request.
     return Effect.fnUntraced(function* ({ method, target, headers }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list") return true;
+      if (headers[MCP_TOOL_EXPOSURE_HEADER] === "compact") {
+        return target !== McpToolExposure.TOOL_SEARCH && !COMPACT_UNLISTED.test(target);
+      }
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
       const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
       if (headers[MCP_TOOL_EXPOSURE_HEADER] !== "deferred" || providerSessionId === undefined) {

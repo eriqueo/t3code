@@ -97,4 +97,15 @@ describe("T3 device instructions", () => {
     );
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "## T3 Code devices");
   });
+
+  it("send no preview-tool instructions to an ACP agent that is not listed them", () => {
+    const state = { interactionMode: "default", hasT3Mcp: true, hasDeviceTools: false } as const;
+    const compact = t3AcpPromptWithInstructions({
+      prompt: "Hi.",
+      state: { ...state, hidesBrowserTools: true },
+    });
+    assert.notInclude(compact, "preview_");
+    assert.include(compact, "delegate_task");
+    assert.include(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "preview_");
+  });
 });

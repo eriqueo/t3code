@@ -475,6 +475,11 @@ export interface AcpAdapterV2Flavor {
   readonly mcpOverHttp?: boolean;
   /** The agent has no tool search of its own, so T3 lists optional tools on demand. */
   readonly deferMcpTools?: boolean;
+  /**
+   * The agent drops the largest session tools past a declaration budget, so T3 leaves out
+   * optional groups it can do without (`COMPACT_UNLISTED` in McpHttpServer). Over HTTP only.
+   */
+  readonly compactMcpTools?: boolean;
   readonly normalizeSessionUpdate?: (
     notification: EffectAcpSchema.SessionNotification,
   ) => EffectAcpSchema.SessionNotification;
@@ -1115,7 +1120,7 @@ function acpMcpContext(
   session: McpProviderSession.McpProviderSessionConfig | undefined,
   self: SelfInvocation,
   mcpOverHttp: boolean | undefined,
-  deferMcpTools: boolean | undefined,
+  toolExposure: "deferred" | "compact" | undefined,
   callLauncher: string | undefined,
 ): AcpMcpContext {
   if (session === undefined) {
@@ -1132,6 +1137,10 @@ function acpMcpContext(
           { name: "ELECTRON_RUN_AS_NODE", value: "1" },
           { name: "T3_ACP_MCP_ENDPOINT", value: session.endpoint },
           { name: "T3_ACP_MCP_AUTHORIZATION", value: session.authorizationHeader },
+          // Only compact: deferred loading needs list_changed pushes this bridge does not relay.
+          ...(toolExposure === "compact"
+            ? [{ name: "T3_ACP_MCP_TOOL_EXPOSURE", value: toolExposure }]
+            : []),
         ],
       },
     ],
@@ -1145,9 +1154,9 @@ function acpMcpContext(
               url: session.endpoint,
               headers: [
                 { name: "Authorization", value: session.authorizationHeader },
-                ...(deferMcpTools === true
-                  ? [{ name: McpProviderSession.MCP_TOOL_EXPOSURE_HEADER, value: "deferred" }]
-                  : []),
+                ...(toolExposure === undefined
+                  ? []
+                  : [{ name: McpProviderSession.MCP_TOOL_EXPOSURE_HEADER, value: toolExposure }]),
               ],
             },
           ]
@@ -2119,16 +2128,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const { flavor, selfInvocation: self } = options;
   const callLauncher = yield* writeAcpMcpCallLauncher(host.paths.stateDir);
+  const mcpToolExposure =
+    flavor.deferMcpTools === true
+      ? ("deferred" as const)
+      : flavor.compactMcpTools === true
+        ? ("compact" as const)
+        : undefined;
   const readMcpContext = (threadId: ThreadId | null) =>
     threadId === null
       ? Effect.succeed(
-          acpMcpContext(undefined, self, flavor.mcpOverHttp, flavor.deferMcpTools, callLauncher),
+          acpMcpContext(undefined, self, flavor.mcpOverHttp, mcpToolExposure, callLauncher),
         )
       : mcpSessions
           .read(threadId)
           .pipe(
             Effect.map((session) =>
-              acpMcpContext(session, self, flavor.mcpOverHttp, flavor.deferMcpTools, callLauncher),
+              acpMcpContext(session, self, flavor.mcpOverHttp, mcpToolExposure, callLauncher),
             ),
           );
   const driver = flavor.driver;
@@ -9391,7 +9406,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const instructionState = {
             interactionMode: turnInput.runtimePolicy.interactionMode,
             hasT3Mcp: mcpSession !== undefined,
-            hasDeviceTools: mcpSession?.capabilities?.has("device") === true,
+            // A compact listing leaves out device and preview tools; don't point the agent at them.
+            hasDeviceTools:
+              mcpToolExposure !== "compact" && mcpSession?.capabilities?.has("device") === true,
+            hidesBrowserTools: mcpToolExposure === "compact",
           } satisfies T3AcpInstructionState;
           const userText =
             flavor.rewriteUserText === undefined

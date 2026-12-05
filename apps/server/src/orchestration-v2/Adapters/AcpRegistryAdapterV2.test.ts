@@ -1641,6 +1641,20 @@ describe("AcpRegistryAdapterV2", () => {
         ),
         { new: stdio("Bearer opened-token"), load: stdio("Bearer rotated-token") },
       );
+      // agy reaches T3 only through the stdio bridge, so the bridge carries its compact listing.
+      const compactStdio = (authorization: string) =>
+        stdio(authorization).map((server) => ({
+          ...server,
+          env: [...server.env, { name: "T3_ACP_MCP_TOOL_EXPOSURE", value: "compact" }],
+        }));
+      assert.deepEqual(
+        yield* sessionMcpServers({
+          source: "local",
+          commandPath: "/usr/bin/agy",
+          commandArgs: ["acp"],
+        }),
+        { new: compactStdio("Bearer opened-token"), load: compactStdio("Bearer rotated-token") },
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 
