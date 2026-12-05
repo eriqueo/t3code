@@ -108,7 +108,54 @@ export interface AntigravityAdapterV2Options {
   readonly continuationRequests?: Parameters<typeof makeAcpAdapterV2>[0]["continuationRequests"];
   /** The agent's GEMINI_HOME. Its session logs show turns that ended on an upstream error. */
   readonly profileDirectory?: string;
+  /** Override for Claude's managed settings path (used in tests). */
+  readonly managedSettingsPath?: string;
 }
+
+const DEFAULT_MANAGED_CLAUDE_SETTINGS_PATH = "/etc/claude-code/managed-settings.json";
+const OUTPUT_STYLE_NAME_PATTERN = /^[A-Za-z0-9._-]+$/;
+
+const readOutputStyleName = (
+  fileSystem: FileSystem.FileSystem,
+  settingsPath: string,
+): Effect.Effect<string | undefined> =>
+  fileSystem.readFileString(settingsPath).pipe(
+    Effect.map((raw) => {
+      try {
+        const parsed = JSON.parse(raw) as { outputStyle?: unknown };
+        return typeof parsed.outputStyle === "string" &&
+          OUTPUT_STYLE_NAME_PATTERN.test(parsed.outputStyle)
+          ? parsed.outputStyle
+          : undefined;
+      } catch {
+        return undefined;
+      }
+    }),
+    Effect.catch(() => Effect.succeed(undefined)),
+  );
+
+const stripFrontmatter = (markdown: string): string =>
+  markdown.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "").trim();
+
+const readConfiguredOutputStyleBody = Effect.fnUntraced(function* (
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  homeDir: string,
+  managedSettingsPath: string,
+): Effect.fn.Return<string | undefined> {
+  const styleName =
+    (yield* readOutputStyleName(fileSystem, path.join(homeDir, ".claude", "settings.json"))) ??
+    (yield* readOutputStyleName(fileSystem, managedSettingsPath));
+  if (styleName === undefined) return undefined;
+  const stylePath = path.join(homeDir, ".claude", "output-styles", `${styleName}.md`);
+  return yield* fileSystem.readFileString(stylePath).pipe(
+    Effect.map((raw) => {
+      const body = stripFrontmatter(raw);
+      return body.length > 0 ? body : undefined;
+    }),
+    Effect.catch(() => Effect.succeed(undefined)),
+  );
+});
 
 /**
  * Native subagent tools report no child session ids, so children stay read-only.
@@ -156,13 +203,29 @@ export function makeAntigravityAcpAdapterFlavor(
   const makeRuntime = Effect.fn("AntigravityAdapterV2.makeRuntime")(
     function* (input: AcpAdapterV2RuntimeInput) {
       const scope = yield* Scope.fork(yield* Effect.scope);
+      const threadId = input.threadId ?? input.processEnvironment?.T3CODE_THREAD_ID;
+      const isDelegated = threadId?.startsWith("thread:delegated-task:") === true;
+      const homeDir = input.processEnvironment?.HOME ?? process.env.HOME;
+      const outputStyleBody =
+        isDelegated || !homeDir
+          ? undefined
+          : yield* readConfiguredOutputStyleBody(
+              options.fileSystem,
+              options.path,
+              homeDir,
+              options.managedSettingsPath ?? DEFAULT_MANAGED_CLAUDE_SETTINGS_PATH,
+            );
+      const sessionSystemPromptAppend =
+        outputStyleBody === undefined
+          ? PULL_REQUEST_LINKING_INSTRUCTIONS
+          : `${PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${outputStyleBody}`;
       const runtime = yield* options
         .withProcess(
           Scope.close(scope, Exit.void),
           options.makeRuntime({
             ...input,
             clientFileReads: true,
-            sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
+            sessionSystemPromptAppend,
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));

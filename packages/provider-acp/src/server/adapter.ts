@@ -255,6 +255,7 @@ const ACP_PROMPT_ACTIVITY_UPDATES: ReadonlySet<string> = new Set([
 ]);
 
 export interface AcpAdapterV2RuntimeInput {
+  readonly threadId?: ThreadId;
   readonly cwd: string;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
   readonly extraRoots?: ReadonlyArray<string>;
@@ -1828,6 +1829,12 @@ interface ActiveAcpTurn {
    * with no messageId or tool call between; without this it joined the draft.
    */
   assistantReplyEnded: boolean;
+  /**
+   * `replyEndsWithUsageUpdate`: the assistant segment that finished at `usage_update` while
+   * the prompt was still running. Cleared on any tool call; if more assistant text arrives
+   * before the prompt settles, this segment was rejected by a Stop hook and is folded.
+   */
+  lastFinishedAssistantSegment: ActiveTextSegment | null;
   /** The agent's own id for this turn's prompt, from `forkFromTurn.nativeTurnId`. */
   nativePromptId: string | undefined;
   /** Clock millis of the prompt's last progress, for `promptInactivityTimeout`. */
@@ -3082,6 +3089,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             handleRuntimeTerminationAtGeneration(runtimeGeneration),
         ): AcpAdapterV2RuntimeInput => {
           return {
+            threadId: input.threadId,
             cwd: input.runtimePolicy.cwd ?? process.cwd(),
             runtimePolicy: input.runtimePolicy,
             ...(input.runtimePolicy.workspace === undefined
@@ -3401,11 +3409,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           kind: "user" | "assistant" | "reasoning",
           completed: boolean,
           flushOf?: ActiveTextSegment,
+          options?: {
+            readonly segment?: ActiveTextSegment;
+            readonly stopHookFeedback?: string;
+          },
         ) {
           const stream = textStreamFor(context, kind);
-          const segment = stream.current;
+          const segment = options?.segment ?? stream.current;
           if (segment === null) return;
-          if (flushOf !== undefined && (segment !== flushOf || !segment.dirty)) return;
+          if (
+            options?.segment === undefined &&
+            flushOf !== undefined &&
+            (segment !== flushOf || !segment.dirty)
+          )
+            return;
           // The node carries no text, so it changes only when the segment
           // opens and when it completes.
           const emitsNode = completed || !segment.emitted;
@@ -3513,6 +3530,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       completedAt: completed ? now : null,
                       updatedAt: now,
                       type: "assistant_message",
+                      ...(options?.stopHookFeedback === undefined
+                        ? {}
+                        : { stopHookFeedback: options.stopHookFeedback }),
                       messageId,
                       text,
                       streaming: !completed,
@@ -4670,6 +4690,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           projectedStatus?: ProjectedToolStatus,
           rawPayload?: unknown,
         ) {
+          context.lastFinishedAssistantSegment = null;
           if (context.assistant.current?.sourceMessageId == null)
             yield* closeTextStream(context, "assistant");
           if (context.reasoning.current?.sourceMessageId == null)
@@ -6125,6 +6146,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (update.sessionUpdate === "usage_update") {
                 context.replyOpen = false;
                 context.assistantReplyEnded = true;
+                if (
+                  !context.promptSettled &&
+                  context.assistant.current !== null &&
+                  context.assistant.current.text.trim().length > 0
+                ) {
+                  context.lastFinishedAssistantSegment = context.assistant.current;
+                }
                 if (context.promptSettled) yield* idleReportedSubagents(context);
                 yield* rearmDeferredFinalize(context);
               } else if (acpRootSessionUpdateIngestsOutput(notification)) {
@@ -6459,7 +6487,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 // An empty chunk adds no text, so it must not open a message or count as a report.
                 if (context.assistantReplyEnded && text.length > 0) {
                   context.assistantReplyEnded = false;
+                  const rejected = context.lastFinishedAssistantSegment;
+                  context.lastFinishedAssistantSegment = null;
                   yield* closeTextStream(context, "assistant");
+                  if (rejected !== null) {
+                    yield* emitTextSegment(context, "assistant", true, undefined, {
+                      segment: rejected,
+                      stopHookFeedback: "",
+                    });
+                  }
                 }
                 const startsNewAssistantSegment = context.assistant.current === null;
                 if (context.pendingInjectedReport.size > 0) {
@@ -10030,6 +10066,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               backgroundFinalizeGeneration: 0,
               replyOpen: false,
               assistantReplyEnded: false,
+              lastFinishedAssistantSegment: null,
               nativePromptId: undefined,
               lastProgressAt: 0,
               inactivityWatchdog: undefined,

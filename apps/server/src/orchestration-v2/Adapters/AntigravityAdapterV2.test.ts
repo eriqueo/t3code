@@ -3252,16 +3252,108 @@ describe("AntigravityAdapterV2 Stop-hook rewrite", () => {
         ),
       );
 
-      const textById = new Map<string, string>();
+      const latestById = new Map<
+        string,
+        { readonly text: string; readonly stopHookFeedback: string | undefined }
+      >();
       for (const event of events) {
         if (event.type === "turn_item.updated" && event.turnItem.type === "assistant_message") {
-          textById.set(String(event.turnItem.id), event.turnItem.text);
+          latestById.set(String(event.turnItem.id), {
+            text: event.turnItem.text,
+            stopHookFeedback: event.turnItem.stopHookFeedback,
+          });
         }
       }
       assert.deepEqual(
-        [...textById.values()].map((text) => text.trim()),
-        ["Hello there! I'm ready to help.", "REWRITE: Hello there, ready to help."],
+        [...latestById.values()].map((item) => ({
+          text: item.text.trim(),
+          stopHookFeedback: item.stopHookFeedback,
+        })),
+        [
+          { text: "Hello there! I'm ready to help.", stopHookFeedback: "" },
+          { text: "REWRITE: Hello there, ready to help.", stopHookFeedback: undefined },
+        ],
       );
     }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "appends configured Claude outputStyle to systemPromptAppend for top-level threads only",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tempHome = yield* fileSystem.makeTempDirectoryScoped({ prefix: "agy-style-test-" });
+        const claudeDir = path.join(tempHome, ".claude");
+        const stylesDir = path.join(claudeDir, "output-styles");
+        yield* fileSystem.makeDirectory(stylesDir, { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(claudeDir, "settings.json"),
+          JSON.stringify({ outputStyle: "write-for-eric" }),
+        );
+        yield* fileSystem.writeFileString(
+          path.join(stylesDir, "write-for-eric.md"),
+          "---\nname: write-for-eric\n---\n\nWrite for Eric in plain words.\n",
+        );
+
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const crypto = yield* SecureRandom.SecureRandom;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        const capturedAppends: Array<string | undefined> = [];
+        const runWithThread = (threadIdValue: string, label: string) =>
+          Effect.gen(function* () {
+            const instanceId = ProviderInstanceId.make(`antigravity-style-${label}`);
+            const threadId = ThreadId.make(threadIdValue);
+            const adapter = yield* makeAntigravityAdapterV2({
+              instanceId,
+              selfInvocation: yield* resolveSelfInvocation(),
+              managedSettingsPath: path.join(tempHome, "no-managed-settings.json"),
+              makeRuntime: (input) => {
+                capturedAppends.push(input.sessionSystemPromptAppend);
+                return makeAntigravityAcpRuntime({
+                  ...input,
+                  childProcessSpawner,
+                  spawn: {
+                    command: process.execPath,
+                    args: [mockAgentPath],
+                    cwd: input.cwd,
+                    env: { T3_ACP_ANTIGRAVITY: "1" },
+                  },
+                }).pipe(Effect.provideService(SecureRandom.SecureRandom, crypto));
+              },
+              withProcess: (_stop, task) => task,
+              defaultModel: Effect.undefined,
+            });
+            const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              cwd: process.cwd(),
+            });
+            const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+            const prevHome = process.env.HOME;
+            process.env.HOME = tempHome;
+            try {
+              const session = yield* adapter.openSession({
+                threadId,
+                providerSessionId: ProviderSessionId.make(`session-${threadIdValue}`),
+                modelSelection,
+                runtimePolicy,
+              });
+              yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+            } finally {
+              process.env.HOME = prevHome;
+            }
+          });
+
+        yield* runWithThread("thread-top-level", "top");
+        yield* runWithThread("thread:delegated-task:child-1", "child");
+
+        assert.equal(capturedAppends.length, 2);
+        assert.include(capturedAppends[0] ?? "", "Write for Eric in plain words.");
+        assert.notInclude(capturedAppends[0] ?? "", "name: write-for-eric");
+        assert.notInclude(capturedAppends[1] ?? "", "Write for Eric in plain words.");
+      }).pipe(Effect.provide(layerSession)),
   );
 });
