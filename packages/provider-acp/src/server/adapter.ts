@@ -6441,7 +6441,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             case "agent_message_chunk": {
               const text = acpContentBlockDisplayText(update.content);
               if (text !== undefined) {
-                if (context.assistantReplyEnded) {
+                // An empty chunk adds no text, so it must not open a message or count as a report.
+                if (context.assistantReplyEnded && text.length > 0) {
                   context.assistantReplyEnded = false;
                   yield* closeTextStream(context, "assistant");
                 }
