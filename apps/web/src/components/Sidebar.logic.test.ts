@@ -2260,4 +2260,69 @@ describe("trackerSidebarBranches", () => {
       },
     ]);
   });
+
+  it("includes orchestrator threads with open T3 decision digests in needsYou", () => {
+    const portfolio: Pick<TrackerPortfolio, "domains" | "works"> = {
+      domains: [
+        {
+          id: "datax",
+          label: "DataX",
+          colour: null,
+          orchestration: "orchestrated",
+          orchestratorRecord: "datax-orchestrator",
+          count: 1,
+          needYou: 0,
+          workIds: ["datax-orchestrator"],
+          subdomains: [],
+        },
+        {
+          id: "infra",
+          label: "Infra",
+          colour: null,
+          orchestration: "orchestrated",
+          orchestratorRecord: "infra-orchestrator",
+          count: 1,
+          needYou: 0,
+          workIds: ["infra-orchestrator"],
+          subdomains: [],
+        },
+      ],
+      works: [
+        work("datax-orchestrator", { domain: "datax", waitingOnYou: false, standing: true }),
+        work("infra-orchestrator", { domain: "infra", waitingOnYou: false, standing: true }),
+      ],
+    };
+    const records = new Map<string, SidebarTrackerRecord>([
+      ["t-datax", { domain: "datax", subdomain: null, workId: "datax-orchestrator" }],
+      ["t-infra", { domain: "infra", subdomain: null, workId: "infra-orchestrator" }],
+    ]);
+
+    const branches = trackerSidebarBranches(
+      ["t-datax", "t-infra"],
+      (id) => records.get(id) ?? null,
+      portfolio,
+      [],
+      true,
+      undefined,
+      (id) => id === "t-datax",
+    );
+
+    expect(
+      branches.map((branch) => ({
+        domain: branch.domain,
+        sub: branch.subdomain,
+        orchestratorWorkId: branch.orchestratorWorkId ?? null,
+        threads: branch.threads,
+        works: branch.works.map((entry) => entry.id),
+      })),
+    ).toEqual([
+      {
+        domain: "datax",
+        sub: null,
+        orchestratorWorkId: "datax-orchestrator",
+        threads: ["t-datax"],
+        works: [],
+      },
+    ]);
+  });
 });

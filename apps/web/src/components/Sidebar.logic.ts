@@ -1178,6 +1178,7 @@ export function trackerSidebarBranches<T>(
   preferredOrder: readonly string[],
   needsYou: boolean,
   resolve: MessageResolver = m,
+  threadHasPendingDigest: (thread: T) => boolean = () => false,
 ) {
   const hubDomainOrder: string[] = [];
   const seenHubDomains = new Set<string>();
@@ -1262,9 +1263,10 @@ export function trackerSidebarBranches<T>(
       if (!work || work.status === "parked") return;
       const thread = byWork.get(id);
       if (thread !== undefined) placed.add(thread);
-      if (needsYou && !work.waitingOnYou) return;
+      const hasOpenDigest = thread !== undefined && threadHasPendingDigest(thread);
+      if (needsYou && !work.waitingOnYou && !hasOpenDigest) return;
       const branch = ensure(domain.id, domain.label, sub, label);
-      if (thread === undefined || needsYou) branch.works.push(work);
+      if (thread === undefined || (needsYou && !hasOpenDigest)) branch.works.push(work);
       else branch.threads.push(thread);
     };
     const orchestratorId =

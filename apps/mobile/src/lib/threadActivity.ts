@@ -61,7 +61,7 @@ import type {
   TurnItemId,
 } from "@t3tools/contracts";
 import {
-  decisionDigestUnansweredCount,
+  decisionDigestPendingCount,
   idleCompactionOf,
   isCompactionCommandMessage,
   RunId,
@@ -793,7 +793,7 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: MessageResolver): s
       return item.preview.subject;
     case "decision_digest": {
       if (item.digestStatus === "superseded") return resolve(msg("Replaced by a newer digest"));
-      const count = decisionDigestUnansweredCount(item);
+      const count = decisionDigestPendingCount(item);
       return count === 0
         ? null
         : resolve(

@@ -120,18 +120,42 @@ const readOutputStyleName = (
   settingsPath: string,
 ): Effect.Effect<string | undefined> =>
   fileSystem.readFileString(settingsPath).pipe(
-    Effect.map((raw) => {
+    Effect.flatMap((raw) => {
       try {
         const parsed = JSON.parse(raw) as { outputStyle?: unknown };
-        return typeof parsed.outputStyle === "string" &&
+        if (parsed.outputStyle === undefined) {
+          return Effect.succeed(undefined);
+        }
+        if (
+          typeof parsed.outputStyle === "string" &&
           OUTPUT_STYLE_NAME_PATTERN.test(parsed.outputStyle)
-          ? parsed.outputStyle
-          : undefined;
-      } catch {
-        return undefined;
+        ) {
+          return Effect.succeed(parsed.outputStyle);
+        }
+        return Effect.logWarning("AntigravityAdapterV2: ignoring invalid outputStyle in settings", {
+          settingsPath,
+          outputStyle: parsed.outputStyle,
+        }).pipe(Effect.as(undefined));
+      } catch (error) {
+        return Effect.logWarning(
+          "AntigravityAdapterV2: failed to parse Claude settings for outputStyle",
+          { settingsPath, error: String(error) },
+        ).pipe(Effect.as(undefined));
       }
     }),
-    Effect.catch(() => Effect.succeed(undefined)),
+    Effect.catch((error) => {
+      const reason =
+        typeof error === "object" && error !== null && "reason" in error
+          ? (error as { readonly reason?: { readonly _tag?: string } }).reason?._tag
+          : undefined;
+      if (reason === "NotFound") {
+        return Effect.succeed(undefined);
+      }
+      return Effect.logWarning(
+        "AntigravityAdapterV2: failed to read Claude settings for outputStyle",
+        { settingsPath, error: String(error) },
+      ).pipe(Effect.as(undefined));
+    }),
   );
 
 const stripFrontmatter = (markdown: string): string =>
@@ -149,11 +173,21 @@ const readConfiguredOutputStyleBody = Effect.fnUntraced(function* (
   if (styleName === undefined) return undefined;
   const stylePath = path.join(homeDir, ".claude", "output-styles", `${styleName}.md`);
   return yield* fileSystem.readFileString(stylePath).pipe(
-    Effect.map((raw) => {
+    Effect.flatMap((raw) => {
       const body = stripFrontmatter(raw);
-      return body.length > 0 ? body : undefined;
+      if (body.length > 0) return Effect.succeed(body);
+      return Effect.logWarning("AntigravityAdapterV2: configured output style file is empty", {
+        styleName,
+        stylePath,
+      }).pipe(Effect.as(undefined));
     }),
-    Effect.catch(() => Effect.succeed(undefined)),
+    Effect.catch((error) =>
+      Effect.logWarning("AntigravityAdapterV2: failed to read configured output style file", {
+        styleName,
+        stylePath,
+        error: String(error),
+      }).pipe(Effect.as(undefined)),
+    ),
   );
 });
 
@@ -206,6 +240,11 @@ export function makeAntigravityAcpAdapterFlavor(
       const threadId = input.threadId ?? input.processEnvironment?.T3CODE_THREAD_ID;
       const isDelegated = threadId?.startsWith("thread:delegated-task:") === true;
       const homeDir = input.processEnvironment?.HOME ?? process.env.HOME;
+      if (!isDelegated && !homeDir) {
+        yield* Effect.logWarning(
+          "AntigravityAdapterV2: HOME is unset; skipping configured output style append",
+        );
+      }
       const outputStyleBody =
         isDelegated || !homeDir
           ? undefined

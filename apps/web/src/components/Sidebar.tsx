@@ -618,6 +618,7 @@ function useSidebarThreads(input: {
         preferredOrder,
         filtering,
         messages,
+        (thread) => (thread.pendingDecisionCount ?? 0) > 0,
       )
     : [];
   const domainIds = branches.flatMap((branch) =>
@@ -706,6 +707,7 @@ function useSidebarThreads(input: {
             collapsed &&
             (hiddenWorks.some((work) => work.waitingOnYou) ||
               hiddenThreads.some((thread) => {
+                if ((thread.pendingDecisionCount ?? 0) > 0) return true;
                 const workId = trackerRecords?.get(threadShellKey(thread))?.workId;
                 return workId ? workById.get(workId)?.waitingOnYou === true : false;
               }));

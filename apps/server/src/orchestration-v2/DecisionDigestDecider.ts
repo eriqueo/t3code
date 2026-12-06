@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import {
+  decisionDigestPendingCount,
   decisionDigestUnansweredCount,
   isActionableDecisionDigestWait,
   type OrchestrationV2DecisionDigestAnswer,
@@ -26,8 +27,10 @@ type SubmitCommand = Extract<
   { readonly type: "thread.decisionDigest.submit" }
 >;
 
-const itemStatus = (item: Pick<DecisionDigestItem, "digest" | "answers" | "digestStatus">) =>
-  item.digestStatus === "current" && decisionDigestUnansweredCount(item) > 0
+const itemStatus = (
+  item: Pick<DecisionDigestItem, "digest" | "answers" | "waitActions" | "digestStatus">,
+) =>
+  item.digestStatus === "current" && decisionDigestPendingCount(item) > 0
     ? ("waiting" as const)
     : ("completed" as const);
 

@@ -220,7 +220,7 @@ it.effect("posts a digest without a run or provider work, even beside an active 
     yield* upsert(orchestrator, "digest-idle", digest(1));
     assert.lengthOf((yield* projections.getThreadProjection(threadId)).runs, 0);
     assert.lengthOf(yield* outbox.listByCommandId(CommandId.make("digest-idle")), 0);
-    assert.equal(yield* pendingDecisionCount, 2);
+    assert.equal(yield* pendingDecisionCount, 3);
 
     yield* orchestrator.dispatch({
       type: "message.dispatch",
@@ -266,13 +266,13 @@ it.effect("ignores a stale or repeated generation and supersedes only its own gr
       ],
     );
     assert.equal(cards[0]?.digest.title, "Build — morning");
-    assert.equal(yield* pendingDecisionCount, 4);
+    assert.equal(yield* pendingDecisionCount, 6);
 
     yield* upsert(orchestrator, "g3", digest(3, { decisions: [] }));
     const superseded = (yield* digestCards).find((card) => card.digest.generation === 2);
     assert.equal(superseded?.digestStatus, "superseded");
     // The superseded card's open decisions no longer count; the other group's still do.
-    assert.equal(yield* pendingDecisionCount, 2);
+    assert.equal(yield* pendingDecisionCount, 3);
     assert.isTrue(
       Exit.isFailure(
         yield* Effect.exit(
@@ -310,16 +310,17 @@ it.effect("records partial then full answers and sends them as one user message 
     yield* submit(orchestrator, "partial", itemId, [
       { key: "alpha/c1", optionId: "sqlite", comment: " Keep it small " },
     ]);
-    assert.equal(yield* pendingDecisionCount, 1);
+    assert.equal(yield* pendingDecisionCount, 2);
     yield* refused("repeat-key", [{ key: "alpha/c1", optionId: "pg" }]);
 
     yield* submit(orchestrator, "rest", itemId, [{ key: "beta/c2", comment: "Aurora" }]);
-    assert.equal(yield* pendingDecisionCount, 0);
+    // Hub-kind decision gamma/c3 remains open until superseded by a new digest.
+    assert.equal(yield* pendingDecisionCount, 1);
 
     const projection = yield* projections.getThreadProjection(threadId);
     const card = projection.turnItems.find((item) => item.id === itemId);
     assert.equal(card?.type === "decision_digest" ? card.answers.length : 0, 2);
-    assert.equal(card?.status, "completed");
+    assert.equal(card?.status, "waiting");
     const messages = projection.messages.filter((message) => message.role === "user");
     assert.deepEqual(
       messages.map((message) => message.createdBy),
@@ -393,6 +394,8 @@ it.effect("records wait and project actions with no answers and sends them to th
     });
     yield* upsert(orchestrator, "digest", withWaits);
     const itemId = decisionDigestItemId("digest");
+    // 3 decisions (2 inline + 1 hub) + 2 waits on Eric = 5 pending items.
+    assert.equal(yield* pendingDecisionCount, 5);
 
     const refused = (commandId: string, fields: Parameters<typeof submitActions>[3]) =>
       Effect.exit(submitActions(orchestrator, commandId, itemId, fields)).pipe(
@@ -424,8 +427,8 @@ it.effect("records wait and project actions with no answers and sends them to th
         { project: "beta", action: "close" },
       ],
     });
-    // Waits and projects are not decisions: both decisions stay pending.
-    assert.equal(yield* pendingDecisionCount, 2);
+    // Acting on both Eric waits reduces the pending count from 5 to 3 (the 3 open decisions).
+    assert.equal(yield* pendingDecisionCount, 3);
     yield* refused("repeat-wait", { waitActions: [{ key: "wait:alpha/p2", action: "done" }] });
     yield* refused("repeat-project", { projectActions: [{ project: "beta", action: "park" }] });
 

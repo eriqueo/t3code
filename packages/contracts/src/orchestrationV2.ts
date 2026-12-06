@@ -2074,6 +2074,30 @@ export const decisionDigestUnansweredCount = (card: {
   ).length;
 };
 
+/**
+ * Total items on a current digest waiting on Eric: all unanswered decisions (including `hub`
+ * cards, since this digest is the domain's surface) plus open `on === "eric"` waits not yet
+ * acted on via `waitActions`.
+ */
+export const decisionDigestPendingCount = (card: {
+  readonly digest: {
+    readonly decisions: ReadonlyArray<OrchestrationV2DecisionDigestDecision>;
+    readonly waits: ReadonlyArray<OrchestrationV2DecisionDigestWait>;
+  };
+  readonly answers: ReadonlyArray<{ readonly key: string }>;
+  readonly waitActions?: ReadonlyArray<{ readonly key: string }>;
+}): number => {
+  const answered = new Set(card.answers.map((answer) => answer.key));
+  const actedWaits = new Set((card.waitActions ?? []).map((action) => action.key));
+  const openDecisions = card.digest.decisions.filter(
+    (decision) => !answered.has(decision.key),
+  ).length;
+  const openWaits = card.digest.waits.filter(
+    (wait) => wait.on === "eric" && (wait.key === undefined || !actedWaits.has(wait.key)),
+  ).length;
+  return openDecisions + openWaits;
+};
+
 export const OrchestrationV2DecisionDigestStatus = Schema.Literals(["current", "superseded"]);
 export type OrchestrationV2DecisionDigestStatus = typeof OrchestrationV2DecisionDigestStatus.Type;
 

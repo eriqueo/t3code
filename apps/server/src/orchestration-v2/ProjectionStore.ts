@@ -1,7 +1,7 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
   applyOrchestrationV2ThreadVisit,
-  decisionDigestUnansweredCount,
+  decisionDigestPendingCount,
   pendingGuestMessageCount,
 } from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
@@ -2004,7 +2004,7 @@ export function threadShellFromProjection(
     pendingDecisionCount: projection.turnItems.reduce(
       (count, item) =>
         item.type === "decision_digest" && item.digestStatus === "current"
-          ? count + decisionDigestUnansweredCount(item)
+          ? count + decisionDigestPendingCount(item)
           : count,
       0,
     ),
@@ -8625,18 +8625,34 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               ${
                 pendingDecisions
                   ? sql`(
-                -- Only a current card with unanswered decisions is 'waiting'.
-                SELECT COUNT(*)
-                FROM orchestration_v2_projection_turn_items digest
-                  INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
-                CROSS JOIN json_each(digest.payload_json, '$.digest.decisions') decision
-                WHERE digest.thread_id = t.thread_id
-                  AND digest.type = 'decision_digest' AND digest.status = 'waiting'
-                  AND json_extract(decision.value, '$.kind') <> 'hub'
-                  AND NOT EXISTS (
-                    SELECT 1 FROM json_each(digest.payload_json, '$.answers') answer
-                    WHERE json_extract(answer.value, '$.key') = json_extract(decision.value, '$.key')
-                  )
+                -- Only a current card with open decisions (including hub) or eric waits is 'waiting'.
+                (
+                  SELECT COUNT(*)
+                  FROM orchestration_v2_projection_turn_items digest
+                    INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+                  CROSS JOIN json_each(digest.payload_json, '$.digest.decisions') decision
+                  WHERE digest.thread_id = t.thread_id
+                    AND digest.type = 'decision_digest' AND digest.status = 'waiting'
+                    AND NOT EXISTS (
+                      SELECT 1 FROM json_each(digest.payload_json, '$.answers') answer
+                      WHERE json_extract(answer.value, '$.key') = json_extract(decision.value, '$.key')
+                    )
+                ) + (
+                  SELECT COUNT(*)
+                  FROM orchestration_v2_projection_turn_items digest
+                    INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+                  CROSS JOIN json_each(digest.payload_json, '$.digest.waits') wait_row
+                  WHERE digest.thread_id = t.thread_id
+                    AND digest.type = 'decision_digest' AND digest.status = 'waiting'
+                    AND json_extract(wait_row.value, '$.on') = 'eric'
+                    AND (
+                      json_extract(wait_row.value, '$.key') IS NULL
+                      OR NOT EXISTS (
+                        SELECT 1 FROM json_each(COALESCE(json_extract(digest.payload_json, '$.waitActions'), '[]')) action
+                        WHERE json_extract(action.value, '$.key') = json_extract(wait_row.value, '$.key')
+                      )
+                    )
+                )
               )`
                   : sql`0`
               } AS pending_decision_count,
