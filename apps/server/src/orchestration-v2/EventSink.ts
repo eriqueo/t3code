@@ -1,5 +1,6 @@
 import {
   CommandId,
+  EventId,
   type OrchestrationV2Run,
   OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
@@ -400,7 +401,16 @@ const layerBase: Layer.Layer<
         });
       });
 
-    const normalizeEvents = (events: ReadonlyArray<OrchestrationV2DomainEvent>) => {
+    const TERMINAL_RUN_STATUSES = new Set<OrchestrationV2Run["status"]>([
+      "completed",
+      "failed",
+      "interrupted",
+      "cancelled",
+    ]);
+
+    const normalizeEvents = Effect.fnUntraced(function* (
+      events: ReadonlyArray<OrchestrationV2DomainEvent>,
+    ) {
       const runOrdinals = new Map(
         events.flatMap((event) =>
           event.type === "run.created" || event.type === "run.updated"
@@ -408,7 +418,7 @@ const layerBase: Layer.Layer<
             : [],
         ),
       );
-      return Effect.forEach(
+      const normalized = yield* Effect.forEach(
         events,
         (event): Effect.Effect<OrchestrationV2DomainEvent, unknown> =>
           event.type === "turn-item.updated"
@@ -421,7 +431,68 @@ const layerBase: Layer.Layer<
             : Effect.succeed(event),
         { concurrency: 1 },
       );
-    };
+      // Keep any current decision digest card at the end of the timeline when a run finishes.
+      const digestThreadsInBatch = new Set<ThreadId>();
+      const terminalTriggerByThread = new Map<ThreadId, OrchestrationV2DomainEvent>();
+      for (const event of normalized) {
+        if (event.type === "turn-item.updated" && event.payload.type === "decision_digest") {
+          digestThreadsInBatch.add(event.threadId);
+        } else if (
+          (event.type === "run.created" || event.type === "run.updated") &&
+          TERMINAL_RUN_STATUSES.has(event.payload.status)
+        ) {
+          terminalTriggerByThread.set(event.threadId, event);
+        }
+      }
+      if (terminalTriggerByThread.size === 0) return normalized;
+      const reseated: Array<OrchestrationV2DomainEvent> = [...normalized];
+      for (const [threadId, trigger] of terminalTriggerByThread) {
+        if (digestThreadsInBatch.has(threadId)) continue;
+        const records = yield* projectionStore
+          .getThreadRecords(threadId, ["turnItems"], {
+            turnItemTypes: ["decision_digest"],
+            turnItemStatuses: ["waiting", "completed"],
+            messageRoles: [],
+          })
+          .pipe(Effect.catch(() => Effect.succeed(null)));
+        if (records === null) continue;
+        const currentDigests = records.turnItems
+          .filter(
+            (
+              item,
+            ): item is Extract<OrchestrationV2TurnItem, { readonly type: "decision_digest" }> =>
+              item.type === "decision_digest" && item.digestStatus === "current",
+          )
+          .toSorted((a, b) => a.ordinal - b.ordinal);
+        if (currentDigests.length === 0) continue;
+        // Skip re-seating when all current digests are already at the tail (prevents multi-digest leapfrog).
+        const maxNonDigestOrdinal = normalized.reduce(
+          (max, event) =>
+            event.type === "turn-item.updated" &&
+            event.threadId === threadId &&
+            event.payload.type !== "decision_digest"
+              ? Math.max(max, event.payload.ordinal)
+              : max,
+          -1,
+        );
+        const needsReseat = maxNonDigestOrdinal >= 0 || currentDigests.length === 1;
+        if (!needsReseat) continue;
+        for (const item of currentDigests) {
+          if (maxNonDigestOrdinal >= 0 && item.ordinal > maxNonDigestOrdinal) continue;
+          const moved = yield* turnItemPositions.normalize(item);
+          if (moved.ordinal !== item.ordinal) {
+            reseated.push({
+              id: EventId.make(`${trigger.id}:reseat-digest:${item.id}`),
+              type: "turn-item.updated",
+              threadId,
+              occurredAt: trigger.occurredAt,
+              payload: moved,
+            });
+          }
+        }
+      }
+      return reseated;
+    });
 
     // The enclosing write or commit span already traces this projection bookkeeping.
     const recordProjectedSequence = Effect.fnUntraced(function* (sequence: number) {

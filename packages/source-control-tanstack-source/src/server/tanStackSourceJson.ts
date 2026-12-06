@@ -253,10 +253,14 @@ export const headBranchName = (head: string) =>
   head.replace(/^refs\/heads\//u, "").replace(/^[^/:]+:/u, "");
 
 /** Absent when Source names no visibility, so a reader tells unknown from public. */
-const visibilityOf = (pull: Pick<SourcePull, "visibility">) =>
-  pull.visibility === "private" || pull.visibility === "public"
-    ? { visibility: pull.visibility }
-    : {};
+const visibilityOf = (
+  pull: Pick<SourcePull, "visibility">,
+): { readonly visibility?: "private" | "public" } =>
+  pull.visibility === "private"
+    ? { visibility: "private" }
+    : pull.visibility === "public"
+      ? { visibility: "public" }
+      : {};
 
 export function toActor(login: string | null, host: string): PullRequestActor | null {
   if (login === null || login.trim() === "") return null;

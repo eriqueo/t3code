@@ -2058,4 +2058,39 @@ describe("ChatGPT sharing presentation", () => {
       }),
     ).toBe(false);
   });
+
+  it("matches exhausted quota windows through model aliases such as antigravity-default", () => {
+    const antigravity = provider({
+      driver: "antigravity",
+      models: [
+        {
+          slug: "gemini-4-neon-high",
+          name: "Gemini 4 Neon (High)",
+          isCustom: false,
+          isDefault: true,
+          aliases: ["antigravity-default"],
+        },
+      ],
+      usageLimits: {
+        checkedAt: "2026-12-05T12:00:00.000Z",
+        windows: [
+          {
+            id: "gemini-5h",
+            kind: "session",
+            label: "Session · Gemini",
+            modelIds: ["gemini-4-neon-high"],
+            usedPercent: 100,
+            resetsAt: "2026-12-05T15:00:00.000Z",
+          },
+        ],
+      },
+    });
+    expect(
+      exhaustedUsageWindow(
+        antigravity,
+        Date.parse("2026-12-05T13:00:00.000Z"),
+        "antigravity-default",
+      )?.id,
+    ).toBe("gemini-5h");
+  });
 });

@@ -61,7 +61,11 @@ describe("antigravityUsageToLimits", () => {
           id: "gemini-5h",
           kind: "session",
           label: "Session · Gemini",
-          modelIds: ["gemini-4-neon-high", "gemini-pro-orchestrator-neon"],
+          modelIds: [
+            "gemini-4-neon-high",
+            "gemini-pro-orchestrator-neon",
+            "gemini-pro-orchestrator",
+          ],
           usedPercent: 22.499999999999996,
           resetsAt: "2026-11-30T03:56:28.000Z",
           windowDurationMins: 300,
@@ -70,7 +74,11 @@ describe("antigravityUsageToLimits", () => {
           id: "gemini-weekly",
           kind: "weekly",
           label: "Weekly · Gemini",
-          modelIds: ["gemini-4-neon-high", "gemini-pro-orchestrator-neon"],
+          modelIds: [
+            "gemini-4-neon-high",
+            "gemini-pro-orchestrator-neon",
+            "gemini-pro-orchestrator",
+          ],
           usedPercent: 46,
           resetsAt: "2026-12-05T21:19:42.000Z",
           windowDurationMins: 10080,
@@ -101,5 +109,58 @@ describe("antigravityUsageToLimits", () => {
     );
     expect(tokenOnly.email).toBeUndefined();
     expect(tokenOnly.credentialFingerprint).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("leaves modelIds unset only when no group matches any known model, and isolates unrelated empty groups", () => {
+    const allUnmatched = antigravityUsageToLimits(
+      [
+        {
+          name: "Experimental Models",
+          description: "Models within this group: Unknown Model X",
+          buckets: [
+            {
+              id: "exp-5h",
+              window: "5h",
+              remaining_fraction: 0,
+              reset_time: "2026-12-06T00:00:00Z",
+            },
+          ],
+        },
+      ],
+      models,
+      checkedAt,
+    );
+    expect(allUnmatched.windows).toEqual([
+      {
+        id: "exp-5h",
+        kind: "session",
+        label: "Session · Experimental",
+        usedPercent: 100,
+        resetsAt: "2026-12-06T00:00:00.000Z",
+        windowDurationMins: 300,
+      },
+    ]);
+
+    const mixed = antigravityUsageToLimits(
+      [
+        groups[0]!,
+        {
+          name: "Experimental Models",
+          description: "Models within this group: Unknown Model X",
+          buckets: [
+            {
+              id: "exp-5h",
+              window: "5h",
+              remaining_fraction: 0,
+              reset_time: "2026-12-06T00:00:00Z",
+            },
+          ],
+        },
+      ],
+      models,
+      checkedAt,
+    );
+    const expWindow = mixed.windows.find((w) => w.id === "exp-5h");
+    expect(expWindow?.modelIds).toEqual([]);
   });
 });

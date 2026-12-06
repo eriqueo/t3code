@@ -59,16 +59,30 @@ const WINDOWS: Record<string, Pick<ServerProviderUsageWindow, "kind" | "windowDu
 function groupModelIds(
   group: AntigravityUsageGroup,
   models: ReadonlyArray<Pick<ServerProviderModel, "slug" | "name">>,
+  unmatchedSlugs: ReadonlySet<string>,
 ): ReadonlyArray<string> {
   const listed = (group.description?.split(":").slice(1).join(":") ?? "")
     .split(",")
     .map((name) => name.trim())
     .filter((name) => name.length > 0);
-  return models
+  const direct = models
     .filter((model) =>
       listed.some((name) => model.name === name || model.name.startsWith(`${name} (`)),
     )
     .map((model) => model.slug);
+  // Cover models omitted from agy's prose description (e.g. Orchestrator (Carbon) / gemini-pro-orchestrator)
+  // by matching their slug family to the group name.
+  const groupName = group.name.toLowerCase();
+  const byFamily = models
+    .filter(
+      (model) =>
+        unmatchedSlugs.has(model.slug) &&
+        ((groupName.includes("gemini") && model.slug.toLowerCase().startsWith("gemini")) ||
+          (groupName.includes("claude") && model.slug.toLowerCase().startsWith("claude")) ||
+          (groupName.includes("gpt") && model.slug.toLowerCase().startsWith("gpt"))),
+    )
+    .map((model) => model.slug);
+  return [...new Set([...direct, ...byFamily])];
 }
 
 export function antigravityUsageToLimits(
@@ -76,10 +90,27 @@ export function antigravityUsageToLimits(
   models: ReadonlyArray<Pick<ServerProviderModel, "slug" | "name">>,
   checkedAt: string,
 ): ServerProviderUsageLimits {
-  const windows = groups.flatMap((group) => {
+  const matchedByAnyGroup = new Set<string>();
+  for (const group of groups) {
+    for (const slug of groupModelIds(group, models, new Set())) {
+      matchedByAnyGroup.add(slug);
+    }
+  }
+  const unmatchedSlugs = new Set(
+    models.map((model) => model.slug).filter((slug) => !matchedByAnyGroup.has(slug)),
+  );
+  const resolvedGroups = groups.map((group) => ({
+    group,
+    modelIds: groupModelIds(group, models, unmatchedSlugs),
+  }));
+  const anyGroupMatched = resolvedGroups.some((entry) => entry.modelIds.length > 0);
+  const windows = resolvedGroups.flatMap(({ group, modelIds }) => {
     const groupLabel = group.name.replace(/\s+models$/i, "").trim() || group.name;
     // Scope every bar so an exhausted Gemini quota never blocks the Claude models, or the reverse.
-    const modelIds = groupModelIds(group, models);
+    // Only leave modelIds unset when NO group matched any catalog model (e.g. agy reworded all
+    // descriptions); an unrelated extra group matching 0 models stays empty so it cannot block
+    // healthy Gemini/Claude models.
+    const includeModelIds = modelIds.length > 0 || anyGroupMatched;
     return group.buckets.map((bucket): ServerProviderUsageWindow => {
       const shape = WINDOWS[bucket.window] ?? { kind: "other" as const };
       const reset = Option.filter(
@@ -93,7 +124,7 @@ export function antigravityUsageToLimits(
         id: bucket.id,
         kind: shape.kind,
         label: `${windowLabel} · ${groupLabel}`,
-        modelIds,
+        ...(includeModelIds ? { modelIds } : {}),
         usedPercent: clampPercent((1 - bucket.remaining_fraction) * 100),
         ...(Option.isSome(reset) ? { resetsAt: DateTime.formatIso(reset.value) } : {}),
         ...(shape.windowDurationMins ? { windowDurationMins: shape.windowDurationMins } : {}),

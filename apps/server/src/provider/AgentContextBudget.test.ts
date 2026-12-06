@@ -147,29 +147,43 @@ it.effect("only request_secret and send_to_user ask Claude Code to load them up 
   }).pipe(Effect.provide(layerAdvertisedTools)),
 );
 
+// Antigravity silently drops the largest session MCP tools (`delegate_task`, `t3_thread_launch`,
+// `schedule_task`) once the compact tool list grows past its ~48 KB cut-off.
+const ANTIGRAVITY_COMPACT_MCP_CEILING_BYTES = 48_000;
+
 // CI rejects a PR that raises any value above main's agentContextBudget.json, so growth
 // needs the agent-context-increase label. Lower the values when the text shrinks.
 it.effect("agent context matches the committed budget", () =>
   Effect.gen(function* () {
     const mcp = yield* McpServer.McpServer;
-    const measured = {
-      claudeSystemAppendBytes: utf8Bytes(claudeSystemAppend()),
-      codexAdditionalContextBytes: utf8Bytes(codexAdditionalContext()),
-      // The model sees these fields. outputSchema and annotations are protocol metadata.
-      mcpToolListJsonBytes: utf8Bytes(
+    const serializeTools = (tools: typeof mcp.tools) =>
+      utf8Bytes(
         JSON.stringify(
-          mcp.tools.map(({ tool }) => ({
+          tools.map(({ tool }) => ({
             name: tool.name,
             description: tool.description,
             inputSchema: tool.inputSchema,
           })),
         ),
-      ),
+      );
+    const compactTools = mcp.tools.filter(({ tool }) =>
+      McpHttpServer.isCompactListedMcpTool(tool.name),
+    );
+    const measured = {
+      claudeSystemAppendBytes: utf8Bytes(claudeSystemAppend()),
+      codexAdditionalContextBytes: utf8Bytes(codexAdditionalContext()),
+      // The model sees these fields. outputSchema and annotations are protocol metadata.
+      mcpToolListJsonBytes: serializeTools(mcp.tools),
+      compactMcpToolListJsonBytes: serializeTools(compactTools),
     };
 
     expect(
       measured,
       "Set agentContextBudget.json to the measured values. Before you cut text to fit, run the evals that cover it (evals/README.md).",
     ).toEqual(budget);
+    expect(
+      measured.compactMcpToolListJsonBytes,
+      `Compact MCP tool list (${measured.compactMcpToolListJsonBytes} B) exceeds Antigravity's ${ANTIGRAVITY_COMPACT_MCP_CEILING_BYTES} B ceiling; trim descriptions or extend COMPACT_UNLISTED so delegate_task/t3_thread_launch/schedule_task are not silently dropped.`,
+    ).toBeLessThanOrEqual(ANTIGRAVITY_COMPACT_MCP_CEILING_BYTES);
   }).pipe(Effect.provide(layerAdvertisedTools)),
 );

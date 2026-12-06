@@ -29,14 +29,21 @@ export function exhaustedUsageWindow(
   now: number,
   model?: string,
 ) {
+  const resolvedModel =
+    model === undefined
+      ? undefined
+      : (provider?.models.find((entry) => entry.slug === model || entry.aliases?.includes(model))
+          ?.slug ?? model);
   const windows = provider?.usageLimits?.windows ?? [];
   const exhausted = windows.filter(
     (window) =>
       (window.usedPercent ?? 0) >= 100 &&
-      (model === undefined || window.modelIds === undefined || window.modelIds.includes(model)) &&
-      (model === undefined ||
+      (resolvedModel === undefined ||
+        window.modelIds === undefined ||
+        window.modelIds.includes(resolvedModel)) &&
+      (resolvedModel === undefined ||
         window.providerIds === undefined ||
-        window.providerIds.includes(model.split("/")[0] ?? "")) &&
+        window.providerIds.includes(resolvedModel.split("/")[0] ?? "")) &&
       (!window.resetsAt ||
         !Number.isFinite(Date.parse(window.resetsAt)) ||
         Date.parse(window.resetsAt) > now),

@@ -2119,6 +2119,80 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect(
+    "does not fold an accepted answer when a held-open turn receives a follow-up steer",
+    () =>
+      Effect.gen(function* () {
+        const opened = yield* openSessionWithRunningCommand({}, undefined, {
+          agentVersion: "1.5.11",
+          holdsFirstPrompt: true,
+        });
+        const { session, providerThread, command, usage, send, startTurn, until } = opened;
+        yield* startTurn(1, false);
+        const started = yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === command.toolCallId,
+        );
+        const providerTurnId = started.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        const firstReply = yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "assistant_message" &&
+            event.turnItem.text.includes("I'll render once the fetch finishes."),
+        );
+        yield* session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread,
+          providerTurnId,
+          message: {
+            messageId: MessageId.make("message-antigravity-steer-no-fold"),
+            text: "Quick follow-up",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Follow-up answer after steer." },
+        });
+        yield* send(usage);
+        yield* opened.releaseSteer;
+        const secondReply = yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "assistant_message" &&
+            event.turnItem.text.includes("Follow-up answer after steer."),
+        );
+        const latestById = new Map<
+          string,
+          { readonly text: string; readonly stopHookFeedback: string | undefined }
+        >();
+        for (const event of [...started, ...firstReply, ...secondReply]) {
+          if (event.type === "turn_item.updated" && event.turnItem.type === "assistant_message") {
+            latestById.set(String(event.turnItem.id), {
+              text: event.turnItem.text,
+              stopHookFeedback: event.turnItem.stopHookFeedback,
+            });
+          }
+        }
+        assert.deepEqual(
+          [...latestById.values()].map((item) => ({
+            text: item.text.trim(),
+            stopHookFeedback: item.stopHookFeedback,
+          })),
+          [
+            { text: "I'll render once the fetch finishes.", stopHookFeedback: undefined },
+            { text: "Follow-up answer after steer.", stopHookFeedback: undefined },
+          ],
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   // agy 1.5.11 reads a prompt sent mid-turn as a steer: it answers the running prompt end_turn
   // and goes on under the new one. session/cancel would end its running commands and subagents.
   it.effect("steers a running prompt with the next one and leaves its work running", () =>

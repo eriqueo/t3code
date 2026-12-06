@@ -623,5 +623,81 @@ it.effect("keeps the current digest at the end of the timeline across history pa
     assert.isTrue(page.hasMoreHistory);
     assert.notInclude(visible, TurnItemId.make("item:digest-paging:1"));
     assert.equal(visible.at(-1), decisionDigestItemId("paged-digest"));
+
+    // Subsequent completed runs must re-seat the current digest back to the end of the timeline.
+    for (let turn = turnCount + 1; turn <= turnCount + 3; turn += 1) {
+      const runId = RunId.make(`run:digest-paging:${turn}`);
+      const nodeId = NodeId.make(`node:digest-paging:${turn}`);
+      const messageId = MessageId.make(`message:digest-paging:${turn}`);
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`event:digest-paging:run:${turn}`),
+            type: "run.created",
+            threadId,
+            runId,
+            occurredAt: now,
+            payload: {
+              id: runId,
+              threadId,
+              ordinal: turn,
+              providerInstanceId: instanceId,
+              modelSelection,
+              providerThreadId: null,
+              userMessageId: messageId,
+              rootNodeId: nodeId,
+              activeAttemptId: null,
+              status: "completed",
+              requestedAt: now,
+              startedAt: now,
+              completedAt: now,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
+          {
+            id: EventId.make(`event:digest-paging:item:${turn}`),
+            type: "turn-item.updated",
+            threadId,
+            runId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make(`item:digest-paging:${turn}`),
+              threadId,
+              runId,
+              nodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 0,
+              status: "completed",
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "user_message",
+              createdBy: "user",
+              creationSource: "web",
+              messageId,
+              inputIntent: "turn_start",
+              text: `Turn ${turn}`,
+              attachments: [],
+            },
+          },
+        ],
+      });
+    }
+
+    const afterLaterRuns = yield* projections.getThreadSnapshotWindow(threadId, {
+      rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+      userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+    });
+    const afterPage = buildBoundedThreadProjection({
+      projection: afterLaterRuns.projection,
+      snapshotSequence: afterLaterRuns.snapshotSequence,
+    });
+    const afterVisible = afterPage.projection.visibleTurnItems.map((row) => row.sourceItemId);
+    assert.equal(afterVisible.at(-1), decisionDigestItemId("paged-digest"));
   }).pipe(Effect.provide(layerTest)),
 );

@@ -6487,7 +6487,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 // An empty chunk adds no text, so it must not open a message or count as a report.
                 if (context.assistantReplyEnded && text.length > 0) {
                   context.assistantReplyEnded = false;
-                  const rejected = context.lastFinishedAssistantSegment;
+                  const rejected =
+                    context.promptSettled || context.pendingInjectedReport.size > 0
+                      ? null
+                      : context.lastFinishedAssistantSegment;
                   context.lastFinishedAssistantSegment = null;
                   yield* closeTextStream(context, "assistant");
                   if (rejected !== null) {
@@ -9755,6 +9758,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   if (defersFinalizeForBackgroundWork && !context.interrupted) {
                     context.promptSettled = true;
                     context.promptSettledStatus = status;
+                    context.lastFinishedAssistantSegment = null;
                     for (const [taskId, completion] of context.backgroundCommands) {
                       if (completion === null) continue;
                       yield* finishRegisteredBackgroundTool({ taskId, ...completion });
@@ -10189,6 +10193,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               }
               context.promptSettled = true;
               context.promptSettledStatus = "completed";
+              context.lastFinishedAssistantSegment = null;
               // The replayed reply ended before the prompt counted as settled.
               yield* idleReportedSubagents(context);
               if (drainedWakeCount === 0) {
@@ -10375,6 +10380,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   }
                   context.promptSettled = false;
                   context.promptSettledStatus = null;
+                  context.lastFinishedAssistantSegment = null;
+                  context.assistantReplyEnded = false;
+                  yield* closeTextStream(context, "assistant");
                   context.backgroundFinalizeGeneration += 1;
                   context.promptSentAt = yield* Clock.currentTimeMillis;
                   context.lastProgressAt = context.promptSentAt;

@@ -75,6 +75,24 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           const upperBound = runOrdinal === null ? 999_999 : lowerBound + 999_999;
           const current = existing[0]?.ordinal;
           if (current !== undefined) {
+            if (placement === "thread_end" && !keepExisting) {
+              const maxRows = yield* sql<{ readonly maxOrdinal: number | null }>`
+                SELECT MAX(ordinal) AS maxOrdinal
+                FROM orchestration_v2_turn_item_positions
+                WHERE thread_id = ${threadId}
+              `;
+              const maxOrdinal = maxRows[0]?.maxOrdinal;
+              if (maxOrdinal === null || maxOrdinal === undefined || current >= maxOrdinal) {
+                return current;
+              }
+              const nextOrdinal = maxOrdinal + 1;
+              yield* sql`
+                UPDATE orchestration_v2_turn_item_positions
+                SET ordinal = ${nextOrdinal}
+                WHERE thread_id = ${threadId} AND turn_item_id = ${turnItemId}
+              `;
+              return nextOrdinal;
+            }
             // A steer that missed its turn starts the next run; it moves into that run's range.
             if (
               keepExisting ||
@@ -146,7 +164,10 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           turnItemId: item.id,
           runId: item.runId,
           // Queued steers keep their submission order until their run starts (see Orchestrator).
-          keepExisting: item.status === "pending",
+          // Superseded digest cards stay where they were when replaced; current ones re-seat to thread_end.
+          keepExisting:
+            item.status === "pending" ||
+            (item.type === "decision_digest" && item.digestStatus !== "current"),
           // A digest has no run but must land where it was posted, at the end of the timeline.
           ...(item.type === "decision_digest" && item.runId === null
             ? { placement: "thread_end" as const }

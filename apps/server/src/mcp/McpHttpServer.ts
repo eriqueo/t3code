@@ -1590,6 +1590,9 @@ const layerToolExposure = Layer.effect(
 const COMPACT_UNLISTED =
   /^(?:preview_|device_|t3_theme_|t3_project_(?:create|update|delete|clone)$)/u;
 
+export const isCompactListedMcpTool = (name: string): boolean =>
+  name !== McpToolExposure.TOOL_SEARCH && !COMPACT_UNLISTED.test(name);
+
 /**
  * `MCP_TOOL_EXPOSURE_HEADER: deferred` lists direct tools plus what `tool_search` loaded;
  * `compact` drops `COMPACT_UNLISTED`. Others list all but `tool_search`. Calls are never gated.
@@ -1601,7 +1604,7 @@ const layerDeferredListing = McpServer.visibility(
     return Effect.fnUntraced(function* ({ method, target, headers }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list") return true;
       if (headers[MCP_TOOL_EXPOSURE_HEADER] === "compact") {
-        return target !== McpToolExposure.TOOL_SEARCH && !COMPACT_UNLISTED.test(target);
+        return isCompactListedMcpTool(target);
       }
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
       const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
