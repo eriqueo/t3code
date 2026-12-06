@@ -340,11 +340,22 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           { binaryPath: "", path: h.instancePath },
         ]);
         const agentLaunches = h.launches.filter((launch) => launch.tempDirectory !== undefined);
+        const platform = yield* HostProcess.Platform;
         expect(agentLaunches.map((launch) => launch.command)).toEqual([
           h.first.executablePath,
           h.second.executablePath,
         ]);
         for (const launch of agentLaunches) {
+          if (platform === "linux") {
+            const tempDirectory = launch.tempDirectory!;
+            const socket = h.path.join(
+              tempDirectory,
+              "scout-vitest-abcdef",
+              "org.chromium.Chromium.abcdef",
+              "SingletonSocket",
+            );
+            expect(Buffer.byteLength(socket)).toBeLessThan(108);
+          }
           expect(launch.args).toEqual([
             "acp",
             "--gemini-dir",

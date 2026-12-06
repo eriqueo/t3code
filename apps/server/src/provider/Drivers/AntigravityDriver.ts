@@ -162,8 +162,9 @@ export const AntigravityDriver: ProviderDriver<
     };
     const authConfigIssue = antigravityAuthConfigIssue(auth);
     const processEnvironment = yield* mergeProviderInstanceEnvironment(environment);
+    const platform = yield* HostProcess.Platform;
     const userHome = resolveAntigravityUserHome(
-      yield* HostProcess.Platform,
+      platform,
       processEnvironment,
       yield* HostProcess.HomeDirectory,
     );
@@ -272,21 +273,27 @@ export const AntigravityDriver: ProviderDriver<
             : cause,
         ),
       );
-      // Use one directory per process; shared cleanup could delete files another session still reads.
-      // Remove after the child dies, best-effort on Windows where handles may outlive the kill;
-      // the next driver start sweeps leftovers.
+      // Chromium and PostgreSQL need short Unix socket paths on Linux, and pytest
+      // resolves TMPDIR. Use a private directory per child so cleanup cannot touch
+      // another session. Linux /tmp retention handles directories left after a crash.
       const runtimeTempDirectory = yield* Effect.acquireRelease(
-        fileSystem.makeTempDirectory({ directory: profile.tempDirectory, prefix: "run-" }).pipe(
-          Effect.mapError(
-            (cause) =>
-              new ProviderSetupError({
-                instanceId,
-                operation: "start",
-                detail: "Could not create an Antigravity runtime temp directory.",
-                cause,
-              }),
+        fileSystem
+          .makeTempDirectory(
+            platform === "linux"
+              ? { directory: "/tmp", prefix: "agy-" }
+              : { directory: profile.tempDirectory, prefix: "run-" },
+          )
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderSetupError({
+                  instanceId,
+                  operation: "start",
+                  detail: "Could not create an Antigravity runtime temp directory.",
+                  cause,
+                }),
+            ),
           ),
-        ),
         (directory) =>
           fileSystem
             .remove(directory, { recursive: true, force: true })
