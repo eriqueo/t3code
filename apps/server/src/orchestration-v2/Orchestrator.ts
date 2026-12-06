@@ -1255,6 +1255,7 @@ function queuedRunCancellationEvents(
   projection: Pick<OrchestrationV2ThreadProjection, "nodes" | "attempts">,
   run: OrchestrationV2Run,
   now: DateTime.Utc,
+  cancelledByCommandId?: CommandId,
 ): ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> {
   const rootNode = projection.nodes.find((node) => node.id === run.rootNodeId);
   const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
@@ -1266,7 +1267,13 @@ function queuedRunCancellationEvents(
       ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
       providerInstanceId: run.providerInstanceId,
       occurredAt: now,
-      payload: { ...run, status: "cancelled", queuePosition: null, completedAt: now },
+      payload: {
+        ...run,
+        status: "cancelled",
+        ...(cancelledByCommandId === undefined ? {} : { cancelledByCommandId }),
+        queuePosition: null,
+        completedAt: now,
+      },
     },
   ];
   if (attempt !== undefined && rootNode !== undefined) {
@@ -2326,7 +2333,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       readonly now: DateTime.Utc;
     }) {
       const emitEvent = emit(input.events, input.command);
-      for (const event of queuedRunCancellationEvents(input.projection, input.run, input.now)) {
+      for (const event of queuedRunCancellationEvents(
+        input.projection,
+        input.run,
+        input.now,
+        input.command.commandId,
+      )) {
         yield* emitEvent(event);
       }
     },
@@ -5791,7 +5803,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           runId: run.id,
           providerInstanceId: run.providerInstanceId,
           occurredAt: now,
-          payload: { ...run, status: "cancelled", queuePosition: null, completedAt: now },
+          payload: {
+            ...run,
+            status: "cancelled",
+            cancelledByCommandId: command.commandId,
+            queuePosition: null,
+            completedAt: now,
+          },
         });
       }
       for (const run of preparingRuns) {

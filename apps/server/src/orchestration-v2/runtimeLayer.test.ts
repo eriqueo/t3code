@@ -8316,6 +8316,96 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect(
+    "records cancelledByCommandId on queued-run.cancel so tracker-closed cancellations do not block settleAfterRun",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+        const projectId = ProjectId.make("project:runtime-layer:tracker-closed-settle");
+        const threadId = ThreadId.make("thread:runtime-layer:tracker-closed-settle");
+
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("runtime-layer-tracker-closed-thread"),
+          threadId,
+          projectId,
+          title: "Tracker closed settle",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: "/tmp/runtime-layer-tracker-closed-settle",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("runtime-layer-tracker-closed-msg-1"),
+          threadId,
+          messageId: MessageId.make("runtime-layer-tracker-closed-msg-1"),
+          text: "Close the project and settle.",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("runtime-layer-tracker-closed-msg-2"),
+          threadId,
+          messageId: MessageId.make("runtime-layer-tracker-closed-msg-2"),
+          text: "Queued reply to cancel on close.",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "queue_after_active" },
+        });
+        const [run1, run2] = (yield* orchestrator.getThreadProjection(threadId)).runs;
+        if (run1 === undefined || run2 === undefined) {
+          return yield* Effect.die(new Error("Expected two runs."));
+        }
+
+        const cancelCommandId = CommandId.make(`tracker-closed:${run2.id}`);
+        yield* orchestrator.dispatch({
+          type: "queued-run.cancel",
+          commandId: cancelCommandId,
+          threadId,
+          runId: run2.id,
+        });
+        const cancelled = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (candidate) => candidate.id === run2.id,
+        );
+        assert.equal(cancelled?.status, "cancelled");
+        assert.equal(cancelled?.cancelledByCommandId, cancelCommandId);
+
+        const settleRequest = yield* threadManagement
+          .settleAfterRun({ projectId, threadId, runId: run1.id })
+          .pipe(Effect.forkChild);
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          commandId: CommandId.make("runtime-layer-tracker-closed-run1-completed"),
+          events: [
+            {
+              id: EventId.make("runtime-layer-tracker-closed-run1-completed"),
+              type: "run.updated",
+              threadId,
+              runId: run1.id,
+              occurredAt: now,
+              payload: { ...run1, status: "completed", startedAt: now, completedAt: now },
+            },
+          ],
+        });
+        yield* Fiber.join(settleRequest);
+
+        const shell = yield* orchestrator.getThreadShell(threadId);
+        assert.equal(shell?.settledOverride, "settled");
+      }),
+  );
+
   // Settling detaches the provider session, which ends work running inside it.
   it.effect.each([
     { name: "a native subagent", work: "subagent" as const, settles: false },

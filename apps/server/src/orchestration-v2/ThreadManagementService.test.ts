@@ -871,6 +871,10 @@ it.effect.each([
   // A delegated-completion wake cancelled unstarted because the turn already took the result.
   { status: "completed" as const, followUp: "cancelled-delegated", settles: true },
   { status: "completed" as const, followUp: "stopped-delegated", settles: false },
+  // Tracker close-time cancellation of a queued reply does not block pending self-settle;
+  // a human cancel of a queued reply still leaves the thread active.
+  { status: "completed" as const, followUp: "cancelled-tracker-closed", settles: true },
+  { status: "completed" as const, followUp: "cancelled-human", settles: false },
 ])("settleAfterRun handles $status with $followUp follow-up", ({ status, followUp, settles }) =>
   Effect.gen(function* () {
     const projectId = ProjectId.make("project:thread-management:settle-after-run");
@@ -890,6 +894,11 @@ it.effect.each([
       status: "running" as OrchestrationV2Run["status"],
       userMessageId: MessageId.make("follow-up"),
       startedAt: followUp === "stopped-delegated" ? "2026-01-01T00:00:00.000Z" : null,
+      ...(followUp === "cancelled-tracker-closed"
+        ? { cancelledByCommandId: CommandId.make("tracker-closed:proj:run-2") }
+        : followUp === "cancelled-human"
+          ? { cancelledByCommandId: CommandId.make("cmd:human-cancel") }
+          : {}),
     };
     const dispatched: Array<string> = [];
     // The notification starts after the completed run was observed, before settlement commits.
@@ -987,7 +996,10 @@ it.effect.each([
           ? "failed"
           : followUp === "held-notification"
             ? "queued"
-            : followUp === "promoted-to-steer" || followUp.endsWith("ed-delegated")
+            : followUp === "promoted-to-steer" ||
+                followUp.endsWith("ed-delegated") ||
+                followUp === "cancelled-tracker-closed" ||
+                followUp === "cancelled-human"
               ? "cancelled"
               : "completed";
       yield* Queue.offer(events, {
