@@ -1,0 +1,8 @@
+{
+  "producer": {
+    "repo": "t3code",
+    "test": "apps/server/src/orchestration-v2/DecisionDigest.contract.test.ts"
+  },
+  "digestSha256": "a375d584638d2b65b4c44c211b4f46dbcefd14a92f3508688772e3b318776f18",
+  "message": "[Decision digest submitted] Infra pulse\n```json\n{\"groupKey\":\"domain-pulse:infra\",\"digestId\":\"infra-1796324400000\",\"generation\":1796324400000,\"answers\":[{\"project\":\"alpha\",\"cardId\":\"choose\",\"optionId\":\"ship\",\"label\":\"Ship Parser\",\"comment\":\"Go.\",\"version\":\"5ff597b5a77eed7f0bb56692efae51b37af361b4199473d7b385002b7b5492a3\",\"answerId\":\"dd-7e014a19325eed51ad5478409b813511\"},{\"project\":\"alpha\",\"cardId\":\"plain\",\"optionId\":\"approved\",\"label\":\"Approve\",\"comment\":null,\"version\":\"\",\"answerId\":\"dd-64183315abcf88dfde21a550c3cfce21\"},{\"project\":\"alpha\",\"cardId\":\"name\",\"optionId\":null,\"label\":null,\"comment\":\"Quill\",\"version\":\"\",\"answerId\":\"dd-91b09844e4071e8e5ea19cd2deb56b10\"}],\"remaining\":1}\n```"
+}

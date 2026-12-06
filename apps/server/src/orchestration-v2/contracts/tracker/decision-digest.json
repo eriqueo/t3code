@@ -1,0 +1,124 @@
+{
+  "schemaVersion": 1,
+  "kind": "decisionDigest",
+  "id": "<delivery-id>",
+  "domain": "infra",
+  "threadId": "orchestrator-thread",
+  "attempt": 0,
+  "digest": {
+    "decisions": [
+      {
+        "key": "orchestrator/strategic",
+        "project": "orchestrator",
+        "projectTitle": "orchestrator",
+        "cardId": "strategic",
+        "title": "Pick a longer-term direction",
+        "question": "",
+        "kind": "choice",
+        "options": [
+          {
+            "id": "approved",
+            "label": "Approve"
+          },
+          {
+            "id": "rejected",
+            "label": "Reject"
+          }
+        ],
+        "urgency": "normal",
+        "version": "",
+        "url": "https://projects.hwc.iheartwoodcraft.com/d/infra?card=orchestrator/strategic"
+      },
+      {
+        "key": "alpha/choose",
+        "project": "alpha",
+        "projectTitle": "Alpha platform",
+        "cardId": "choose",
+        "title": "Choose the scope",
+        "question": "The parser is ready.",
+        "kind": "choice",
+        "options": [
+          {
+            "id": "ship",
+            "label": "Ship Parser",
+            "consequence": "Release the parser.",
+            "recommended": true
+          },
+          {
+            "id": "hold",
+            "label": "Hold Release",
+            "consequence": "Keep the current release."
+          }
+        ],
+        "urgency": "normal",
+        "version": "5ff597b5a77eed7f0bb56692efae51b37af361b4199473d7b385002b7b5492a3",
+        "url": "https://projects.hwc.iheartwoodcraft.com/d/infra?card=alpha/choose",
+        "createdAt": "2026-12-03"
+      },
+      {
+        "key": "alpha/name",
+        "project": "alpha",
+        "projectTitle": "Alpha platform",
+        "cardId": "name",
+        "title": "Name the parser",
+        "question": "What should it be called?",
+        "kind": "question",
+        "options": [],
+        "urgency": "normal",
+        "version": "",
+        "url": "https://projects.hwc.iheartwoodcraft.com/d/infra?card=alpha/name",
+        "createdAt": "2026-12-03"
+      },
+      {
+        "key": "alpha/plain",
+        "project": "alpha",
+        "projectTitle": "Alpha platform",
+        "cardId": "plain",
+        "title": "A legacy decision",
+        "question": "",
+        "kind": "choice",
+        "options": [
+          {
+            "id": "approved",
+            "label": "Approve"
+          },
+          {
+            "id": "rejected",
+            "label": "Reject"
+          }
+        ],
+        "urgency": "normal",
+        "version": "",
+        "url": "https://projects.hwc.iheartwoodcraft.com/d/infra?card=alpha/plain",
+        "createdAt": "2026-12-03"
+      }
+    ],
+    "waits": [
+      {
+        "text": "Wait for an update",
+        "project": "orchestrator",
+        "projectTitle": "orchestrator",
+        "on": "agent",
+        "key": "wait:orchestrator/wait",
+        "url": "https://projects.hwc.iheartwoodcraft.com/p/orchestrator/roadmap"
+      }
+    ],
+    "activeProjects": [
+      {
+        "project": "alpha",
+        "title": "Alpha platform",
+        "state": "waiting-on-eric",
+        "summary": "Next: Ship",
+        "watches": 0,
+        "url": "https://projects.hwc.iheartwoodcraft.com/p/alpha"
+      }
+    ],
+    "watching": [],
+    "groupKey": "domain-pulse:infra",
+    "title": "Infra pulse",
+    "moved": [],
+    "generation": 1796324400000,
+    "digestId": "infra-1796324400000",
+    "generatedAt": "2026-12-03T12:00:00-07:00"
+  }
+}
