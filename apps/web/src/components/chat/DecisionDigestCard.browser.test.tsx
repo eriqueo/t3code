@@ -6,7 +6,8 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import * as DateTime from "effect/DateTime";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({ submitted: [] as Array<unknown> }));
 
@@ -116,13 +117,13 @@ const card = (overrides: Partial<DigestItem> = {}): DigestItem => ({
   ...overrides,
 });
 
-it("pre-selects the recommended option and submits only the decisions that are ready", async () => {
+it("shows the digest at phone width and submits only the decisions that are ready", async () => {
   state.submitted = [];
-  const phone = document.createElement("div");
-  phone.style.width = "360px";
+  const size = { width: window.innerWidth, height: window.innerHeight };
+  onTestFinished(() => page.viewport(size.width, size.height));
+  await page.viewport(390, 844);
   await using screen = await render(
     <DecisionDigestCard environmentId={environmentId} item={card()} />,
-    { container: phone },
   );
   await expect.element(screen.getByText("Needs you")).toBeVisible();
   await expect.element(screen.getByText("Blocking")).toBeVisible();
@@ -137,6 +138,7 @@ it("pre-selects the recommended option and submits only the decisions that are r
 
   // The question has no answer yet, so only D1 goes.
   await screen.getByRole("radio", { name: "SQLite" }).click();
+  await screen.getByRole("textbox", { name: "Comment (optional)" }).first().fill("Use SQLite.");
   await screen.getByRole("button", { name: "Submit 1 answer" }).click();
   expect(state.submitted).toEqual([
     {
@@ -144,7 +146,7 @@ it("pre-selects the recommended option and submits only the decisions that are r
       input: {
         threadId: "thread:orchestrator",
         itemId: "turn-item:decision-digest:one",
-        answers: [{ key: "alpha/c1", optionId: "sqlite" }],
+        answers: [{ key: "alpha/c1", optionId: "sqlite", comment: "Use SQLite." }],
         waitActions: [],
         projectActions: [],
       },

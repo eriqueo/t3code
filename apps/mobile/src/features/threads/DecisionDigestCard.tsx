@@ -1,0 +1,330 @@
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  isActionableDecisionDigestWait,
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type OrchestrationV2Command,
+  type OrchestrationV2DecisionDigestWaitActionKind,
+  type OrchestrationV2TurnItem,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { useGT } from "gt-react-native";
+import { useRef, useState } from "react";
+import { Pressable, View } from "react-native";
+
+import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
+import { tryOpenWebLink } from "../../lib/openExternalUrl";
+import type { ThreadFeedEntry } from "../../lib/threadActivity";
+import { useEnvironmentScope } from "../../state/session";
+import { threadEnvironment } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
+
+type DigestItem = Extract<OrchestrationV2TurnItem, { readonly type: "decision_digest" }>;
+type Answer = Extract<
+  OrchestrationV2Command,
+  { type: "thread.decisionDigest.submit" }
+>["answers"][number];
+
+type Draft = {
+  readonly choice?: string;
+  readonly comment?: string;
+};
+
+export function renderDecisionDigestFeedRow(
+  entry: Extract<ThreadFeedEntry, { type: "activity-group" }>,
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+) {
+  const projected = entry.activities[0]?.projectedItem;
+  const item = projected?.item;
+  if (
+    entry.activities.length !== 1 ||
+    item?.type !== "decision_digest" ||
+    item.digestStatus !== "current"
+  ) {
+    return null;
+  }
+  return (
+    <DecisionDigestCard
+      key={item.id}
+      environmentId={environmentId}
+      item={item}
+      readOnly={projected?.visibility !== "local" || item.threadId !== threadId}
+    />
+  );
+}
+
+function DecisionDigestCard(props: {
+  readonly environmentId: EnvironmentId;
+  readonly item: DigestItem;
+  readonly readOnly: boolean;
+}) {
+  const gt = useGT();
+  const { environmentId, item } = props;
+  const { digest } = item;
+  const command = threadEnvironment.submitDecisionDigest;
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const submitDigest = useAtomCommand(command, "submit decision digest");
+  const [drafts, setDrafts] = useState<Readonly<Record<string, Draft>>>({});
+  const [waitDrafts, setWaitDrafts] = useState<Readonly<Record<string, Draft>>>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inFlight = useRef(false);
+  const canAnswer = canOperate && !props.readOnly;
+  const answered = new Map(item.answers.map((answer) => [answer.key, answer]));
+  const actedOn = new Map(item.waitActions.map((action) => [action.key, action]));
+  const displayWaits = new Map(digest.waits.map((wait) => [JSON.stringify(wait), wait]));
+  const actionableWaits = new Map<string, (typeof digest.waits)[number]>();
+  for (const wait of displayWaits.values()) {
+    if (isActionableDecisionDigestWait(wait) && !actionableWaits.has(wait.key)) {
+      actionableWaits.set(wait.key, wait);
+    }
+  }
+  const answers = digest.decisions.flatMap<Answer>((decision) => {
+    const draft = drafts[decision.key];
+    if (!draft || answered.has(decision.key)) return [];
+    const comment = draft.comment?.trim();
+    const optionId = draft.choice;
+    if (
+      decision.kind === "choice" &&
+      optionId &&
+      decision.options.some((option) => option.id === optionId)
+    ) {
+      return [{ key: decision.key, optionId, ...(comment ? { comment } : {}) }];
+    }
+    return decision.kind === "question" && comment ? [{ key: decision.key, comment }] : [];
+  });
+  const waitActions = [...actionableWaits.keys()].flatMap((key) => {
+    if (actedOn.has(key)) return [];
+    const draft = waitDrafts[key];
+    const comment = draft?.comment?.trim();
+    const action = draft?.choice;
+    if (action !== "done" && (action !== "reply" || !comment)) return [];
+    return [{ key, action, ...(comment ? { comment } : {}) }];
+  });
+  const hasSubmission = answers.length + waitActions.length > 0;
+
+  const submit = async () => {
+    if (!canAnswer || !hasSubmission || inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setError(null);
+    const result = await submitDigest({
+      environmentId,
+      input: { threadId: item.threadId, itemId: item.id, answers, waitActions, projectActions: [] },
+    }).finally(() => {
+      inFlight.current = false;
+      setBusy(false);
+    });
+    if (result._tag === "Success") {
+      setDrafts((current) =>
+        Object.fromEntries(
+          Object.entries(current).filter(([key]) => !answers.some((answer) => answer.key === key)),
+        ),
+      );
+      setWaitDrafts((current) =>
+        Object.fromEntries(
+          Object.entries(current).filter(
+            ([key]) => !waitActions.some((action) => action.key === key),
+          ),
+        ),
+      );
+    } else if (!isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      setError(failure instanceof Error ? failure.message : gt("Could not submit your answers."));
+    }
+  };
+  const openHub = async (url: string) => {
+    setError(null);
+    if (!/^https?:\/\//i.test(url) || !(await tryOpenWebLink(url))) {
+      setError(gt("Could not open the hub."));
+    }
+  };
+  const waitChoices: ReadonlyArray<{
+    id: OrchestrationV2DecisionDigestWaitActionKind;
+    label: string;
+  }> = [
+    { id: "done", label: gt("Accept") },
+    { id: "reply", label: gt("Reply") },
+  ];
+
+  return (
+    <View className="mb-3 min-w-0 gap-4 rounded-[20px] border border-border bg-card-alt p-4">
+      <Text accessibilityRole="header" className="font-t3-bold text-base">
+        {digest.title}
+      </Text>
+      {digest.decisions.map((decision) => {
+        const answer = answered.get(decision.key);
+        const draft = drafts[decision.key] ?? {};
+        const change = (next: Draft) =>
+          setDrafts((current) => ({
+            ...current,
+            [decision.key]: { ...current[decision.key], ...next },
+          }));
+        const commentLabel =
+          decision.kind === "question" ? gt("Your answer") : gt("Comment (optional)");
+        return (
+          <View key={decision.key} className="gap-2 border-t border-border pt-3">
+            <Text className="font-t3-medium">{decision.title}</Text>
+            <Text className="text-sm text-foreground-muted">{decision.projectTitle}</Text>
+            {decision.question ? <Text>{decision.question}</Text> : null}
+            {answer ? (
+              <Text>
+                {answer.label ?? gt("Answered")}
+                {answer.comment ? `\n${answer.comment}` : ""}
+              </Text>
+            ) : decision.kind === "hub" ? (
+              decision.url ? (
+                <Button
+                  label={gt("Answer on the hub")}
+                  onPress={() => void openHub(decision.url!)}
+                />
+              ) : null
+            ) : (
+              <>
+                {decision.kind === "choice" ? (
+                  <View
+                    accessibilityRole="radiogroup"
+                    accessibilityLabel={decision.title}
+                    className="gap-1"
+                  >
+                    {decision.options.map((option) => (
+                      <RadioOption
+                        key={option.id}
+                        label={option.label}
+                        consequence={option.consequence}
+                        recommended={option.recommended === true}
+                        checked={draft.choice === option.id}
+                        disabled={!canAnswer || busy}
+                        onPress={() =>
+                          change({ choice: draft.choice === option.id ? "" : option.id })
+                        }
+                      />
+                    ))}
+                  </View>
+                ) : null}
+                {canAnswer ? (
+                  <TextInput
+                    accessibilityLabel={commentLabel}
+                    placeholder={commentLabel}
+                    value={draft.comment ?? ""}
+                    onChangeText={(comment) => change({ comment })}
+                    editable={!busy}
+                    multiline
+                  />
+                ) : null}
+              </>
+            )}
+          </View>
+        );
+      })}
+      {[...displayWaits].map(([rowKey, wait]) => {
+        const key = wait.key;
+        const actionable = key !== undefined && actionableWaits.get(key) === wait;
+        const receipt = actionable ? actedOn.get(key) : undefined;
+        const draft = actionable ? (waitDrafts[key] ?? {}) : {};
+        const change = (next: Draft) => {
+          if (key !== undefined) {
+            setWaitDrafts((current) => ({ ...current, [key]: { ...current[key], ...next } }));
+          }
+        };
+        const commentLabel = draft.choice === "reply" ? gt("Your reply") : gt("Comment (optional)");
+        return (
+          <View key={rowKey} className="gap-2 border-t border-border pt-3">
+            {wait.projectTitle ? <Text className="font-t3-medium">{wait.projectTitle}</Text> : null}
+            <Text>{wait.text}</Text>
+            {receipt ? (
+              <Text>
+                {receipt.action === "done"
+                  ? gt("Sent: Accept", { $context: "a wait acceptance sent to the orchestrator" })
+                  : gt("Sent: Reply", { $context: "a wait reply sent to the orchestrator" })}
+                {receipt.comment ? `\n${receipt.comment}` : ""}
+              </Text>
+            ) : actionable && canAnswer ? (
+              <>
+                <View accessibilityRole="radiogroup" accessibilityLabel={wait.text}>
+                  {waitChoices.map((choice) => (
+                    <RadioOption
+                      key={choice.id}
+                      label={choice.label}
+                      checked={draft.choice === choice.id}
+                      disabled={busy}
+                      onPress={() =>
+                        change({ choice: draft.choice === choice.id ? "" : choice.id })
+                      }
+                    />
+                  ))}
+                </View>
+                {draft.choice ? (
+                  <TextInput
+                    accessibilityLabel={commentLabel}
+                    placeholder={commentLabel}
+                    value={draft.comment ?? ""}
+                    onChangeText={(comment) => change({ comment })}
+                    editable={!busy}
+                    multiline
+                  />
+                ) : null}
+              </>
+            ) : null}
+          </View>
+        );
+      })}
+      {error !== null ? (
+        <Text accessibilityRole="alert" className="text-danger-foreground">
+          {error}
+        </Text>
+      ) : null}
+      {canAnswer &&
+      (digest.decisions.some(
+        (decision) => decision.kind !== "hub" && !answered.has(decision.key),
+      ) ||
+        [...actionableWaits.keys()].some((key) => !actedOn.has(key))) ? (
+        <Button
+          label={gt("Submit")}
+          tone="primary"
+          fullWidth
+          disabled={!hasSubmission}
+          loading={busy}
+          onPress={() => void submit()}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+function RadioOption(props: {
+  readonly label: string;
+  readonly consequence?: string | undefined;
+  readonly recommended?: boolean;
+  readonly checked: boolean;
+  readonly disabled: boolean;
+  readonly onPress: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <Pressable
+      accessibilityRole="radio"
+      accessibilityLabel={props.label}
+      accessibilityHint={props.recommended ? gt("Recommended") : undefined}
+      accessibilityState={{ checked: props.checked, disabled: props.disabled }}
+      disabled={props.disabled}
+      onPress={props.onPress}
+      className="min-h-11 flex-row items-start gap-2 py-2"
+    >
+      <View className="mt-0.5 size-5 items-center justify-center rounded-full border border-input-border">
+        {props.checked ? <View className="size-3 rounded-full bg-primary" /> : null}
+      </View>
+      <View className="min-w-0 flex-1">
+        <Text className={props.recommended ? "font-t3-bold italic" : undefined}>{props.label}</Text>
+        {props.consequence ? (
+          <Text className="text-sm text-foreground-muted">{props.consequence}</Text>
+        ) : null}
+      </View>
+    </Pressable>
+  );
+}

@@ -43,6 +43,7 @@ import {
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle";
 import { ThreadGuestPendingMessage, useThreadGuestShare } from "./ThreadGuestShareBar";
 import { LinkRequestCard } from "./LinkRequestCard";
+import { renderDecisionDigestFeedRow } from "./DecisionDigestCard";
 import { FeedbackRequestCard } from "./FeedbackRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -2234,6 +2235,11 @@ function renderFeedEntry(
         iconColor={iconSubtleColor}
       />
     );
+  }
+
+  if (entry.type === "activity-group") {
+    const digestRow = renderDecisionDigestFeedRow(entry, props.environmentId, props.threadId);
+    if (digestRow !== null) return digestRow;
   }
 
   if (entry.type === "activity-group" && isContextCompactionActivityGroup(entry)) {
