@@ -1954,7 +1954,7 @@ export const OrchestrationV2DecisionDigestDecision = Schema.Struct({
 export type OrchestrationV2DecisionDigestDecision =
   typeof OrchestrationV2DecisionDigestDecision.Type;
 
-/** A wait on Eric with a `key` and a `project` can be accepted or replied to on the card. */
+/** A wait on Eric with a `key` and a `project` can be accepted, replied to, or acknowledged on the card. */
 export const OrchestrationV2DecisionDigestWait = Schema.Struct({
   text: Schema.String,
   /** Stable across digests, such as `wait:{project}/{phase}`. */
@@ -1964,6 +1964,11 @@ export const OrchestrationV2DecisionDigestWait = Schema.Struct({
   /** The project's waiting phase. */
   phase: Schema.optional(Schema.String),
   on: Schema.optional(Schema.String),
+  /** `YYYY-MM-DD` due date when the wait has a deadline. */
+  due: Schema.optional(Schema.String),
+  severity: Schema.optional(Schema.Literals(["red", "amber"])),
+  /** Wake boundary when the wait is currently shelved as acknowledged. */
+  acknowledgedUntil: Schema.optional(IsoDateTime),
   link: Schema.optional(Schema.String),
   url: Schema.optional(Schema.String),
 });
@@ -2004,6 +2009,9 @@ export const OrchestrationV2DecisionDigest = Schema.Struct({
   generatedAt: IsoDateTime,
   decisions: Schema.Array(OrchestrationV2DecisionDigestDecision).check(Schema.isMaxLength(50)),
   waits: Schema.Array(OrchestrationV2DecisionDigestWait).check(Schema.isMaxLength(50)),
+  acknowledgedWaits: Schema.Array(OrchestrationV2DecisionDigestWait)
+    .check(Schema.isMaxLength(50))
+    .pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   moved: Schema.Array(Schema.String).check(Schema.isMaxLength(20)),
   activeProjects: Schema.Array(OrchestrationV2DecisionDigestActiveProject).check(
     Schema.isMaxLength(100),
@@ -2023,8 +2031,13 @@ export const OrchestrationV2DecisionDigestAnswer = Schema.Struct({
 });
 export type OrchestrationV2DecisionDigestAnswer = typeof OrchestrationV2DecisionDigestAnswer.Type;
 
-/** `done` accepts the wait; `reply` sends Eric's comment back and needs one. */
-export const OrchestrationV2DecisionDigestWaitActionKind = Schema.Literals(["done", "reply"]);
+/** `done` accepts the wait; `reply` sends Eric's comment back and needs one; `acknowledge`/`unacknowledge` snooze/reopen it. */
+export const OrchestrationV2DecisionDigestWaitActionKind = Schema.Literals([
+  "done",
+  "reply",
+  "acknowledge",
+  "unacknowledge",
+]);
 export type OrchestrationV2DecisionDigestWaitActionKind =
   typeof OrchestrationV2DecisionDigestWaitActionKind.Type;
 
@@ -4123,7 +4136,7 @@ export const OrchestrationV2Command = Schema.Union([
         comment: Schema.optional(Schema.String),
       }),
     )
-      .check(Schema.isMaxLength(50))
+      .check(Schema.isMaxLength(100))
       .pipe(Schema.withDecodingDefault(Effect.succeed([]))),
     projectActions: Schema.Array(
       Schema.Struct({

@@ -108,6 +108,7 @@ const card = (overrides: Partial<DigestItem> = {}): DigestItem => ({
       },
     ],
     waits: [{ text: "Supplier quote", on: "external" }],
+    acknowledgedWaits: [],
     moved: ["Alpha merged the schema"],
     activeProjects: [
       { project: "alpha", title: "Alpha", state: "blocked", summary: "Needs D1", watches: 0 },
@@ -205,11 +206,15 @@ it("acts on waits and project rows with the decisions under one submit", async (
   expect(time.textContent).toMatch(/^Dec \d{1,2}, \d{1,2}:\d{2}\s[AP]M$/);
   await expect.element(screen.getByText("W1")).toBeVisible();
   await expect.element(screen.getByText("W2")).toBeVisible();
-  // Waits not on Eric stay one informational line.
+  // External waits stay collapsed outside Needs you until expanded.
+  await expect.element(screen.getByText("Supplier quote")).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: /Waiting on others \(1\)/ }).click();
   await expect.element(screen.getByText("Supplier quote")).toBeVisible();
   expect(screen.container.querySelectorAll("[data-wait-key]")).toHaveLength(2);
-  // Nothing is chosen for a wait until Eric picks.
+  // Nothing is chosen for a wait until Eric picks; Later is gone, Acknowledge is present.
   await expect.element(screen.getByRole("radio", { name: "Accept" }).first()).not.toBeChecked();
+  await expect.element(screen.getByRole("radio", { name: "Acknowledge" }).first()).toBeVisible();
+  await expect.element(screen.getByRole("radio", { name: "Later" })).not.toBeInTheDocument();
   // D1's recommended option is ready already.
   await expect.element(screen.getByRole("button", { name: "Submit 1 answer" })).toBeVisible();
 
@@ -219,6 +224,9 @@ it("acts on waits and project rows with the decisions under one submit", async (
   await expect.element(screen.getByRole("button", { name: "Submit 2 items" })).toBeVisible();
   await screen.getByPlaceholder("Your reply").fill("Not until Monday");
 
+  // Active projects starts collapsed; expanding reveals rows and drawers.
+  await expect.element(screen.getByText("Needs D1")).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: /Active projects \(2\)/ }).click();
   // Clicking the row opens its drawer; the chevron opens another.
   await screen.getByText("Needs D1").click();
   await screen.getByRole("button", { name: "Close", exact: true }).click();
@@ -264,6 +272,7 @@ it("submits a staged project alone and clears a staged one", async () => {
   await expect.element(screen.getByText("Nothing waiting on you")).toBeVisible();
   // No footer until something is staged.
   await expect.element(screen.getByRole("button", { name: /^Submit/ })).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: /Active projects \(2\)/ }).click();
   await screen.getByText("Needs D1").click();
   await screen.getByRole("button", { name: "Park" }).click();
   await expect.element(screen.getByText("Park staged")).toBeVisible();
@@ -318,6 +327,7 @@ it("shows submitted wait and project actions read-only", async () => {
     />,
   );
   await expect.element(screen.getByText("Sent: Accept")).toBeVisible();
+  await screen.getByRole("button", { name: /Active projects \(2\)/ }).click();
   await expect.element(screen.getByText("Sent: Close")).toBeVisible();
   // Only the open wait offers choices, and the acted project has no drawer.
   expect(screen.getByRole("radio", { name: "Accept" }).all()).toHaveLength(1);
@@ -361,4 +371,101 @@ it("shows submitted answers read-only and a superseded card as one line", async 
     .element(screen.getByText("Build — morning · replaced by a newer digest"))
     .toBeVisible();
   expect(screen.container.querySelectorAll("button, input, textarea")).toHaveLength(0);
+});
+
+it("replaces no-op Later with real Acknowledge and drops agent/external waits from Needs you", async () => {
+  state.submitted = [];
+  await using screen = await render(
+    <DecisionDigestCard
+      environmentId={environmentId}
+      item={withActions({
+        decisions: [],
+        waits: [
+          { ...deckWait, due: "2026-12-08", severity: "amber" },
+          {
+            text: "Train failed /home/eric/.local/state/hwc-train/log",
+            on: "agent",
+            key: "wait:alpha/train",
+            project: "alpha",
+            projectTitle: "Alpha",
+          },
+          {
+            text: "Vendor approval",
+            on: "external",
+            key: "wait:beta/vendor",
+            project: "beta",
+            projectTitle: "Beta",
+            due: "2026-12-06",
+            severity: "amber",
+          },
+        ],
+        activeProjects: [],
+      })}
+    />,
+  );
+  await expect.element(screen.getByText("Needs you")).toBeVisible();
+  // Agent waits are completely absent from the human pulse surface.
+  await expect.element(screen.getByText(/hwc-train/)).not.toBeInTheDocument();
+  // External waits are collapsed outside Needs you with due-soon summary.
+  await expect
+    .element(screen.getByRole("button", { name: /Waiting on others \(1 · 1 due soon\)/ }))
+    .toBeVisible();
+  // Acknowledge enables Submit and sends a real acknowledge action.
+  await expect.element(screen.getByRole("button", { name: "Submit", exact: true })).toBeDisabled();
+  await screen.getByRole("radio", { name: "Acknowledge" }).click();
+  await screen.getByRole("button", { name: "Submit all" }).click();
+  expect(state.submitted).toEqual([
+    {
+      environmentId,
+      input: {
+        threadId: "thread:orchestrator",
+        itemId: "turn-item:decision-digest:one",
+        answers: [],
+        waitActions: [{ key: "wait:alpha/p2", action: "acknowledge" }],
+        projectActions: [],
+      },
+    },
+  ]);
+});
+
+it("gates Needs you strictly and allows Unacknowledge on a shelf-only card", async () => {
+  state.submitted = [];
+  await using screen = await render(
+    <DecisionDigestCard
+      environmentId={environmentId}
+      item={withActions({
+        decisions: [],
+        waits: [{ text: "Agent merge conflict", on: "agent", key: "wait:alpha/merge" }],
+        acknowledgedWaits: [
+          {
+            ...deckWait,
+            acknowledgedUntil: "2026-12-08T05:30:00-07:00",
+          },
+        ],
+        activeProjects: [],
+      })}
+    />,
+  );
+  // Agent-only waits never trigger Needs you.
+  await expect.element(screen.getByText("Nothing waiting on you")).toBeVisible();
+  await expect.element(screen.getByText("Agent merge conflict")).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: /^Submit/ })).not.toBeInTheDocument();
+
+  // Expand acknowledged shelf, stage Unacknowledge, and submit.
+  await screen.getByRole("button", { name: /1 acknowledged until due or worse/ }).click();
+  await expect.element(screen.getByText("Review the deck")).toBeVisible();
+  await screen.getByRole("button", { name: "Unacknowledge" }).click();
+  await screen.getByRole("button", { name: "Submit 1 item" }).click();
+  expect(state.submitted).toEqual([
+    {
+      environmentId,
+      input: {
+        threadId: "thread:orchestrator",
+        itemId: "turn-item:decision-digest:one",
+        answers: [],
+        waitActions: [{ key: "wait:alpha/p2", action: "unacknowledge" }],
+        projectActions: [],
+      },
+    },
+  ]);
 });

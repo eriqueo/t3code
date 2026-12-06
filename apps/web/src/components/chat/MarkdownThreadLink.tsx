@@ -31,6 +31,8 @@ export function MarkdownThreadLink(props: {
   readonly threadRef?: ScopedThreadRef | undefined;
   readonly link: ThreadLink;
   readonly label: string | null;
+  /** Keep `label` on the chip instead of replacing it with the thread's own title/slug. */
+  readonly preferLabel?: boolean | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -129,10 +131,12 @@ export function MarkdownThreadLink(props: {
     return <UnresolvedChip label={props.label ?? unknown} tooltip={unknown} />;
   }
   const ref = resolved?.ref ?? writtenRef;
-  const title = resolved?.metadata.title.trim() || props.label || gt("Thread");
+  const preferred = props.preferLabel === true ? props.label?.trim() || undefined : undefined;
+  const title = preferred ?? (resolved?.metadata.title.trim() || props.label || gt("Thread"));
   return (
     <ThreadContextChip
       record={{ ...ref, title }}
+      displayTitle={preferred}
       projectId={resolved?.metadata.projectId ?? null}
       copyMarkdown={formatHostedThreadLink(ref, title, configuredHostedAppUrl())}
     />

@@ -52,7 +52,14 @@ export const decisionDigestWaitActionId = (
   text: string,
   action: string,
   comment: string | undefined,
-) => stableId("ddw", `${groupKey}|wait|${key}|${text}|${action}|${comment ?? ""}`);
+  acknowledgedUntil?: string | undefined,
+) =>
+  stableId(
+    "ddw",
+    acknowledgedUntil === undefined
+      ? `${groupKey}|wait|${key}|${text}|${action}|${comment ?? ""}`
+      : `${groupKey}|wait|${key}|${text}|${action}|${comment ?? ""}|${acknowledgedUntil}`,
+  );
 
 /** The same action and note for the same project, from any card of the group. */
 export const decisionDigestProjectActionId = (
@@ -186,7 +193,11 @@ export function decideDecisionDigestSubmit(input: {
   const recordedWaits: Array<OrchestrationV2DecisionDigestWaitAction> = [];
   const sentWaits: Array<Record<string, string | null>> = [];
   for (const waitAction of command.waitActions) {
-    const wait = card.digest.waits.find((candidate) => candidate.key === waitAction.key);
+    const pool =
+      waitAction.action === "unacknowledge"
+        ? (card.digest.acknowledgedWaits ?? [])
+        : card.digest.waits;
+    const wait = pool.find((candidate) => candidate.key === waitAction.key);
     if (wait === undefined || !isActionableDecisionDigestWait(wait)) {
       return Result.fail(`Wait ${waitAction.key} cannot be acted on from this card.`);
     }
@@ -204,6 +215,7 @@ export function decideDecisionDigestSubmit(input: {
       wait.text,
       waitAction.action,
       comment,
+      waitAction.action === "unacknowledge" ? wait.acknowledgedUntil : undefined,
     );
     recordedWaits.push({
       key: waitAction.key,
@@ -220,6 +232,11 @@ export function decideDecisionDigestSubmit(input: {
       action: waitAction.action,
       comment: comment ?? null,
       actionId,
+      ...(wait.due !== undefined ? { due: wait.due } : {}),
+      ...(wait.severity !== undefined ? { severity: wait.severity } : {}),
+      ...(waitAction.action === "unacknowledge" && wait.acknowledgedUntil !== undefined
+        ? { acknowledgedUntil: wait.acknowledgedUntil }
+        : {}),
     });
   }
 

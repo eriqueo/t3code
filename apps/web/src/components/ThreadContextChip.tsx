@@ -17,6 +17,8 @@ import { Tooltip, TooltipTrigger } from "./ui/tooltip";
 
 export function ThreadContextChip(props: {
   record: Pick<ThreadContextRecord, "environmentId" | "threadId" | "title">;
+  /** Optional caller-supplied chip label that takes precedence over the thread's slug/title. */
+  displayTitle?: string | undefined;
   projectId?: ProjectId | null;
   copyMarkdown?: string;
   unreadable?: boolean;
@@ -35,7 +37,8 @@ export function ThreadContextChip(props: {
   const metadata = lookup.data?.[threadId];
   const projectId = shell?.projectId ?? props.projectId ?? metadata?.projectId;
   const project = useProject(projectId ? scopeProjectRef(environmentId, projectId) : null);
-  const title = shell?.title?.trim() || metadata?.title.trim() || props.record.title;
+  const threadTitle = shell?.title?.trim() || metadata?.title.trim() || props.record.title;
+  const title = props.displayTitle?.trim() || threadTitle;
   const navigate = useNavigate();
   return (
     <Tooltip>

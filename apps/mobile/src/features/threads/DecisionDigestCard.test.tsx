@@ -100,7 +100,16 @@ const decodedItem = Schema.decodeUnknownSync(OrchestrationV2TurnItem)({
   digestStatus: "current",
   digest: {
     ...trackerFixture.digest,
-    waits: trackerFixture.digest.waits.map((wait) => ({ ...wait, on: "eric" })),
+    waits: [
+      {
+        text: "Wait for an update",
+        project: "orchestrator",
+        projectTitle: "orchestrator",
+        on: "eric",
+        key: "wait:orchestrator/wait",
+      },
+    ],
+    acknowledgedWaits: [],
   },
   answers: [],
   waitActions: [],
@@ -187,4 +196,54 @@ it("keeps the decision visible without a submit action in a fork", () => {
     screen.container.querySelector<HTMLButtonElement>('[aria-label="Hold Release"]')?.disabled,
   ).toBe(true);
   expect(screen.container.textContent).not.toContain("Submit");
+});
+
+it("submits Acknowledge on open waits and Unacknowledge on a shelf-only card", async () => {
+  test.submit.mockReset().mockResolvedValue({ _tag: "Success", value: { sequence: 1 } });
+  const shelfOnly: typeof item = {
+    ...item,
+    digest: {
+      ...item.digest,
+      decisions: [],
+      waits: [],
+      acknowledgedWaits: [
+        {
+          text: "Review the deck",
+          project: "alpha",
+          projectTitle: "Alpha",
+          on: "eric",
+          key: "wait:alpha/p2",
+          acknowledgedUntil: "2026-12-08T05:30:00-07:00",
+        },
+      ],
+    },
+  };
+  using screen = renderCard(false, shelfOnly);
+  const { container } = screen;
+  expect(container.textContent).toContain("1 acknowledged until due or worse");
+  expect(container.textContent).not.toContain("Review the deck");
+  const shelfBtn = [...container.querySelectorAll("button")].find((button) =>
+    button.textContent?.includes("1 acknowledged until due or worse"),
+  )!;
+  act(() => shelfBtn.click());
+  expect(container.textContent).toContain("Review the deck");
+  const unackBtn = [...container.querySelectorAll("button")].find(
+    (button) => button.textContent === "Unacknowledge",
+  )!;
+  act(() => unackBtn.click());
+  const submit = [...container.querySelectorAll("button")].find(
+    (button) => button.textContent === "Submit",
+  )!;
+  expect(submit.disabled).toBe(false);
+  await act(async () => submit.click());
+  expect(test.submit).toHaveBeenCalledExactlyOnceWith({
+    environmentId,
+    input: {
+      threadId: item.threadId,
+      itemId: item.id,
+      answers: [],
+      waitActions: [{ key: "wait:alpha/p2", action: "unacknowledge" }],
+      projectActions: [],
+    },
+  });
 });

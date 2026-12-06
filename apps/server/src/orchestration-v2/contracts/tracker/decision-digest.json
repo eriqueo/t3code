@@ -93,16 +93,8 @@
         "createdAt": "2026-12-03"
       }
     ],
-    "waits": [
-      {
-        "text": "Wait for an update",
-        "project": "orchestrator",
-        "projectTitle": "orchestrator",
-        "on": "agent",
-        "key": "wait:orchestrator/wait",
-        "url": "https://projects.hwc.iheartwoodcraft.com/p/orchestrator/roadmap"
-      }
-    ],
+    "waits": [],
+    "acknowledgedWaits": [],
     "activeProjects": [
       {
         "project": "alpha",

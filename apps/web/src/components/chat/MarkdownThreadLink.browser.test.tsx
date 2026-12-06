@@ -266,3 +266,28 @@ it("opens a linked machine's thread directly once this client is connected to it
   await expect.element(screen.getByText("Fix the build")).toBeVisible();
   await expect.element(screen.getByRole("button")).not.toBeInTheDocument();
 });
+
+it("preserves the caller label when preferLabel is set even if the resolved thread has a raw slug title", async () => {
+  const { registry, reply } = setup();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  registry.set(
+    reply,
+    AsyncResult.success({ there: { title: "pulse-ux-and-acknowledge", projectId: null } }),
+  );
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      <MarkdownThreadLink
+        environmentId={EnvironmentId.make("environment")}
+        threadRef={HERE}
+        link={{
+          environmentId: EnvironmentId.make("environment"),
+          threadId: ThreadId.make("there"),
+        }}
+        label="Domain pulse UX and Acknowledge alignment"
+        preferLabel
+      />
+    </RegistryContext>,
+  );
+  await expect.element(screen.getByText("Domain pulse UX and Acknowledge alignment")).toBeVisible();
+  await expect.element(screen.getByText("pulse-ux-and-acknowledge")).not.toBeInTheDocument();
+});

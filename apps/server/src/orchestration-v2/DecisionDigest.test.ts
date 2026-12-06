@@ -704,3 +704,69 @@ it.effect("keeps the current digest at the end of the timeline across history pa
     assert.equal(afterVisible.at(-1), decisionDigestItemId("paged-digest"));
   }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect(
+  "submits acknowledge on open waits and unacknowledge on shelved waits without inflating pending count",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* createThread;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const openWait = {
+        text: "Review the deck",
+        key: "wait:alpha/p2",
+        project: "alpha",
+        projectTitle: "Alpha",
+        phase: "p2",
+        on: "eric",
+        due: "2026-12-08",
+        severity: "amber" as const,
+      };
+      const shelvedWait = {
+        text: "Sign the lease",
+        key: "wait:beta/p1",
+        project: "beta",
+        projectTitle: "Beta",
+        phase: "p1",
+        on: "eric",
+        acknowledgedUntil: "2026-12-09T05:30:00-07:00",
+      };
+      yield* upsert(
+        orchestrator,
+        "ack-digest",
+        digest(1, {
+          decisions: [],
+          waits: [openWait],
+          acknowledgedWaits: [shelvedWait],
+        }),
+      );
+      // Only the open Eric wait counts as pending; the shelved acknowledged wait does not.
+      assert.equal(yield* pendingDecisionCount, 1);
+
+      const itemId = decisionDigestItemId("ack-digest");
+      yield* orchestrator.dispatch({
+        type: "thread.decisionDigest.submit",
+        commandId: CommandId.make("ack-submit"),
+        threadId,
+        itemId,
+        answers: [],
+        waitActions: [
+          { key: "wait:alpha/p2", action: "acknowledge" },
+          { key: "wait:beta/p1", action: "unacknowledge" },
+        ],
+        projectActions: [],
+      });
+      assert.equal(yield* pendingDecisionCount, 0);
+
+      const messages = (yield* projections.getThreadProjection(threadId)).messages.filter(
+        (message) => message.role === "user",
+      );
+      assert.lengthOf(messages, 1);
+      const block = messages[0]!.text.split("```json\n")[1]!.split("\n```")[0]!;
+      const payload = JSON.parse(block);
+      assert.deepEqual(payload.answers, []);
+      assert.lengthOf(payload.waitActions, 2);
+      assert.equal(payload.waitActions[0].action, "acknowledge");
+      assert.equal(payload.waitActions[1].action, "unacknowledge");
+      assert.equal(payload.waitActions[1].acknowledgedUntil, "2026-12-09T05:30:00-07:00");
+    }).pipe(Effect.provide(layerTest)),
+);

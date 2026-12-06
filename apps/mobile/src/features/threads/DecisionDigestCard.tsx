@@ -71,17 +71,29 @@ function DecisionDigestCard(props: {
   const submitDigest = useAtomCommand(command, "submit decision digest");
   const [drafts, setDrafts] = useState<Readonly<Record<string, Draft>>>({});
   const [waitDrafts, setWaitDrafts] = useState<Readonly<Record<string, Draft>>>({});
+  const [unackKeys, setUnackKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [showAcknowledged, setShowAcknowledged] = useState(false);
+  const [showExternal, setShowExternal] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
   const canAnswer = canOperate && !props.readOnly;
   const answered = new Map(item.answers.map((answer) => [answer.key, answer]));
   const actedOn = new Map(item.waitActions.map((action) => [action.key, action]));
-  const displayWaits = new Map(digest.waits.map((wait) => [JSON.stringify(wait), wait]));
+  const ericWaits = digest.waits.filter((wait) => wait.on === "eric");
+  const externalWaits = digest.waits.filter((wait) => wait.on === "external");
+  const acknowledgedWaits = digest.acknowledgedWaits ?? [];
+  const displayWaits = new Map(ericWaits.map((wait) => [JSON.stringify(wait), wait]));
   const actionableWaits = new Map<string, (typeof digest.waits)[number]>();
   for (const wait of displayWaits.values()) {
     if (isActionableDecisionDigestWait(wait) && !actionableWaits.has(wait.key)) {
       actionableWaits.set(wait.key, wait);
+    }
+  }
+  const actionableAcknowledged = new Map<string, (typeof acknowledgedWaits)[number]>();
+  for (const wait of acknowledgedWaits) {
+    if (isActionableDecisionDigestWait(wait) && !actionableAcknowledged.has(wait.key)) {
+      actionableAcknowledged.set(wait.key, wait);
     }
   }
   const answers = digest.decisions.flatMap<Answer>((decision) => {
@@ -98,15 +110,27 @@ function DecisionDigestCard(props: {
     }
     return decision.kind === "question" && comment ? [{ key: decision.key, comment }] : [];
   });
-  const waitActions = [...actionableWaits.keys()].flatMap((key) => {
+  const openWaitActions = [...actionableWaits.keys()].flatMap((key) => {
     if (actedOn.has(key)) return [];
     const draft = waitDrafts[key];
     const comment = draft?.comment?.trim();
     const action = draft?.choice;
+    if (action === "acknowledge") return [{ key, action: "acknowledge" as const }];
     if (action !== "done" && (action !== "reply" || !comment)) return [];
     return [{ key, action, ...(comment ? { comment } : {}) }];
   });
+  const unackWaitActions = [...actionableAcknowledged.keys()].flatMap((key) =>
+    !actedOn.has(key) && unackKeys.has(key) ? [{ key, action: "unacknowledge" as const }] : [],
+  );
+  const waitActions = [...openWaitActions, ...unackWaitActions];
   const hasSubmission = answers.length + waitActions.length > 0;
+
+  const toggleUnack = (key: string) =>
+    setUnackKeys((current) => {
+      const next = new Set(current);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
 
   const submit = async () => {
     if (!canAnswer || !hasSubmission || inFlight.current) return;
@@ -133,6 +157,7 @@ function DecisionDigestCard(props: {
           ),
         ),
       );
+      setUnackKeys(new Set());
     } else if (!isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
       setError(failure instanceof Error ? failure.message : gt("Could not submit your answers."));
@@ -145,12 +170,25 @@ function DecisionDigestCard(props: {
     }
   };
   const waitChoices: ReadonlyArray<{
-    id: OrchestrationV2DecisionDigestWaitActionKind;
+    id: Exclude<OrchestrationV2DecisionDigestWaitActionKind, "unacknowledge">;
     label: string;
   }> = [
     { id: "done", label: gt("Accept") },
     { id: "reply", label: gt("Reply") },
+    { id: "acknowledge", label: gt("Acknowledge") },
   ];
+  const waitReceiptLabel = (kind: OrchestrationV2DecisionDigestWaitActionKind) => {
+    switch (kind) {
+      case "done":
+        return gt("Sent: Accept", { $context: "a wait acceptance sent to the orchestrator" });
+      case "reply":
+        return gt("Sent: Reply", { $context: "a wait reply sent to the orchestrator" });
+      case "acknowledge":
+        return gt("Sent: Acknowledged", { $context: "a wait acknowledgement sent to Tracker" });
+      case "unacknowledge":
+        return gt("Sent: Unacknowledged", { $context: "a wait unacknowledgement sent to Tracker" });
+    }
+  };
 
   return (
     <View className="mb-3 min-w-0 gap-4 rounded-[20px] border border-border bg-card-alt p-4">
@@ -239,9 +277,7 @@ function DecisionDigestCard(props: {
             <Text>{wait.text}</Text>
             {receipt ? (
               <Text>
-                {receipt.action === "done"
-                  ? gt("Sent: Accept", { $context: "a wait acceptance sent to the orchestrator" })
-                  : gt("Sent: Reply", { $context: "a wait reply sent to the orchestrator" })}
+                {waitReceiptLabel(receipt.action)}
                 {receipt.comment ? `\n${receipt.comment}` : ""}
               </Text>
             ) : actionable && canAnswer ? (
@@ -259,7 +295,7 @@ function DecisionDigestCard(props: {
                     />
                   ))}
                 </View>
-                {draft.choice ? (
+                {draft.choice === "done" || draft.choice === "reply" ? (
                   <TextInput
                     accessibilityLabel={commentLabel}
                     placeholder={commentLabel}
@@ -274,6 +310,76 @@ function DecisionDigestCard(props: {
           </View>
         );
       })}
+      {acknowledgedWaits.length > 0 ? (
+        <View className="gap-2 border-t border-border pt-3">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showAcknowledged }}
+            onPress={() => setShowAcknowledged((current) => !current)}
+            className="min-h-11 justify-center"
+          >
+            <Text className="text-sm text-foreground-muted">
+              {gt("{count} acknowledged until due or worse", { count: acknowledgedWaits.length })}
+            </Text>
+          </Pressable>
+          {showAcknowledged
+            ? acknowledgedWaits.map((wait, idx) => {
+                const key = wait.key;
+                const canUnack = key !== undefined && actionableAcknowledged.get(key) === wait;
+                const receipt = canUnack ? actedOn.get(key) : undefined;
+                const staged = canUnack && receipt === undefined && unackKeys.has(key);
+                return (
+                  <View key={key ?? `${idx}:${wait.text}`} className="gap-1.5 ps-2">
+                    {wait.projectTitle ? (
+                      <Text className="font-t3-medium text-sm">{wait.projectTitle}</Text>
+                    ) : null}
+                    <Text className="text-sm">{wait.text}</Text>
+                    {wait.acknowledgedUntil ? (
+                      <Text className="text-xs text-foreground-muted">
+                        {gt("Until {when}", { when: wait.acknowledgedUntil })}
+                      </Text>
+                    ) : null}
+                    {receipt ? (
+                      <Text className="text-sm text-foreground-muted">
+                        {waitReceiptLabel(receipt.action)}
+                      </Text>
+                    ) : canUnack && canAnswer ? (
+                      <Button
+                        label={staged ? gt("Unacknowledge staged") : gt("Unacknowledge")}
+                        disabled={busy}
+                        onPress={() => toggleUnack(key)}
+                      />
+                    ) : null}
+                  </View>
+                );
+              })
+            : null}
+        </View>
+      ) : null}
+      {externalWaits.length > 0 ? (
+        <View className="gap-2 border-t border-border pt-3">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showExternal }}
+            onPress={() => setShowExternal((current) => !current)}
+            className="min-h-11 justify-center"
+          >
+            <Text className="text-sm text-foreground-muted">
+              {gt("Waiting on others ({count})", { count: externalWaits.length })}
+            </Text>
+          </Pressable>
+          {showExternal
+            ? externalWaits.map((wait, idx) => (
+                <View key={wait.key ?? `${idx}:${wait.text}`} className="gap-1 ps-2">
+                  {wait.projectTitle ? (
+                    <Text className="font-t3-medium text-sm">{wait.projectTitle}</Text>
+                  ) : null}
+                  <Text className="text-sm text-foreground-muted">{wait.text}</Text>
+                </View>
+              ))
+            : null}
+        </View>
+      ) : null}
       {error !== null ? (
         <Text accessibilityRole="alert" className="text-danger-foreground">
           {error}
@@ -283,7 +389,8 @@ function DecisionDigestCard(props: {
       (digest.decisions.some(
         (decision) => decision.kind !== "hub" && !answered.has(decision.key),
       ) ||
-        [...actionableWaits.keys()].some((key) => !actedOn.has(key))) ? (
+        [...actionableWaits.keys()].some((key) => !actedOn.has(key)) ||
+        unackWaitActions.length > 0) ? (
         <Button
           label={gt("Submit")}
           tone="primary"
