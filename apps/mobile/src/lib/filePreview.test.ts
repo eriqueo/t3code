@@ -9,6 +9,8 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
 
 import { inlineFilePreviewKind, isPdfFile } from "./filePreview";
 import { ThreadInlineFilePreview } from "../features/threads/ThreadInlineFilePreview";
@@ -18,12 +20,15 @@ import {
 } from "../features/threads/ThreadMarkdownVideo";
 import { AudioFilePreview } from "../features/files/AudioFilePreview";
 import { MediaVideoPlayer } from "../components/MediaVideoPlayer";
-import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, OrchestrationV2TurnItem, ThreadId } from "@t3tools/contracts";
 import { acquireAudioSession, activateAudioSession, releaseAudioSession } from "./audioSession";
 import { ThreadFeed } from "../features/threads/ThreadFeed";
-import type { ThreadFeedEntry } from "./threadActivity";
+import { buildThreadFeed, type ThreadFeedEntry } from "./threadActivity";
 import type { MarkdownImageRenderer } from "../native/SelectableMarkdownText";
 import type { FilePreviewItem, FilePreviewSource } from "../components/ui/FilePreviewModal.types";
+import trackerFixture from "../../../server/src/orchestration-v2/contracts/tracker/decision-digest.json";
+
+const decodeTurnItem = Schema.decodeUnknownSync(OrchestrationV2TurnItem);
 
 const audio = vi.hoisted(() => ({
   status: {
@@ -178,6 +183,7 @@ vi.mock("../state/projects", () => ({
 vi.mock("../state/server", () => ({ serverEnvironment: {} }));
 vi.mock("../state/session", () => ({
   readEnvironmentScope: () => true,
+  useEnvironmentScope: () => false,
   usePreparedConnection: () => ({ _tag: "Some", value: { httpBaseUrl: "https://example.com" } }),
 }));
 vi.mock("../state/atom-registry", () => ({ appAtomRegistry: {} }));
@@ -196,7 +202,7 @@ vi.mock("../state/presentation", () => ({
   useEnvironmentPresentation: () => ({ isReady: true, presentation: null }),
 }));
 vi.mock("../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => vi.fn() }));
-vi.mock("../state/use-atom-command", () => ({}));
+vi.mock("../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
 vi.mock("../state/v2-item-support", () => ({}));
 vi.mock("../native/SelectableMarkdownText", () => ({
   SelectableMarkdownText: (props: {
@@ -317,7 +323,10 @@ vi.mock("../features/threads/SecretRequestCard", () => ({}));
 vi.mock("../features/threads/LinkRequestCard", () => ({ LinkRequestCard: () => null }));
 vi.mock("../features/threads/worktree-setup-card", () => ({}));
 vi.mock("../features/threads/CopyTextButton", () => ({ CopyTextButton: () => null }));
-vi.mock("../features/threads/thread-work-log", () => ({ THREAD_DISCLOSURE_TRANSITION_MS: 100 }));
+vi.mock("../features/threads/thread-work-log", () => ({
+  THREAD_DISCLOSURE_TRANSITION_MS: 100,
+  ThreadWorkLog: () => null,
+}));
 vi.mock("../features/threads/CollapsibleUserMessageBody", () => ({
   CollapsibleUserMessageBody: (props: { children: ReactNode }) => props.children,
 }));
@@ -1418,7 +1427,80 @@ describe("inline file previews", () => {
   });
 });
 
-describe("ThreadFeed previews", () => {
+describe("ThreadFeed", () => {
+  it("renders a Tracker decision option in a compact thread", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const threadId = ThreadId.make(trackerFixture.threadId);
+    const item = decodeTurnItem({
+      id: "digest-item",
+      threadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      parentItemId: null,
+      nativeItemRef: null,
+      ordinal: 1,
+      status: "waiting",
+      title: null,
+      source: { kind: "system" },
+      startedAt: null,
+      completedAt: null,
+      updatedAt: DateTime.makeUnsafe("2026-12-06T18:22:00.000Z"),
+      type: "decision_digest",
+      digestStatus: "current",
+      digest: trackerFixture.digest,
+      answers: [],
+      waitActions: [],
+      projectActions: [],
+    });
+    const feed = buildThreadFeed([
+      {
+        position: 1,
+        visibility: "local",
+        sourceThreadId: threadId,
+        sourceItemId: item.id,
+        item,
+      },
+    ]);
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    try {
+      await act(async () =>
+        root.render(
+          createElement(ThreadFeed, {
+            environmentId: EnvironmentId.make("environment-1"),
+            threadId,
+            detailRef: null,
+            threadTitle: "Orchestrator",
+            workspaceRoot: "/repo",
+            feed,
+            queuedMessages: [],
+            dispatchingMessageId: null,
+            onEditPendingMessage: null,
+            contentPresentation: { kind: "ready" },
+            latestRun: null,
+            activeWorkStartedAt: null,
+            listRef: { current: null },
+            freeze: { value: false } as Parameters<typeof ThreadFeed>[0]["freeze"],
+            contentInsetEndAdjustment: { value: 0 } as Parameters<
+              typeof ThreadFeed
+            >[0]["contentInsetEndAdjustment"],
+            anchorMessageId: null,
+            keyboardOffset: 0,
+          }),
+        ),
+      );
+      const option = container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Hold Release"]',
+      );
+      expect(option?.textContent ?? "").toContain("Hold Release");
+      expect(option?.disabled).toBe(true);
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
   it("opens a tapped workspace image on its own gallery page, in message order", async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const threadId = ThreadId.make("thread-1");
