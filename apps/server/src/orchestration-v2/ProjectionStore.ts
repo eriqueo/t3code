@@ -1277,6 +1277,8 @@ type ShellThreadRow = {
   readonly latest_run_completed_at: string | null;
   readonly latest_run_stop_requested: number;
   readonly latest_run_background_wake: number;
+  readonly latest_run_quiet: number;
+  readonly latest_alerting_run_completed_at: string | null;
   readonly active_run_id: string | null;
   readonly active_run_status: string | null;
   readonly activity_run_status: string | null;
@@ -1289,6 +1291,7 @@ type ShellThreadRow = {
   readonly blocking_run_completed_at: string | null;
   readonly blocking_run_stop_requested: number;
   readonly blocking_run_background_wake: number;
+  readonly blocking_run_quiet: number;
   readonly blocking_failure_payload_json: string | null;
   readonly pending_request_payload_json: string | null;
   readonly pending_secret_request_payload_json: string | null;
@@ -1999,6 +2002,9 @@ export function threadShellFromProjection(
       ),
     latestRunBackgroundWake:
       latestRun != null && isBackgroundWakeRunForShell(latestRun, projection),
+    latestRunQuiet: latestRun?.quiet === true,
+    latestAlertingRunCompletedAt:
+      latestRun?.quiet === true ? latestAlertingRunCompletedAt(runs) : null,
     activeRunId: activeRun?.id ?? null,
     blockedOnThreadWait: deriveBlockedOnThreadWait({ activeRun, turnItems: projection.turnItems }),
     pendingDecisionCount: projection.turnItems.reduce(
@@ -2121,6 +2127,25 @@ function isBackgroundWakeRunForShell(
   );
 }
 
+/**
+ * When the newest run that alerts completed: a quiet run's normal completion does not, and a
+ * stopped run leaves nothing to alert. Mirrored by latest_alerting_run_completed_at in SQL.
+ */
+function latestAlertingRunCompletedAt(
+  runs: ReadonlyArray<OrchestrationV2ThreadProjection["runs"][number]>,
+): DateTime.Utc | null {
+  const run = runs
+    .filter(
+      (candidate) =>
+        candidate.completedAt !== null &&
+        !(candidate.quiet === true && candidate.status === "completed"),
+    )
+    .toSorted((left, right) => right.ordinal - left.ordinal)[0];
+  return run === undefined || run.status === "interrupted" || run.status === "cancelled"
+    ? null
+    : run.completedAt;
+}
+
 function isInterruptibleRunForShell(run: OrchestrationV2ThreadProjection["runs"][number]): boolean {
   return run.status === "preparing" || run.status === "starting" || run.status === "running";
 }
@@ -2144,6 +2169,8 @@ type ShellThreadState = {
   readonly latestRunCompletedAt: DateTime.Utc | null;
   readonly latestRunStopRequested: boolean;
   readonly latestRunBackgroundWake: boolean;
+  readonly latestRunQuiet: boolean;
+  readonly latestAlertingRunCompletedAt: DateTime.Utc | null;
   readonly activeRunId: RunId | null;
   readonly blockedOnThreadWait: boolean;
   readonly pendingDecisionCount: number;
@@ -2323,6 +2350,8 @@ function shellFromState(input: {
     latestRunCompletedAt: input.state.latestRunCompletedAt,
     latestRunStopRequested: input.state.latestRunStopRequested,
     latestRunBackgroundWake: input.state.latestRunBackgroundWake,
+    latestRunQuiet: input.state.latestRunQuiet,
+    latestAlertingRunCompletedAt: input.state.latestAlertingRunCompletedAt,
     activeRunId: input.state.activeRunId,
     blockedOnThreadWait: input.state.blockedOnThreadWait,
     pendingDecisionCount: input.state.pendingDecisionCount,
@@ -8519,6 +8548,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   AND stop_request.type = 'run_interrupt_request'
               ) AS latest_run_stop_requested,
               ${isBackgroundWakeShellRun("presented")} AS latest_run_background_wake,
+              json_extract(presented.payload_json, '$.quiet') IS 1 AS latest_run_quiet,
+              CASE
+                WHEN json_extract(presented.payload_json, '$.quiet') IS 1
+                  OR json_extract(blocked.payload_json, '$.quiet') IS 1
+                THEN (
+                  -- Mirrors latestAlertingRunCompletedAt.
+                  SELECT CASE
+                    WHEN alerting.status IN ('interrupted', 'cancelled') THEN NULL
+                    ELSE alerting.completed_at
+                  END
+                  FROM orchestration_v2_projection_runs alerting
+                  WHERE alerting.thread_id = t.thread_id
+                    AND alerting.completed_at IS NOT NULL
+                    AND NOT (
+                      alerting.status = 'completed'
+                      AND json_extract(alerting.payload_json, '$.quiet') IS 1
+                    )
+                    AND NOT ${isSilentShellRun("alerting")}
+                  ORDER BY alerting.ordinal DESC, alerting.run_id DESC
+                  LIMIT 1
+                )
+              END AS latest_alerting_run_completed_at,
               active.run_id AS active_run_id,
               active.status AS active_run_status,
               (
@@ -8580,6 +8631,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   AND stop_request.type = 'run_interrupt_request'
               ) AS blocking_run_stop_requested,
               ${isBackgroundWakeShellRun("blocked")} AS blocking_run_background_wake,
+              json_extract(blocked.payload_json, '$.quiet') IS 1 AS blocking_run_quiet,
               (
                 SELECT item.payload_json
                 FROM orchestration_v2_projection_turn_items item
@@ -9274,6 +9326,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             : DateTime.makeUnsafe(row.latest_run_completed_at);
         let latestRunStopRequested = row.latest_run_stop_requested === 1;
         let latestRunBackgroundWake = row.latest_run_background_wake === 1;
+        let latestRunQuiet = row.latest_run_quiet === 1;
         if (row.blocking_run_id !== null && row.blocking_failure_payload_json !== null) {
           const blockingFailure = yield* decodeTurnItemPayload(
             row.blocking_failure_payload_json,
@@ -9288,6 +9341,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             latestRunId = RunId.make(row.blocking_run_id);
             latestRunStopRequested = row.blocking_run_stop_requested === 1;
             latestRunBackgroundWake = row.blocking_run_background_wake === 1;
+            latestRunQuiet = row.blocking_run_quiet === 1;
             latestRunStatus = "failed";
             latestRunRequestedAt =
               row.blocking_run_requested_at === null
@@ -9329,6 +9383,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           latestRunCompletedAt,
           latestRunStopRequested,
           latestRunBackgroundWake,
+          latestRunQuiet,
+          latestAlertingRunCompletedAt:
+            !latestRunQuiet || row.latest_alerting_run_completed_at === null
+              ? null
+              : DateTime.makeUnsafe(row.latest_alerting_run_completed_at),
           activeRunId: row.active_run_id === null ? null : RunId.make(row.active_run_id),
           pendingDecisionCount: row.pending_decision_count,
           blockedOnThreadWait: deriveBlockedOnThreadWait({
@@ -9619,6 +9678,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               latestRunCompletedAt: state.latestRunCompletedAt,
               latestRunStopRequested: state.latestRunStopRequested,
               latestRunBackgroundWake: state.latestRunBackgroundWake,
+              latestRunQuiet: state.latestRunQuiet,
               pendingRuntimeRequest: state.pendingRuntimeRequest,
               pendingBackgroundTasks: state.pendingBackgroundTasks,
             })),

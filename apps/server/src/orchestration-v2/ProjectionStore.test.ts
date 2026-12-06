@@ -1626,6 +1626,63 @@ it.effect("shells flag a latest run triggered by a provider background wake", ()
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("shells point a quiet latest run at the last run that alerts", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* addRolledBackRecoveryCandidate("quiet-run");
+    const initial = yield* store.getThreadProjection(threadId);
+    const first = initial.runs[0]!;
+    const at = (minutes: number) => DateTime.add(first.requestedAt, { minutes });
+    const shells = Effect.fnUntraced(function* () {
+      const sql = yield* store.getThreadShell(threadId);
+      const ts = ProjectionStore.threadShellFromProjection(
+        yield* store.getThreadProjection(threadId),
+      );
+      return [sql, ts].map((shell) => ({
+        quiet: shell?.latestRunQuiet,
+        alertingAt:
+          shell?.latestAlertingRunCompletedAt == null
+            ? shell?.latestAlertingRunCompletedAt
+            : DateTime.formatIso(shell.latestAlertingRunCompletedAt),
+      }));
+    });
+    const addRun = (ordinal: number, patch: Partial<typeof first>) =>
+      store.apply({
+        id: EventId.make(`event:quiet-run:${ordinal}`),
+        type: ordinal === 1 ? "run.updated" : "run.created",
+        threadId,
+        occurredAt: at(ordinal),
+        payload: {
+          ...first,
+          id: ordinal === 1 ? first.id : RunId.make(`run:quiet-run:${ordinal}`),
+          ordinal,
+          status: "completed",
+          startedAt: at(ordinal),
+          completedAt: at(ordinal),
+          ...patch,
+        },
+      });
+
+    // A non-quiet run completes, then a quiet sweep after it.
+    yield* addRun(1, {});
+    const plain = { quiet: false, alertingAt: null };
+    assert.deepEqual(yield* shells(), [plain, plain]);
+    yield* addRun(2, { quiet: true });
+    const afterQuiet = { quiet: true, alertingAt: DateTime.formatIso(at(1)) };
+    assert.deepEqual(yield* shells(), [afterQuiet, afterQuiet]);
+    // A failed quiet run alerts like any failure.
+    yield* addRun(3, { quiet: true, status: "failed" });
+    const failed = { quiet: true, alertingAt: DateTime.formatIso(at(3)) };
+    assert.deepEqual(yield* shells(), [failed, failed]);
+    // A quiet run after a stopped one has nothing to alert.
+    yield* addRun(4, { status: "interrupted" });
+    yield* addRun(5, { quiet: true });
+    const stopped = { quiet: true, alertingAt: null };
+    assert.deepEqual(yield* shells(), [stopped, stopped]);
+    yield* assertShellIndexCoversShells();
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("SQL queue readiness skips held runs without bypassing active work", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;

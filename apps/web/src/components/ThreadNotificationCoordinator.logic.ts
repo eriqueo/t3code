@@ -18,6 +18,14 @@ export interface ThreadNotificationObservation {
   readonly backgroundWake: boolean;
 }
 
+/** A stopped run, or a quiet one, ends without a completion notification; attention still alerts. */
+export function completionIsSilent(thread: {
+  readonly latestRunStopRequested?: boolean | undefined;
+  readonly latestRunQuiet?: boolean | undefined;
+}): boolean {
+  return thread.latestRunStopRequested === true || thread.latestRunQuiet === true;
+}
+
 /** Matches the push relay's completion confirmation: a final wake can start right after a progress wake. */
 export const RELEASED_COMPLETION_GRACE_MS = 5_000;
 

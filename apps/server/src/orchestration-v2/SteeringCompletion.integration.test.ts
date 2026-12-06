@@ -3818,6 +3818,37 @@ it.effect.each([undefined, false, true])(
     }),
 );
 
+it.effect("keeps a quiet dispatch's flag on the run it queues", () =>
+  Effect.gen(function* () {
+    const { layer, startFirstTurn } = yield* goalHarness("quiet-dispatch");
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* startFirstTurn;
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("quiet"),
+        threadId,
+        messageId: MessageId.make("message:quiet"),
+        text: "Routine sweep",
+        attachments: [],
+        modelSelection: runSelection,
+        quiet: true,
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const { runs } = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(
+        runs.map((run) => [run.status, run.quiet === true]),
+        [
+          ["running", false],
+          ["queued", true],
+        ],
+      );
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 it.effect("starts a goal that names no model on the thread's model ahead of a queued pick", () =>
   Effect.gen(function* () {
     const { started, layer, startFirstTurn, read } = yield* goalHarness("goal-ahead-of-pick");

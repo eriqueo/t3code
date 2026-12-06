@@ -36,6 +36,7 @@ import {
 import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
 import { resolveSidebarThreadStatus, type SidebarThreadStatus } from "./Sidebar.logic";
 import {
+  completionIsSilent,
   createThreadNotificationGate,
   isSnoozedForNotification,
   type ThreadNotificationKind,
@@ -307,7 +308,7 @@ export function startThreadNotifications(
     for (const [prior, state] of changed) {
       entry.gate.observe(state.thread.id, prior, state, {
         archived: state.thread.archivedAt !== null,
-        quiet: state.raw.latestRunStopRequested === true,
+        quiet: completionIsSilent(state.raw),
         snoozed: isSnoozedForNotification(state.thread, state.completedAt, now),
       });
     }

@@ -64,6 +64,27 @@ describe("projectThreadAwarenessV2", () => {
     ).toBeNull();
   });
 
+  it("does not announce a quiet run's completion, but still its failure or question", () => {
+    const awareness = (overrides: Parameters<typeof v2Thread>[0]) =>
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread: { ...v2Thread(overrides), latestRunQuiet: true },
+      })?.phase ?? null;
+    expect(awareness({ status: "completed" })).toBeNull();
+    expect(awareness({ status: "failed" })).toBe("failed");
+    expect(
+      awareness({
+        status: "running",
+        pendingRuntimeRequest: {
+          id: RuntimeRequestId.make("question"),
+          kind: "user_input",
+          createdAt: updatedAt,
+        },
+      }),
+    ).toBe("waiting_for_input");
+  });
+
   it.each([
     ["holds a wake run", true, [{ taskId: "watch", kind: "monitor" as const }], "running"],
     ["completes a wake run once its monitor ends", true, [], "completed"],

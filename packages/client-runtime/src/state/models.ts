@@ -87,6 +87,8 @@ export interface ThreadRunSummary {
   readonly startedAt: string | null;
   readonly completedAt: string | null;
   readonly assistantMessageId: MessageId | null;
+  /** Dispatched quiet: its normal completion neither marks the thread unread nor notifies. */
+  readonly quiet?: boolean;
   /**
    * The run is still open, but its provider turn already ended, so nothing is
    * generating while the server settles it.
@@ -172,6 +174,8 @@ export interface EnvironmentThreadShell {
   readonly workflowRun: OrchestrationV2ThreadShell["workflowRun"] | null;
   readonly activeProviderThreadId: OrchestrationV2ThreadShell["activeProviderThreadId"];
   readonly latestRun: ThreadRunSummary | null;
+  /** While the latest run is quiet: when the newest run that alerts completed. */
+  readonly latestAlertingRunCompletedAt?: string | null;
   readonly runtime: ThreadRuntimeSummary | null;
   readonly blockedOnThreadWait?: boolean;
   readonly latestUserMessageAt: string | null;
@@ -300,6 +304,7 @@ export function presentThreadShell(
                 : null
               : nullableIso(thread.latestRunCompletedAt),
           assistantMessageId: null,
+          ...(thread.latestRunQuiet === true ? { quiet: true } : {}),
         } satisfies ThreadRunSummary);
   const runtime = shellRuntime(thread);
   return {
@@ -327,6 +332,9 @@ export function presentThreadShell(
     workflowRun: thread.workflowRun ?? null,
     activeProviderThreadId: thread.activeProviderThreadId,
     latestRun,
+    ...(thread.latestAlertingRunCompletedAt === undefined
+      ? {}
+      : { latestAlertingRunCompletedAt: nullableIso(thread.latestAlertingRunCompletedAt) }),
     runtime,
     blockedOnThreadWait: thread.blockedOnThreadWait ?? false,
     latestUserMessageAt: nullableIso(thread.latestUserMessageAt),
@@ -379,6 +387,22 @@ export function presentThreadShell(
     deletedAt: nullableIso(thread.deletedAt),
     source: thread,
   };
+}
+
+/**
+ * When the run the user has yet to see completed, or null. A quiet run's normal completion
+ * defers to the newest run that alerts; a stopped run has nothing to see.
+ */
+export function threadCompletionToSee(thread: {
+  readonly latestRun: ThreadRunSummary | null;
+  readonly latestAlertingRunCompletedAt?: string | null | undefined;
+}): string | null {
+  const run = thread.latestRun;
+  if (run === null || run.status === "interrupted" || run.status === "cancelled") return null;
+  if (run.quiet === true && run.status === "completed") {
+    return thread.latestAlertingRunCompletedAt ?? null;
+  }
+  return run.completedAt;
 }
 
 export function scopeThreadShell(

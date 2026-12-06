@@ -879,3 +879,31 @@ describe("decision digests", () => {
     expect(command.digest.waits.map(isActionableDecisionDigestWait)).toEqual([true, false, false]);
   });
 });
+
+describe("quiet runs", () => {
+  const decodeCommand = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2Command));
+  // The shape the Tracker relay sends for a routine sweep, as plain JSON.
+  const dispatch = (extra: Record<string, unknown>) =>
+    decodeCommand({
+      type: "message.dispatch",
+      createdBy: "agent",
+      creationSource: "mcp",
+      commandId: "sweep-1",
+      threadId: "thread-orchestrator",
+      messageId: "message-sweep-1",
+      text: "Routine sweep",
+      attachments: [],
+      createdAt: "2026-12-05T08:00:00+00:00",
+      dispatchMode: { type: "queue_after_active" },
+      ...extra,
+    });
+
+  it("keeps quiet on a dispatch, and leaves it absent when not sent", () => {
+    const quiet = dispatch({ quiet: true });
+    if (quiet.type !== "message.dispatch") throw new Error("Unexpected command");
+    expect(quiet.quiet).toBe(true);
+    const plain = dispatch({});
+    if (plain.type !== "message.dispatch") throw new Error("Unexpected command");
+    expect(plain.quiet).toBeUndefined();
+  });
+});

@@ -199,6 +199,7 @@ describe("resolveBackgroundThreadRunStatus", () => {
     }>;
     readonly latestRunBackgroundWake?: boolean;
     readonly latestRunStopRequested?: boolean;
+    readonly latestRunQuiet?: boolean;
   }) => {
     const pendingBackgroundTasks = overrides?.pendingBackgroundTasks ?? [];
     return resolveBackgroundThreadRunStatus({
@@ -208,6 +209,9 @@ describe("resolveBackgroundThreadRunStatus", () => {
         pendingBackgroundTasks,
         latestRunBackgroundWake: overrides?.latestRunBackgroundWake ?? false,
         latestRunStopRequested: overrides?.latestRunStopRequested ?? false,
+        ...(overrides?.latestRunQuiet === undefined
+          ? {}
+          : { latestRunQuiet: overrides.latestRunQuiet }),
       },
     });
   };
@@ -215,6 +219,7 @@ describe("resolveBackgroundThreadRunStatus", () => {
   it("suppresses Done while awaited background work or a monitor wake holds completion, or when stop was requested", () => {
     const heldCases = [
       { latestRunStopRequested: true },
+      { latestRunQuiet: true },
       { pendingBackgroundTasks: [{ taskId: "sub-1", kind: "subagent" as const }] },
       {
         pendingBackgroundTasks: [
@@ -229,6 +234,10 @@ describe("resolveBackgroundThreadRunStatus", () => {
     for (const input of heldCases) {
       expect(threadStatus(input)).toBeNull();
     }
+  });
+
+  it("still announces a quiet run's failure", () => {
+    expect(threadStatus({ status: "failed", latestRunQuiet: true })).toBe("failed");
   });
 
   it("keeps Done for unawaited background work and keeps non-completed outcomes", () => {

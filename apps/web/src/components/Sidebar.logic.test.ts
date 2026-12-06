@@ -1157,6 +1157,50 @@ describe("unseen completion with background work", () => {
     expect(isSidebarThreadWorking(thread)).toBe(expected.receded);
     expect(resolveThreadStatusPill({ thread })).toMatchObject({ label: expected.pill });
   });
+
+  describe("quiet runs", () => {
+    const quietShell = (
+      status: "completed" | "failed",
+      latestAlertingRunCompletedAt: string | null,
+      lastVisitedAt: string,
+    ) =>
+      presentThreadShell(localEnvironmentId, {
+        ...makeThreadFixture().source,
+        latestRunId: RunId.make("run-quiet"),
+        status,
+        latestRunQuiet: true,
+        latestRunCompletedAt: DateTime.makeUnsafe("2026-06-20T02:00:00.000Z"),
+        latestAlertingRunCompletedAt:
+          latestAlertingRunCompletedAt === null
+            ? null
+            : DateTime.makeUnsafe(latestAlertingRunCompletedAt),
+        lastVisitedAt: DateTime.makeUnsafe(lastVisitedAt),
+      });
+
+    it("leaves a thread read when a quiet run completes after the user saw the last alerting run", () => {
+      const thread = quietShell(
+        "completed",
+        "2026-06-20T01:00:00.000Z",
+        "2026-06-20T01:30:00.000Z",
+      );
+      expect(hasUnseenCompletion(thread)).toBe(false);
+      expect(hasUnseenCompletion({ ...thread, latestAlertingRunCompletedAt: null })).toBe(false);
+    });
+
+    it("keeps an earlier unseen completion unread after a quiet run completes", () => {
+      const thread = quietShell(
+        "completed",
+        "2026-06-20T01:00:00.000Z",
+        "2026-06-20T00:30:00.000Z",
+      );
+      expect(hasUnseenCompletion(thread)).toBe(true);
+    });
+
+    it("still shows a failed quiet run as unread", () => {
+      const thread = quietShell("failed", "2026-06-20T02:00:00.000Z", "2026-06-20T01:30:00.000Z");
+      expect(hasUnseenCompletion(thread)).toBe(true);
+    });
+  });
 });
 
 describe("Working shelf (beta)", () => {

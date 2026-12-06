@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  completionIsSilent,
   createThreadNotificationGate,
   isSnoozedForNotification,
   RELEASED_COMPLETION_GRACE_MS,
@@ -242,5 +243,28 @@ describe("isSnoozedForNotification", () => {
     ],
   ])("a completion %s is suppressed: %s", (_name, shell, completedAt, now, expected) => {
     expect(isSnoozedForNotification(shell, completedAt, now)).toBe(expected);
+  });
+});
+
+describe("quiet runs", () => {
+  it("never notifies a quiet run's completion, but still its failure or question", () => {
+    const quiet = { ...visible, quiet: completionIsSilent({ latestRunQuiet: true }) };
+    const { notify, observe } = harness();
+    observe(working, quiet);
+    observe(completed(1), quiet);
+    expect(notify).not.toHaveBeenCalled();
+    observe(working, quiet);
+    observe({ ...working, attention: "run-2:failed" }, quiet);
+    observe({ ...working, attention: "input:request-1", requestId: "request-1" }, quiet);
+    expect(notify.mock.calls).toEqual([
+      ["thread", "input"],
+      ["thread", "input"],
+    ]);
+  });
+
+  it("silences completion for stopped and quiet runs only", () => {
+    expect(completionIsSilent({})).toBe(false);
+    expect(completionIsSilent({ latestRunStopRequested: true })).toBe(true);
+    expect(completionIsSilent({ latestRunQuiet: true })).toBe(true);
   });
 });
