@@ -24,10 +24,9 @@ import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 type DigestItem = Extract<OrchestrationV2TurnItem, { readonly type: "decision_digest" }>;
-type Answer = Extract<
-  OrchestrationV2Command,
-  { type: "thread.decisionDigest.submit" }
->["answers"][number];
+type SubmitDigest = Extract<OrchestrationV2Command, { type: "thread.decisionDigest.submit" }>;
+type Answer = SubmitDigest["answers"][number];
+type WaitAction = SubmitDigest["waitActions"][number];
 
 type Draft = {
   readonly choice?: string;
@@ -110,17 +109,17 @@ function DecisionDigestCard(props: {
     }
     return decision.kind === "question" && comment ? [{ key: decision.key, comment }] : [];
   });
-  const openWaitActions = [...actionableWaits.keys()].flatMap((key) => {
+  const openWaitActions = [...actionableWaits.keys()].flatMap<WaitAction>((key) => {
     if (actedOn.has(key)) return [];
     const draft = waitDrafts[key];
     const comment = draft?.comment?.trim();
     const action = draft?.choice;
-    if (action === "acknowledge") return [{ key, action: "acknowledge" as const }];
+    if (action === "acknowledge") return [{ key, action }];
     if (action !== "done" && (action !== "reply" || !comment)) return [];
     return [{ key, action, ...(comment ? { comment } : {}) }];
   });
-  const unackWaitActions = [...actionableAcknowledged.keys()].flatMap((key) =>
-    !actedOn.has(key) && unackKeys.has(key) ? [{ key, action: "unacknowledge" as const }] : [],
+  const unackWaitActions = [...actionableAcknowledged.keys()].flatMap<WaitAction>((key) =>
+    !actedOn.has(key) && unackKeys.has(key) ? [{ key, action: "unacknowledge" }] : [],
   );
   const waitActions = [...openWaitActions, ...unackWaitActions];
   const hasSubmission = answers.length + waitActions.length > 0;
