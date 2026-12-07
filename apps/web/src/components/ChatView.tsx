@@ -1678,6 +1678,7 @@ export default function ChatView(props: ChatViewProps) {
     ...(serverProjection === null
       ? {}
       : {
+          runs: serverProjection.runs,
           attempts: serverProjection.attempts,
           nodes: serverProjection.nodes,
           plans: serverProjection.plans,

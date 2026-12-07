@@ -6,7 +6,11 @@ import {
   type OrchestrationV2Actor,
   type OrchestrationV2CreationSource,
   type OrchestrationV2IdleCompaction,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
   type OrchestrationV2UserMessageInputIntent,
+  type RunId,
   ScheduledTaskId,
 } from "@t3tools/contracts";
 import {
@@ -15,6 +19,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { imageMimeType } from "@t3tools/shared/image";
+import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-i18n";
 
@@ -32,6 +37,102 @@ export const IDLE_COMPACTION_TITLES = {
 
 const LEGACY_AUTOMATION_PREFIX = /^\[Triggered by schedule task: [^\r\n]+\]\r?\n\r?\n/;
 const LEGACY_AUTOMATION_MESSAGE_ID = /^scheduled-task-message:(.+):\d+:(?:scheduled|manual)$/;
+const AUTOMATED_TRACKER_WAKE_PREFIX = /^Sweep [A-Za-z0-9][A-Za-z0-9._-]*\.\s+Read\b/;
+
+/**
+ * Automated Tracker orchestrator sweep wakes injected via the server HTTP API.
+ * Requiring `creationSource === "server"` guarantees a human message typed from
+ * web or mobile is never treated as an automated wake.
+ */
+export function isAutomatedTrackerWakeMessage(message: {
+  readonly role?: string;
+  readonly creationSource?: OrchestrationV2CreationSource;
+  readonly text: string;
+}): boolean {
+  if (message.role !== undefined && message.role !== "user") return false;
+  return (
+    message.creationSource === "server" && AUTOMATED_TRACKER_WAKE_PREFIX.test(message.text.trim())
+  );
+}
+
+/** True when a decision digest carries no decisions, no Eric waits, no shelf waits, and no receipts. */
+export function isEmptyAmbientDecisionDigest(
+  item: Extract<OrchestrationV2TurnItem, { readonly type: "decision_digest" }>,
+): boolean {
+  const { digest } = item;
+  const hasEricWait = digest.waits.some((wait) => wait.on === "eric");
+  return (
+    digest.decisions.length === 0 &&
+    !hasEricWait &&
+    (digest.acknowledgedWaits?.length ?? 0) === 0 &&
+    item.answers.length === 0 &&
+    item.waitActions.length === 0 &&
+    item.projectActions.length === 0
+  );
+}
+
+export interface QuietRunVisibility {
+  readonly quietRunIds: ReadonlySet<RunId>;
+  readonly suppressedQuietRunIds: ReadonlySet<RunId>;
+}
+
+/**
+ * Single producer for quiet background run suppression across web and native mobile.
+ * A `quiet: true` run is suppressed from the conversation timeline unless it failed,
+ * received a human message, emitted an explicit `send_to_user` message, or produced an
+ * interactive/decision item that needs Eric's attention.
+ */
+export function deriveSuppressedQuietRunIds(
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "quiet" | "status">> | undefined,
+  visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+): QuietRunVisibility {
+  const quietRunIds = new Set<RunId>();
+  const failedRunIds = new Set<RunId>();
+  for (const run of runs ?? []) {
+    if (run.quiet !== true) continue;
+    quietRunIds.add(run.id);
+    if (run.status === "failed") {
+      failedRunIds.add(run.id);
+    }
+  }
+  for (const row of visibleTurnItems) {
+    if (row.runQuiet === true && row.item.runId !== null) {
+      quietRunIds.add(row.item.runId);
+      if (row.runFailed === true) {
+        failedRunIds.add(row.item.runId);
+      }
+    }
+  }
+  const suppressedQuietRunIds = new Set<RunId>();
+  for (const runId of quietRunIds) {
+    if (!failedRunIds.has(runId)) {
+      suppressedQuietRunIds.add(runId);
+    }
+  }
+  if (suppressedQuietRunIds.size === 0) {
+    return { quietRunIds, suppressedQuietRunIds };
+  }
+  for (const { item } of visibleTurnItems) {
+    if (item.runId === null || !suppressedQuietRunIds.has(item.runId)) continue;
+    if (
+      item.type === "error" ||
+      item.type === "approval_request" ||
+      item.type === "user_input_request" ||
+      item.type === "secret_request" ||
+      item.type === "link_request" ||
+      item.type === "feedback_request" ||
+      (item.type === "decision_digest" && item.digestStatus !== "superseded") ||
+      (item.type === "user_message" &&
+        (item.creationSource === "web" || item.creationSource === "mobile")) ||
+      (item.type === "dynamic_tool" &&
+        item.status === "completed" &&
+        sentMessageFromToolItem(item) !== undefined)
+    ) {
+      suppressedQuietRunIds.delete(item.runId);
+    }
+  }
+  return { quietRunIds, suppressedQuietRunIds };
+}
 
 export function resolveUserMessageFileCards(message: {
   readonly text: string;
@@ -103,6 +204,13 @@ export function resolveUserMessagePresentation(message: {
       text: message.text.slice(legacyPrefix[0].length),
       attribution: "automation",
       scheduledTaskId: legacyTaskId === undefined ? undefined : ScheduledTaskId.make(legacyTaskId),
+    };
+  }
+  if (isAutomatedTrackerWakeMessage(message)) {
+    return {
+      text: message.text,
+      attribution: "automation",
+      scheduledTaskId: undefined,
     };
   }
   return {

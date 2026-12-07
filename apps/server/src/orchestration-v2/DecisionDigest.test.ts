@@ -298,7 +298,7 @@ it.effect("records partial then full answers and sends them as one user message 
         Effect.map((exit) => assert.isTrue(Exit.isFailure(exit), commandId)),
       );
     yield* refused("bad-option", [{ key: "alpha/c1", optionId: "mysql" }]);
-    yield* refused("no-option", [{ key: "alpha/c1", comment: "Either" }]);
+    yield* refused("blank-choice", [{ key: "alpha/c1", comment: "   " }]);
     yield* refused("hub", [{ key: "gamma/c3", comment: "Done" }]);
     yield* refused("blank-question", [{ key: "beta/c2", comment: "  " }]);
     yield* refused("unknown-key", [{ key: "delta/c9", comment: "Hi" }]);
@@ -368,6 +368,33 @@ it.effect("records partial then full answers and sends them as one user message 
       },
     ]);
     assert.equal(secondJson.remaining, 0);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("accepts a free-text override answer on a choice decision without an option", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* createThread;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    yield* upsert(orchestrator, "digest", digest(1));
+    const itemId = decisionDigestItemId("digest");
+
+    yield* submit(orchestrator, "override", itemId, [{ key: "alpha/c1", comment: " all " }]);
+
+    const projection = yield* projections.getThreadProjection(threadId);
+    const messages = projection.messages.filter((message) => message.role === "user");
+    assert.lengthOf(messages, 1);
+    const parsed = JSON.parse(messages[0]!.text.split("\n").slice(2, -1).join("\n"));
+    assert.deepEqual(parsed.answers, [
+      {
+        project: "alpha",
+        cardId: "c1",
+        optionId: null,
+        label: null,
+        comment: "all",
+        version: "v1",
+        answerId: decisionDigestAnswerId("domain:build", "alpha/c1", "v1"),
+      },
+    ]);
   }).pipe(Effect.provide(layerTest)),
 );
 

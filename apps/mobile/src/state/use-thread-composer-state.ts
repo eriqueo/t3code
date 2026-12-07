@@ -280,6 +280,7 @@ export function useThreadComposerState(input: {
     }));
   };
   const selectedThreadMessages = selectedThreadProjection?.projection.messages;
+  const selectedThreadRuns = selectedThreadProjection?.projection.runs;
   const selectedThreadAttempts = selectedThreadProjection?.projection.attempts;
   const selectedThreadNodes = selectedThreadProjection?.projection.nodes;
   const selectedThreadSequence = useAtomValue(
@@ -309,6 +310,7 @@ export function useThreadComposerState(input: {
         : [];
     const feed = buildThreadFeed(selectedThreadVisibleTurnItems, {
       anchoredMessages: pendingCreation,
+      runs: selectedThreadRuns,
       attempts: selectedThreadAttempts,
       nodes: selectedThreadNodes,
       cache: feedCache,

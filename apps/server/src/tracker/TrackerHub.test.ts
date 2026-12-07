@@ -1173,4 +1173,352 @@ describe("TrackerHub", () => {
     assert.strictEqual(work.phases[1]?.wait, "Check preview");
     assert.strictEqual(work.phases[2]?.wait, "Old wait text");
   });
+
+  it("parses a live domain pulse payload including nullable orchestrator/target/cursor and counts", () => {
+    const pulse = TrackerHub.domainPulseFromHub(
+      {
+        domain: "infra",
+        decisionSurface: "t3",
+        orchestrator: null,
+        target: null,
+        hash: "h-1",
+        attentionHash: "a-1",
+        counts: {
+          active: 14,
+          running: 5,
+          waitingOnEric: 2,
+          blocked: 1,
+          prWatch: 2,
+          hold: 1,
+          idle: 3,
+        },
+        held: [{ project: "p1", askKey: "p1/c1", title: "Held ask" }],
+        digest: {
+          groupKey: "domain-pulse:infra",
+          title: "Infra pulse",
+          decisions: [
+            {
+              key: "p1/c1",
+              project: "p1",
+              projectTitle: "Project One",
+              cardId: "c1",
+              title: "Choose mode",
+              question: "Which mode?",
+              kind: "choice",
+              options: [{ id: "a", label: "Mode A", recommended: true }],
+              urgency: "blocking",
+              version: "v1",
+            },
+          ],
+          waits: [{ key: "wait:p1/P2", project: "p1", on: "eric", text: "Approve" }],
+          acknowledgedWaits: [],
+          activeProjects: [
+            {
+              project: "p1",
+              title: "Project One",
+              state: "running",
+              summary: "Working",
+              watches: 1,
+            },
+          ],
+          moved: ["Project One started"],
+          watching: ["PR #42"],
+        },
+        cursor: null,
+      },
+      context,
+    );
+
+    assert.isNotNull(pulse);
+    if (pulse === null) return;
+    assert.strictEqual(pulse.domain, "infra");
+    assert.isNull(pulse.orchestrator);
+    assert.isNull(pulse.target);
+    assert.isNull(pulse.cursor);
+    assert.strictEqual(pulse.attentionHash, "a-1");
+    assert.strictEqual(pulse.counts?.active, 14);
+    assert.strictEqual(pulse.counts?.running, 5);
+    assert.lengthOf(pulse.digest.decisions, 1);
+    assert.lengthOf(pulse.held, 1);
+  });
+
+  it.effect(
+    "answers a domain pulse card with revision guard, free-text override, and autoHandoff",
+    () => {
+      const pulseBody = {
+        domain: "infra",
+        decisionSurface: "t3",
+        orchestrator: "infra-orchestrator",
+        target: { host: "hwc-work", threadId: "t-orch" },
+        hash: "h-2",
+        attentionHash: "a-2",
+        held: [],
+        digest: {
+          groupKey: "domain-pulse:infra",
+          title: "Infra pulse",
+          decisions: [],
+          waits: [],
+          acknowledgedWaits: [],
+          activeProjects: [],
+          moved: [],
+          watching: [],
+        },
+        cursor: null,
+      };
+      const hub = hubWith({
+        "GET /api/v1/projects/infra-orchestrator": () => Response.json({ revision: "rev-3" }),
+        "GET /api/projects/infra-orchestrator": () =>
+          Response.json({
+            ...project(null),
+            project: "infra-orchestrator",
+            cards: [
+              {
+                id: "pick",
+                kind: "decision",
+                title: "Pick targets",
+                ask: "Which ones?",
+                status: "open",
+                options: [
+                  { value: "a", label: "A" },
+                  { value: "b", label: "B" },
+                ],
+                optionsHash: "v1",
+              },
+            ],
+          }),
+        "POST /api/v1/projects/infra-orchestrator/cards/pick/answer": () =>
+          Response.json({
+            schemaVersion: 1,
+            revision: "rev-4",
+            card: { id: "pick", status: "answered", routing: "none" },
+          }),
+        "POST /api/v1/projects/infra-orchestrator/handoff": () =>
+          Response.json({ schemaVersion: 1 }),
+        "GET /api/v1/domains/infra/pulse": () => Response.json(pulseBody),
+      });
+
+      return Effect.gen(function* () {
+        const tracker = yield* TrackerHub.TrackerHub;
+        const updated = yield* tracker.answerDomainCard({
+          domain: "infra",
+          workId: "infra-orchestrator",
+          cardId: "pick",
+          expectedVersion: "v1",
+          expectedTitle: "Pick targets",
+          expectedQuestion: "Which ones?",
+          expectedKind: "choice",
+          status: "answered",
+          comment: "all",
+          autoHandoff: true,
+        });
+
+        assert.strictEqual(updated.hash, "h-2");
+        const posts = hub.sent.filter((request) => request.method === "POST");
+        assert.deepStrictEqual(
+          posts.map((request) => [request.url, request.body]),
+          [
+            [
+              "/api/v1/projects/infra-orchestrator/cards/pick/answer",
+              {
+                schemaVersion: 1,
+                expectedRevision: "rev-3",
+                status: "answered",
+                comment: "all",
+              },
+            ],
+            [
+              "/api/v1/projects/infra-orchestrator/handoff",
+              { schemaVersion: 1, expectedRevision: "rev-4" },
+            ],
+          ],
+        );
+      }).pipe(Effect.provide(hub.layer));
+    },
+  );
+
+  it.effect(
+    "maps synthetic approved/rejected on legacy cards, guards question wording, and surfaces handoff refusals",
+    () => {
+      const pulseBody = {
+        domain: "infra",
+        decisionSurface: "t3",
+        orchestrator: "infra-orchestrator",
+        target: null,
+        hash: "h-legacy",
+        held: [],
+        digest: {
+          groupKey: "domain-pulse:infra",
+          title: "Infra pulse",
+          decisions: [],
+          waits: [],
+          acknowledgedWaits: [],
+          activeProjects: [],
+          moved: [],
+          watching: [],
+        },
+        cursor: null,
+      };
+      const hub = hubWith({
+        "GET /api/v1/projects/alpha": () => Response.json({ revision: "rev-1" }),
+        "GET /api/projects/alpha": () =>
+          Response.json({
+            ...project(null),
+            project: "alpha",
+            cards: [
+              {
+                id: "legacy-dec",
+                kind: "decision",
+                title: "Ship it?",
+                ask: "Ready to deploy?",
+                status: "open",
+              },
+              {
+                id: "q1",
+                kind: "question",
+                title: "Pick name",
+                ask: "Updated wording?",
+                status: "open",
+              },
+            ],
+          }),
+        "POST /api/v1/projects/alpha/cards/legacy-dec/answer": () =>
+          Response.json({
+            schemaVersion: 1,
+            revision: "rev-2",
+            card: { id: "legacy-dec", status: "approved", routing: "none" },
+          }),
+        "POST /api/v1/projects/alpha/handoff": () =>
+          Response.json({ error: { code: "stale-revision", detail: "moved" } }, { status: 409 }),
+        "GET /api/v1/domains/infra/pulse": () => Response.json(pulseBody),
+      });
+
+      return Effect.gen(function* () {
+        const tracker = yield* TrackerHub.TrackerHub;
+        // 1. Legacy decision without options maps synthetic option "approved" -> status "approved".
+        const ok = yield* tracker.answerDomainCard({
+          domain: "infra",
+          workId: "alpha",
+          cardId: "legacy-dec",
+          expectedVersion: "",
+          expectedTitle: "Ship it?",
+          expectedQuestion: "Ready to deploy?",
+          expectedKind: "choice",
+          option: "approved",
+          comment: "",
+          autoHandoff: false,
+        });
+        assert.strictEqual(ok.hash, "h-legacy");
+        assert.deepStrictEqual(hub.sent.find((r) => r.method === "POST")?.body, {
+          schemaVersion: 1,
+          expectedRevision: "rev-1",
+          status: "approved",
+        });
+
+        // 2. Changed question wording (including exact fingerprint mismatch) is refused as cardChanged before posting.
+        const changed = yield* Effect.flip(
+          tracker.answerDomainCard({
+            domain: "infra",
+            workId: "alpha",
+            cardId: "q1",
+            expectedVersion: "",
+            expectedFingerprint: "0000000000000000000000000000000000000000000000000000000000000000",
+            expectedTitle: "Pick name",
+            expectedQuestion: "Updated wording?…",
+            expectedKind: "question",
+            comment: "Aurora",
+          }),
+        );
+        assert.strictEqual(changed.reason, "cardChanged");
+
+        // 3. Handoff refusal is surfaced clearly instead of silently swallowed.
+        const handoffErr = yield* Effect.flip(
+          tracker.answerDomainCard({
+            domain: "infra",
+            workId: "alpha",
+            cardId: "legacy-dec",
+            expectedVersion: "",
+            option: "approved",
+            comment: "",
+            autoHandoff: true,
+          }),
+        );
+        assert.strictEqual(handoffErr.reason, "refused");
+        assert.include(handoffErr.detail, "Your answer was saved, but notifying the agent failed");
+      }).pipe(Effect.provide(hub.layer));
+    },
+  );
+
+  it.effect("acknowledges and unacknowledges domain pulse waits with stale guards", () => {
+    const pulseBody = {
+      domain: "infra",
+      decisionSurface: "t3",
+      orchestrator: "infra-orchestrator",
+      target: null,
+      hash: "h-3",
+      held: [],
+      digest: {
+        groupKey: "domain-pulse:infra",
+        title: "Infra pulse",
+        decisions: [],
+        waits: [],
+        acknowledgedWaits: [],
+        activeProjects: [],
+        moved: [],
+        watching: [],
+      },
+      cursor: null,
+    };
+    const hub = hubWith({
+      "POST /api/v1/waits/acknowledge": () => Response.json({ ok: true }),
+      "POST /api/v1/waits/unacknowledge": () =>
+        Response.json({ error: { code: "ack-changed", detail: "changed" } }, { status: 409 }),
+      "GET /api/v1/domains/infra/pulse": () => Response.json(pulseBody),
+    });
+
+    return Effect.gen(function* () {
+      const tracker = yield* TrackerHub.TrackerHub;
+      const result = yield* tracker.ackDomainWait({
+        domain: "infra",
+        project: "alpha",
+        key: "wait:alpha/P2",
+        action: "acknowledge",
+        text: "Review preview",
+      });
+
+      assert.strictEqual(result.hash, "h-3");
+      const staleError = yield* Effect.flip(
+        tracker.ackDomainWait({
+          domain: "infra",
+          project: "alpha",
+          key: "wait:alpha/P2",
+          action: "unacknowledge",
+          acknowledgedUntil: "2026-12-08T05:30:00Z",
+        }),
+      );
+      assert.strictEqual(staleError.reason, "cardChanged");
+
+      const posts = hub.sent.filter((request) => request.method === "POST");
+      assert.deepStrictEqual(
+        posts.map((request) => [request.url, request.body]),
+        [
+          [
+            "/api/v1/waits/acknowledge",
+            {
+              project: "alpha",
+              key: "wait:alpha/P2",
+              text: "Review preview",
+            },
+          ],
+          [
+            "/api/v1/waits/unacknowledge",
+            {
+              project: "alpha",
+              key: "wait:alpha/P2",
+              acknowledgedUntil: "2026-12-08T05:30:00Z",
+            },
+          ],
+        ],
+      );
+    }).pipe(Effect.provide(hub.layer));
+  });
 });

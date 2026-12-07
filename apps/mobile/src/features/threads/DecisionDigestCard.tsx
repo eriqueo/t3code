@@ -107,7 +107,10 @@ function DecisionDigestCard(props: {
     ) {
       return [{ key: decision.key, optionId, ...(comment ? { comment } : {}) }];
     }
-    return decision.kind === "question" && comment ? [{ key: decision.key, comment }] : [];
+    if ((decision.kind === "question" || decision.kind === "choice") && comment) {
+      return [{ key: decision.key, comment }];
+    }
+    return [];
   });
   const openWaitActions = [...actionableWaits.keys()].flatMap<WaitAction>((key) => {
     if (actedOn.has(key)) return [];

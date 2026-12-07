@@ -164,8 +164,8 @@ export function decideDecisionDigestSubmit(input: {
     if (answer.optionId !== undefined && option === undefined) {
       return Result.fail(`Decision ${answer.key} has no option ${answer.optionId}.`);
     }
-    if (decision.kind === "choice" && option === undefined) {
-      return Result.fail(`Decision ${answer.key} needs an option.`);
+    if (decision.kind === "choice" && option === undefined && comment === undefined) {
+      return Result.fail(`Decision ${answer.key} needs an option or a written answer.`);
     }
     if (decision.kind === "question" && comment === undefined) {
       return Result.fail(`Decision ${answer.key} needs a written answer.`);

@@ -65,6 +65,7 @@ export function ReadOnlyThreadTimeline(props: {
     visibleTurnItems: items,
     optimisticMessages: NO_OPTIMISTIC_MESSAGES,
     attachmentUrlById: props.attachmentUrls(items),
+    runs: projection.runs,
     attempts: projection.attempts,
     nodes: projection.nodes,
     plans: projection.plans,

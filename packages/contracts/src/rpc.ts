@@ -413,8 +413,12 @@ import {
 } from "./providerUsageLimits.ts";
 import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
 import {
+  TrackerAckDomainWaitInput,
   TrackerAnswerCardInput,
+  TrackerAnswerDomainCardInput,
+  TrackerDomainPulse,
   TrackerDoneDecidingInput,
+  TrackerGetDomainPulseInput,
   TrackerGetPortfolioInput,
   TrackerGetWorkInput,
   TrackerHubError,
@@ -664,6 +668,7 @@ export const WS_METHODS = {
 
   trackerGetPortfolio: "tracker.getPortfolio",
   trackerGetWork: "tracker.getWork",
+  trackerGetDomainPulse: "tracker.getDomainPulse",
   trackerGetThreadOwner: "tracker.getThreadOwner",
   trackerStartAgent: "tracker.startAgent",
   trackerLinkThread: "tracker.linkThread",
@@ -672,6 +677,8 @@ export const WS_METHODS = {
   trackerCreateSubdomain: "tracker.createSubdomain",
   trackerRunTrain: "tracker.runTrain",
   trackerAnswerCard: "tracker.answerCard",
+  trackerAnswerDomainCard: "tracker.answerDomainCard",
+  trackerAckDomainWait: "tracker.ackDomainWait",
   trackerDoneDeciding: "tracker.doneDeciding",
   trackerUpdateWatch: "tracker.updateWatch",
   workflowsSubscribe: "workflows.subscribe",
@@ -1272,6 +1279,24 @@ const WsTrackerRunTrainRpc = Rpc.make(WS_METHODS.trackerRunTrain, {
 const WsTrackerAnswerCardRpc = Rpc.make(WS_METHODS.trackerAnswerCard, {
   payload: TrackerAnswerCardInput,
   success: TrackerWorkDetail,
+  error: trackerRpcError,
+});
+
+const WsTrackerGetDomainPulseRpc = Rpc.make(WS_METHODS.trackerGetDomainPulse, {
+  payload: TrackerGetDomainPulseInput,
+  success: TrackerDomainPulse,
+  error: trackerRpcError,
+});
+
+const WsTrackerAnswerDomainCardRpc = Rpc.make(WS_METHODS.trackerAnswerDomainCard, {
+  payload: TrackerAnswerDomainCardInput,
+  success: TrackerDomainPulse,
+  error: trackerRpcError,
+});
+
+const WsTrackerAckDomainWaitRpc = Rpc.make(WS_METHODS.trackerAckDomainWait, {
+  payload: TrackerAckDomainWaitInput,
+  success: TrackerDomainPulse,
   error: trackerRpcError,
 });
 
@@ -2674,6 +2699,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetUsageSummaryRpc,
   WsTrackerGetPortfolioRpc,
   WsTrackerGetWorkRpc,
+  WsTrackerGetDomainPulseRpc,
   WsTrackerGetThreadOwnerRpc,
   WsTrackerStartAgentRpc,
   WsTrackerLinkThreadRpc,
@@ -2682,6 +2708,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsTrackerCreateSubdomainRpc,
   WsTrackerRunTrainRpc,
   WsTrackerAnswerCardRpc,
+  WsTrackerAnswerDomainCardRpc,
+  WsTrackerAckDomainWaitRpc,
   WsTrackerDoneDecidingRpc,
   WsTrackerUpdateWatchRpc,
   WsServerRefreshUsageRatesRpc,

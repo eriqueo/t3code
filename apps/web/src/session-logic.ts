@@ -8,6 +8,7 @@ import {
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2PlanArtifact,
   type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
   type OrchestrationV2TurnItem,
   type RunId,
@@ -41,6 +42,12 @@ import type {
 import type { ThreadRunSummary, ThreadRuntimeSummary } from "@t3tools/client-runtime/state/shell";
 import { threadRuntimeHasInterruptibleRun } from "@t3tools/client-runtime/state/thread-execution";
 import { turnItemIsWorkspacePreparation } from "@t3tools/client-runtime/state/turn-item-presentation";
+import {
+  deriveSuppressedQuietRunIds,
+  isAutomatedTrackerWakeMessage,
+  isEmptyAmbientDecisionDigest,
+  type QuietRunVisibility,
+} from "@t3tools/client-runtime/user-message";
 
 import {
   isImageAttachment,
@@ -548,6 +555,7 @@ export interface TimelineEntriesInput {
   readonly optimisticMessages: ReadonlyArray<ChatMessage>;
   readonly anchoredMessages?: ReadonlyArray<ChatMessage>;
   readonly attachmentUrlById?: ReadonlyMap<string, string>;
+  readonly runs?: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "quiet" | "status">>;
   readonly attempts?: ReadonlyArray<OrchestrationV2RunAttempt>;
   readonly nodes?: ReadonlyArray<OrchestrationV2ExecutionNode>;
   readonly plans?: ReadonlyArray<OrchestrationV2PlanArtifact>;
@@ -559,9 +567,26 @@ export interface TimelineEntriesProjection {
   readonly entries: TimelineEntry[];
 }
 
+function setsEqual<T>(left: ReadonlySet<T>, right: ReadonlySet<T>): boolean {
+  if (left.size !== right.size) return false;
+  for (const value of left) if (!right.has(value)) return false;
+  return true;
+}
+
 export function deriveTimelineEntriesFromVisibleTurnItems(
   input: TimelineEntriesInput,
 ): TimelineEntry[] {
+  return deriveTimelineEntriesInternal(
+    input,
+    deriveSuppressedQuietRunIds(input.runs, input.visibleTurnItems),
+  );
+}
+
+function deriveTimelineEntriesInternal(
+  input: TimelineEntriesInput,
+  quietVisibility: QuietRunVisibility,
+): TimelineEntry[] {
+  const { quietRunIds, suppressedQuietRunIds } = quietVisibility;
   const committedMessageIds = new Set<string>();
   const entries: TimelineEntry[] = [];
   const attemptByRootNodeId = new Map(
@@ -599,6 +624,20 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     const { item } = row;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
     if (item.type === "checkpoint") continue;
+    if (item.runId !== null && suppressedQuietRunIds.has(item.runId)) continue;
+    if (
+      item.type === "decision_digest" &&
+      (item.digestStatus === "superseded" || isEmptyAmbientDecisionDigest(item))
+    ) {
+      continue;
+    }
+    if (
+      item.type === "user_message" &&
+      (isAutomatedTrackerWakeMessage(item) ||
+        (item.creationSource === "server" && item.runId !== null && quietRunIds.has(item.runId)))
+    ) {
+      continue;
+    }
     if (
       item.type === "user_message" &&
       item.inputIntent === "queued_turn" &&
@@ -945,6 +984,7 @@ function canRederiveInPlace(
     item.item.type !== "user_message" &&
     item.item.type !== "assistant_message" &&
     item.item.type !== "user_input_request" &&
+    item.item.type !== "decision_digest" &&
     // An app call projects two entries; in-place reuse replaces one.
     (previousItem.item.type !== "dynamic_tool" ||
       mcpAppFromToolItem(previousItem.item) === undefined) &&
@@ -983,6 +1023,14 @@ function reuseTimelineEntries(
   ) {
     return null;
   }
+  const prevQuiet = deriveSuppressedQuietRunIds(before.runs, before.visibleTurnItems);
+  const nextQuiet = deriveSuppressedQuietRunIds(input.runs, input.visibleTurnItems);
+  if (
+    !setsEqual(prevQuiet.quietRunIds, nextQuiet.quietRunIds) ||
+    !setsEqual(prevQuiet.suppressedQuietRunIds, nextQuiet.suppressedQuietRunIds)
+  ) {
+    return null;
+  }
   const appended = input.visibleTurnItems.length > before.visibleTurnItems.length;
   // Keep full projection until committed items interleave and deduplicate anchored/optimistic messages.
   if (
@@ -1012,6 +1060,9 @@ function reuseTimelineEntries(
     const previousItem = before.visibleTurnItems[index]!;
     const item = input.visibleTurnItems[index]!;
     if (item === previousItem) continue;
+    if (item.item.runId !== null && nextQuiet.suppressedQuietRunIds.has(item.item.runId)) {
+      continue;
+    }
     // Reasoning and plan text re-derive below; only assistant text patches the message.
     if (
       item.item.type === "assistant_message" &&
@@ -1027,12 +1078,15 @@ function reuseTimelineEntries(
   const rederived =
     changedItems.length === 0
       ? []
-      : deriveTimelineEntriesFromVisibleTurnItems({
-          ...input,
-          visibleTurnItems: changedItems,
-          optimisticMessages: [],
-          anchoredMessages: [],
-        });
+      : deriveTimelineEntriesInternal(
+          {
+            ...input,
+            visibleTurnItems: changedItems,
+            optimisticMessages: [],
+            anchoredMessages: [],
+          },
+          nextQuiet,
+        );
   if (
     rederived.length !== changedItems.length ||
     rederived.some((entry, index) => entry.id !== changedItems[index]!.item.id)
@@ -1068,10 +1122,13 @@ function reuseTimelineEntries(
   if (rederivedCount !== rederivedEntries.size) return null;
   if (appended) {
     entries.push(
-      ...deriveTimelineEntriesFromVisibleTurnItems({
-        ...input,
-        visibleTurnItems: input.visibleTurnItems.slice(before.visibleTurnItems.length),
-      }),
+      ...deriveTimelineEntriesInternal(
+        {
+          ...input,
+          visibleTurnItems: input.visibleTurnItems.slice(before.visibleTurnItems.length),
+        },
+        nextQuiet,
+      ),
     );
   }
   return entries;

@@ -1617,13 +1617,20 @@ function localVisibleTurnItems(
 
 function inheritedVisibleTurnItemsFromLocalItems(
   items: ReadonlyArray<OrchestrationV2TurnItem>,
+  runs?: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "quiet" | "status">>,
 ): Array<Omit<OrchestrationV2ProjectedTurnItem, "position">> {
-  return items.map((item) => ({
-    visibility: "inherited" as const,
-    sourceThreadId: item.threadId,
-    sourceItemId: item.id,
-    item,
-  }));
+  const runById = runs === undefined ? null : new Map(runs.map((run) => [run.id, run] as const));
+  return items.map((item) => {
+    const run = item.runId === null ? undefined : runById?.get(item.runId);
+    return {
+      visibility: "inherited" as const,
+      sourceThreadId: item.threadId,
+      sourceItemId: item.id,
+      item,
+      ...(run?.quiet === true ? { runQuiet: true } : {}),
+      ...(run?.quiet === true && run.status === "failed" ? { runFailed: true } : {}),
+    };
+  });
 }
 
 function withLocalVisibleTurnItems(
@@ -1759,6 +1766,8 @@ function visibleTurnItemsThroughRun(input: {
       sourceThreadId: row.sourceThreadId,
       sourceItemId: row.sourceItemId,
       item: row.item,
+      ...(row.runQuiet === true ? { runQuiet: true } : {}),
+      ...(row.runFailed === true ? { runFailed: true } : {}),
     }));
   const localPrefix = inheritedVisibleTurnItemsFromLocalItems(
     input.sourceProjection.turnItems.filter(
@@ -1771,6 +1780,7 @@ function visibleTurnItemsThroughRun(input: {
           sourceRunOrdinal: sourceRun.ordinal,
         }),
     ),
+    input.sourceProjection.runs,
   );
 
   return [...inheritedPrefix, ...localPrefix];

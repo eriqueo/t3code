@@ -35,6 +35,7 @@ import {
   workMatchesQuery,
   workStatus,
 } from "./tracker.logic";
+import { DomainPulsePanel } from "./DomainPulsePanel";
 import { TrackerStatusText, TrackerWorkView } from "./TrackerWorkView";
 
 export function TrackerHubNotice(props: { error: string; stale: boolean }) {
@@ -347,6 +348,7 @@ export function TrackerPanel(props: {
   const { threadRef } = props;
   const environmentId = threadRef.environmentId;
   const navigate = useNavigate();
+  const resolve = useMessages();
   const portfolio = useTrackerPortfolio(environmentId);
   const hubLinkedId = linkedWorkIdForThread(portfolio.value, threadRef.threadId);
   // The hub's link list refreshes on its own timer; hold a fresh link until it agrees.
@@ -358,6 +360,59 @@ export function TrackerPanel(props: {
   const shownId = linkedId ?? browsingId;
   const work = useTrackerWork(environmentId, shownId);
   const error = portfolio.error ?? work.error;
+  const currentWork = work.value && work.value.id === shownId ? work.value : null;
+  const orchestratedDomain =
+    currentWork !== null
+      ? (portfolio.value?.domains.find(
+          (entry) =>
+            entry.orchestratorRecord === currentWork.id &&
+            (entry.orchestration === "orchestrated" || entry.orchestration === undefined),
+        ) ?? null)
+      : null;
+
+  const workAgentActions =
+    work.value && work.value.id === shownId && props.onSendToConversation ? (
+      <AgentActions
+        key={work.value.id}
+        threadRef={threadRef}
+        work={work.value}
+        onSend={props.onSendToConversation}
+      />
+    ) : null;
+
+  const workActions =
+    work.value && work.value.id === shownId ? (
+      <>
+        {linkedId === null ? (
+          <LinkThisConversation
+            threadRef={threadRef}
+            work={work.value}
+            onLinked={() => {
+              setJustUnlinkedId(null);
+              setJustLinkedId(shownId);
+            }}
+          />
+        ) : work.value.thread?.threadId === threadRef.threadId ? (
+          <UnlinkThisConversation
+            threadRef={threadRef}
+            work={work.value}
+            onUnlinked={() => {
+              setJustLinkedId(null);
+              setJustUnlinkedId(linkedId);
+              setBrowsingId(null);
+            }}
+          />
+        ) : null}
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => void navigate({ to: "/tracker", search: { work: shownId } })}
+        >
+          <PanelTopOpenIcon />
+          <T>Open Tracker</T>
+        </Button>
+      </>
+    ) : null;
 
   return (
     <div className="scrollbar-gutter-both h-full min-h-0 overflow-y-auto">
@@ -392,56 +447,34 @@ export function TrackerPanel(props: {
                 </Button>
               </div>
             ) : null}
-            <TrackerWorkView
-              environmentId={environmentId}
-              work={work.value}
-              density="panel"
-              {...domainOf(portfolio.value, work.value.domain)}
-              agentActions={
-                // Shown on any record; each press checks that the record's own owner is
-                // this thread, so a browsed, released or moved record never receives one.
-                props.onSendToConversation ? (
-                  <AgentActions
-                    key={work.value.id}
-                    threadRef={threadRef}
-                    work={work.value}
-                    onSend={props.onSendToConversation}
-                  />
-                ) : null
-              }
-              actions={
-                <>
-                  {linkedId === null ? (
-                    <LinkThisConversation
-                      threadRef={threadRef}
-                      work={work.value}
-                      onLinked={() => {
-                        setJustUnlinkedId(null);
-                        setJustLinkedId(shownId);
-                      }}
-                    />
-                  ) : work.value.thread?.threadId === threadRef.threadId ? (
-                    <UnlinkThisConversation
-                      threadRef={threadRef}
-                      work={work.value}
-                      onUnlinked={() => {
-                        setJustLinkedId(null);
-                        setJustUnlinkedId(linkedId);
-                        setBrowsingId(null);
-                      }}
-                    />
-                  ) : null}
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => void navigate({ to: "/tracker", search: { work: shownId } })}
-                  >
-                    <PanelTopOpenIcon />
-                    <T>Open Tracker</T>
-                  </Button>
-                </>
-              }
-            />
+            {orchestratedDomain !== null ? (
+              <DomainPulsePanel
+                key={orchestratedDomain.id}
+                environmentId={environmentId}
+                threadId={threadRef.threadId}
+                domainId={orchestratedDomain.id}
+                domainLabel={orchestratedDomain.label}
+                domainColour={orchestratedDomain.colour}
+                hubUrl={work.value.hubUrl}
+                onSendToConversation={
+                  props.onSendToConversation !== undefined &&
+                  trackerActionRefusal(work.value, threadRef.threadId, resolve) === null
+                    ? props.onSendToConversation
+                    : undefined
+                }
+                agentActions={workAgentActions}
+                actions={workActions}
+              />
+            ) : (
+              <TrackerWorkView
+                environmentId={environmentId}
+                work={work.value}
+                density="panel"
+                {...domainOf(portfolio.value, work.value.domain)}
+                agentActions={workAgentActions}
+                actions={workActions}
+              />
+            )}
           </>
         ) : work.loading ? (
           <Skeleton className="h-64 w-full" />

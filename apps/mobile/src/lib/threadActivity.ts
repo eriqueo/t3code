@@ -52,6 +52,7 @@ import type {
   OrchestrationV2ExecutionNode,
   OrchestrationMessageContext,
   OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2Run,
   OrchestrationV2RunAttempt,
   OrchestrationV2RunStatus,
   OrchestrationV2TurnItem,
@@ -92,8 +93,10 @@ import * as DateTime from "effect/DateTime";
 import { msg } from "gt-react-native";
 import { m, type MessageResolver } from "../i18n/messages";
 import {
+  deriveSuppressedQuietRunIds,
   IDLE_COMPACTION_TITLES,
   IDLE_COMPACTING_LABELS,
+  isAutomatedTrackerWakeMessage,
 } from "@t3tools/client-runtime/user-message";
 
 export type PendingApproval = ThreadPendingApproval;
@@ -2475,6 +2478,8 @@ interface ThreadFeedBuild {
   readonly locale: string | undefined;
   readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt> | undefined;
   readonly nodes: ReadonlyArray<OrchestrationV2ExecutionNode> | undefined;
+  readonly quietRunIds: ReadonlySet<RunId>;
+  readonly suppressedQuietRunIds: ReadonlySet<RunId>;
   readonly foldedAnswerRunIdByMessageId: ReadonlyMap<string, RunId | null>;
   readonly delegatedChildrenByRun: ReadonlyMap<RunId, ReadonlySet<string>>;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
@@ -2533,6 +2538,7 @@ export function buildThreadFeed(
   visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
   options?: {
     readonly anchoredMessages?: ReadonlyArray<LocalThreadMessage>;
+    readonly runs?: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "quiet" | "status">>;
     readonly attempts?: ReadonlyArray<OrchestrationV2RunAttempt>;
     readonly nodes?: ReadonlyArray<OrchestrationV2ExecutionNode>;
     readonly cache?: ThreadFeedCache;
@@ -2579,6 +2585,11 @@ export function buildThreadFeed(
     }
   }
 
+  const { quietRunIds, suppressedQuietRunIds } = deriveSuppressedQuietRunIds(
+    options?.runs,
+    visibleTurnItems,
+  );
+
   const cache = options?.cache;
   const previous = cache?.feedBuild ?? null;
   let restartIndex = -1;
@@ -2588,6 +2599,8 @@ export function buildThreadFeed(
     previous.locale === locale &&
     previous.attempts === options?.attempts &&
     previous.nodes === options?.nodes &&
+    setsEqual(previous.quietRunIds, quietRunIds) &&
+    setsEqual(previous.suppressedQuietRunIds, suppressedQuietRunIds) &&
     mapsEqual(previous.foldedAnswerRunIdByMessageId, foldedAnswerRunIdByMessageId) &&
     setMapsEqual(previous.delegatedChildrenByRun, delegatedChildrenByRun)
   ) {
@@ -2622,6 +2635,15 @@ export function buildThreadFeed(
     const item = row.item;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
     if (item.type === "todo_list" || item.type === "checkpoint") continue;
+    if (item.runId !== null && suppressedQuietRunIds.has(item.runId)) continue;
+    if (item.type === "decision_digest" && item.digestStatus === "superseded") continue;
+    if (
+      item.type === "user_message" &&
+      (isAutomatedTrackerWakeMessage(item) ||
+        (item.creationSource === "server" && item.runId !== null && quietRunIds.has(item.runId)))
+    ) {
+      continue;
+    }
     if (
       item.type === "user_message" &&
       item.inputIntent === "queued_turn" &&
@@ -2807,6 +2829,8 @@ export function buildThreadFeed(
             locale,
             attempts: options?.attempts,
             nodes: options?.nodes,
+            quietRunIds,
+            suppressedQuietRunIds,
             foldedAnswerRunIdByMessageId,
             delegatedChildrenByRun,
             feed,

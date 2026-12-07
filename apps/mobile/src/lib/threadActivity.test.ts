@@ -2294,3 +2294,90 @@ it("caps live thought previews while preserving reasoning detail", () => {
   expect(JSON.parse(activity.getFullDetail()!).item).toMatchObject({ text });
   expect(activity.getCopyText()).toContain(text);
 });
+
+it("suppresses superseded digests, automated Sweep wakes, and quiet runs with cache invalidation", () => {
+  const quietRunId = RunId.make("run:quiet-mobile");
+  const at = "2026-06-20T00:00:01.000Z";
+  const wake: OrchestrationV2TurnItem = {
+    ...base("wake-1", at, 1),
+    runId: quietRunId,
+    type: "user_message",
+    messageId: MessageId.make("msg-wake-1"),
+    text: "Sweep infra. Read /etc/agent-harness/roles/orchestrator/protocol.md.",
+    inputIntent: "turn_start",
+    createdBy: "user",
+    creationSource: "server",
+    attachments: [],
+  };
+  const quietReply: OrchestrationV2TurnItem = {
+    ...base("reply-1", at, 2),
+    runId: quietRunId,
+    type: "assistant_message",
+    messageId: MessageId.make("msg-reply-1"),
+    text: "Routine sweep clean.",
+    streaming: false,
+  };
+  const supersededDigest: OrchestrationV2TurnItem = {
+    ...base("digest-old", at, 3),
+    runId: null,
+    type: "decision_digest",
+    status: "cancelled",
+    digestStatus: "superseded",
+    digest: {
+      groupKey: "domain-pulse:infra",
+      digestId: "old",
+      generation: 1,
+      title: "Infra pulse",
+      generatedAt: at,
+      decisions: [],
+      waits: [],
+      acknowledgedWaits: [],
+      activeProjects: [],
+      moved: [],
+      watching: [],
+    },
+    answers: [],
+    waitActions: [],
+    projectActions: [],
+  };
+  const humanPrompt: OrchestrationV2TurnItem = {
+    ...userMessage(),
+    text: "How is infra?",
+  };
+
+  const cache = createThreadFeedCache();
+  const rows = [
+    projected(wake, 0),
+    projected(quietReply, 1),
+    projected(supersededDigest, 2),
+    projected(humanPrompt, 3),
+  ];
+  const initial = buildThreadFeed(rows, {
+    runs: [{ id: quietRunId, quiet: true, status: "completed" }],
+    cache,
+  });
+  expect(initial.map((entry) => entry.id)).toEqual([humanPrompt.messageId]);
+
+  // Same rows, but the quiet run fails: cache must invalidate and reveal the assistant reply (never the Sweep prompt).
+  const failed = buildThreadFeed(rows, {
+    runs: [{ id: quietRunId, quiet: true, status: "failed" }],
+    cache,
+  });
+  expect(failed.map((entry) => entry.id)).toEqual([quietReply.messageId, humanPrompt.messageId]);
+
+  // Inherited fork rows from a quiet parent run whose prompt is outside the Sweep pattern stay hidden even with empty local runs.
+  const inheritedWake: OrchestrationV2TurnItem = {
+    ...wake,
+    id: TurnItemId.make("wake-inherited"),
+    messageId: MessageId.make("msg-wake-inherited"),
+    text: "Tickets: 2 open in infra.",
+  };
+  const inheritedRows = [
+    { ...projected(inheritedWake, 0), visibility: "inherited" as const, runQuiet: true },
+    { ...projected(quietReply, 1), visibility: "inherited" as const, runQuiet: true },
+    projected(humanPrompt, 2),
+  ];
+  expect(buildThreadFeed(inheritedRows, { runs: [] }).map((entry) => entry.id)).toEqual([
+    humanPrompt.messageId,
+  ]);
+});

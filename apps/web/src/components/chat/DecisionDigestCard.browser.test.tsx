@@ -118,7 +118,7 @@ const card = (overrides: Partial<DigestItem> = {}): DigestItem => ({
   ...overrides,
 });
 
-it("shows the digest at phone width and submits only the decisions that are ready", async () => {
+it("shows the digest at phone width without ambient sections and submits ready decisions", async () => {
   state.submitted = [];
   const size = { width: window.innerWidth, height: window.innerHeight };
   onTestFinished(() => page.viewport(size.width, size.height));
@@ -128,12 +128,17 @@ it("shows the digest at phone width and submits only the decisions that are read
   );
   await expect.element(screen.getByText("Needs you")).toBeVisible();
   await expect.element(screen.getByText("Blocking")).toBeVisible();
-  await expect.element(screen.getByRole("radio", { name: "Postgres (Recommended)" })).toBeChecked();
+  // Recommended option is highlighted, not pre-selected, so typing a free-text override works directly.
+  await expect
+    .element(screen.getByRole("radio", { name: "Postgres (Recommended)" }))
+    .not.toBeChecked();
   await expect
     .element(screen.getByRole("link", { name: "Answer on the hub" }))
     .toHaveAttribute("href", "https://hub.example/cards/c3");
   await expect.element(screen.getByRole("link", { name: "Alpha" }).first()).toBeVisible();
-  await expect.element(screen.getByText("Watching: PR 12 checks")).toBeVisible();
+  // Ambient status lives in the Tracker sidebar, not chat digest cards.
+  await expect.element(screen.getByText("Watching: PR 12 checks")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Alpha merged the schema")).not.toBeInTheDocument();
   const section = screen.container.querySelector("section")!;
   expect(section.scrollWidth).toBeLessThanOrEqual(section.clientWidth);
 
@@ -186,7 +191,7 @@ const withActions = (digest: Partial<Digest>, overrides: Partial<DigestItem> = {
   return card({ ...overrides, digest: { ...base.digest, ...digest } });
 };
 
-it("acts on waits and project rows with the decisions under one submit", async () => {
+it("acts on decisions and Eric waits under one submit", async () => {
   state.submitted = [];
   const phone = document.createElement("div");
   phone.style.width = "360px";
@@ -206,16 +211,17 @@ it("acts on waits and project rows with the decisions under one submit", async (
   expect(time.textContent).toMatch(/^Dec \d{1,2}, \d{1,2}:\d{2}\s[AP]M$/);
   await expect.element(screen.getByText("W1")).toBeVisible();
   await expect.element(screen.getByText("W2")).toBeVisible();
-  // External waits stay collapsed outside Needs you until expanded.
+  // External waits and active projects stay out of chat cards (they live in the sidebar).
   await expect.element(screen.getByText("Supplier quote")).not.toBeInTheDocument();
-  await screen.getByRole("button", { name: /Waiting on others \(1\)/ }).click();
-  await expect.element(screen.getByText("Supplier quote")).toBeVisible();
+  await expect.element(screen.getByText("Needs D1")).not.toBeInTheDocument();
   expect(screen.container.querySelectorAll("[data-wait-key]")).toHaveLength(2);
   // Nothing is chosen for a wait until Eric picks; Later is gone, Acknowledge is present.
   await expect.element(screen.getByRole("radio", { name: "Accept" }).first()).not.toBeChecked();
   await expect.element(screen.getByRole("radio", { name: "Acknowledge" }).first()).toBeVisible();
   await expect.element(screen.getByRole("radio", { name: "Later" })).not.toBeInTheDocument();
-  // D1's recommended option is ready already.
+  // Nothing is pre-selected; select Postgres, Accept on W1, Reply on W2.
+  await expect.element(screen.getByRole("button", { name: "Submit", exact: true })).toBeDisabled();
+  await screen.getByRole("radio", { name: "Postgres (Recommended)" }).click();
   await expect.element(screen.getByRole("button", { name: "Submit 1 answer" })).toBeVisible();
 
   await screen.getByRole("radio", { name: "Accept" }).first().click();
@@ -223,24 +229,10 @@ it("acts on waits and project rows with the decisions under one submit", async (
   // A reply with no text is not ready.
   await expect.element(screen.getByRole("button", { name: "Submit 2 items" })).toBeVisible();
   await screen.getByPlaceholder("Your reply").fill("Not until Monday");
-
-  // Active projects starts collapsed; expanding reveals rows and drawers.
-  await expect.element(screen.getByText("Needs D1")).not.toBeInTheDocument();
-  await screen.getByRole("button", { name: /Active projects \(2\)/ }).click();
-  // Clicking the row opens its drawer; the chevron opens another.
-  await screen.getByText("Needs D1").click();
-  await screen.getByRole("button", { name: "Close", exact: true }).click();
-  await expect.element(screen.getByText("Close staged")).toBeVisible();
-  await screen
-    .getByRole("button", { name: "Act on Closeout automation for orchestrator wakeups" })
-    .click();
-  expect(screen.container.querySelectorAll("[data-project-drawer]")).toHaveLength(2);
-  await screen.getByPlaceholder("Note for the project").fill("Rebase first");
-  await expect.element(screen.getByText("Steer staged")).toBeVisible();
   const section = screen.container.querySelector("section")!;
   expect(section.scrollWidth).toBeLessThanOrEqual(section.clientWidth);
 
-  await screen.getByRole("button", { name: "Submit 5 items" }).click();
+  await screen.getByRole("button", { name: "Submit 3 items" }).click();
   expect(state.submitted).toEqual([
     {
       environmentId,
@@ -252,54 +244,51 @@ it("acts on waits and project rows with the decisions under one submit", async (
           { key: "wait:alpha/p2", action: "done" },
           { key: "wait:beta/wait", action: "reply", comment: "Not until Monday" },
         ],
-        projectActions: [
-          { project: "alpha", action: "close" },
-          { project: "closeout", action: "steer", comment: "Rebase first" },
-        ],
+        projectActions: [],
       },
     },
   ]);
 });
 
-it("submits a staged project alone and clears a staged one", async () => {
+it("submits a free-text override directly on a choice card with a recommendation without touching radios", async () => {
   state.submitted = [];
   await using screen = await render(
-    <DecisionDigestCard
-      environmentId={environmentId}
-      item={withActions({ decisions: [], waits: [], activeProjects: projects })}
-    />,
+    <DecisionDigestCard environmentId={environmentId} item={card()} />,
   );
-  await expect.element(screen.getByText("Nothing waiting on you")).toBeVisible();
-  // No footer until something is staged.
-  await expect.element(screen.getByRole("button", { name: /^Submit/ })).not.toBeInTheDocument();
-  await screen.getByRole("button", { name: /Active projects \(2\)/ }).click();
-  await screen.getByText("Needs D1").click();
-  await screen.getByRole("button", { name: "Park" }).click();
-  await expect.element(screen.getByText("Park staged")).toBeVisible();
-  await screen.getByRole("button", { name: "Clear" }).click();
-  await expect.element(screen.getByText("Park staged")).not.toBeInTheDocument();
-  // Clicking the row again closes its drawer.
-  await screen.getByText("Needs D1").click();
-  expect(screen.container.querySelectorAll("[data-project-drawer]")).toHaveLength(0);
-
-  await screen.getByText("Shipping the tracker fix").click();
-  await screen.getByRole("button", { name: "Park" }).click();
-  await screen.getByRole("button", { name: "Submit 1 item" }).click();
+  // Type "all" directly and submit — must NOT attach the recommended optionId.
+  await expect.element(screen.getByRole("button", { name: "Submit", exact: true })).toBeDisabled();
+  await screen.getByRole("textbox", { name: "Comment (optional)" }).first().fill("all");
+  await screen.getByRole("button", { name: "Submit 1 answer" }).click();
   expect(state.submitted).toEqual([
     {
       environmentId,
       input: {
         threadId: "thread:orchestrator",
         itemId: "turn-item:decision-digest:one",
-        answers: [],
+        answers: [{ key: "alpha/c1", comment: "all" }],
         waitActions: [],
-        projectActions: [{ project: "closeout", action: "park" }],
+        projectActions: [],
       },
     },
   ]);
 });
 
-it("shows submitted wait and project actions read-only", async () => {
+it("renders nothing for an empty ambient-only digest", async () => {
+  await using screen = await render(
+    <DecisionDigestCard
+      environmentId={environmentId}
+      item={withActions({
+        decisions: [],
+        waits: [{ text: "External vendor", on: "external" }],
+        acknowledgedWaits: [],
+        activeProjects: projects,
+      })}
+    />,
+  );
+  expect(screen.container.innerHTML).toBe("");
+});
+
+it("shows submitted wait actions read-only", async () => {
   await using screen = await render(
     <DecisionDigestCard
       environmentId={environmentId}
@@ -314,33 +303,17 @@ it("shows submitted wait and project actions read-only", async () => {
               submittedAt: "2026-12-05T08:05:00Z",
             },
           ],
-          projectActions: [
-            {
-              project: "alpha",
-              action: "close",
-              actionId: "ddp-1",
-              submittedAt: "2026-12-05T08:05:00Z",
-            },
-          ],
         },
       )}
     />,
   );
   await expect.element(screen.getByText("Sent: Accept")).toBeVisible();
-  await screen.getByRole("button", { name: /Active projects \(2\)/ }).click();
-  await expect.element(screen.getByText("Sent: Close")).toBeVisible();
-  // Only the open wait offers choices, and the acted project has no drawer.
   expect(screen.getByRole("radio", { name: "Accept" }).all()).toHaveLength(1);
-  await expect
-    .element(screen.getByRole("button", { name: "Act on Alpha" }))
-    .not.toBeInTheDocument();
-  await screen.getByText("Needs D1").click();
-  expect(screen.container.querySelectorAll("[data-project-drawer]")).toHaveLength(0);
   await screen.getByRole("radio", { name: "Accept" }).click();
   await expect.element(screen.getByRole("button", { name: "Submit all" })).toBeEnabled();
 });
 
-it("shows submitted answers read-only and a superseded card as one line", async () => {
+it("shows submitted answers read-only and suppresses superseded tombstones completely", async () => {
   const answered = card({
     answers: [
       {
@@ -367,10 +340,7 @@ it("shows submitted answers read-only and a superseded card as one line", async 
       item={card({ digestStatus: "superseded", status: "cancelled" })}
     />,
   );
-  await expect
-    .element(screen.getByText("Build — morning · replaced by a newer digest"))
-    .toBeVisible();
-  expect(screen.container.querySelectorAll("button, input, textarea")).toHaveLength(0);
+  expect(screen.container.innerHTML).toBe("");
 });
 
 it("replaces no-op Later with real Acknowledge and drops agent/external waits from Needs you", async () => {
@@ -404,13 +374,8 @@ it("replaces no-op Later with real Acknowledge and drops agent/external waits fr
     />,
   );
   await expect.element(screen.getByText("Needs you")).toBeVisible();
-  // Agent waits are completely absent from the human pulse surface.
   await expect.element(screen.getByText(/hwc-train/)).not.toBeInTheDocument();
-  // External waits are collapsed outside Needs you with due-soon summary.
-  await expect
-    .element(screen.getByRole("button", { name: /Waiting on others \(1 · 1 due soon\)/ }))
-    .toBeVisible();
-  // Acknowledge enables Submit and sends a real acknowledge action.
+  await expect.element(screen.getByText("Vendor approval")).not.toBeInTheDocument();
   await expect.element(screen.getByRole("button", { name: "Submit", exact: true })).toBeDisabled();
   await screen.getByRole("radio", { name: "Acknowledge" }).click();
   await screen.getByRole("button", { name: "Submit all" }).click();
@@ -446,12 +411,10 @@ it("gates Needs you strictly and allows Unacknowledge on a shelf-only card", asy
       })}
     />,
   );
-  // Agent-only waits never trigger Needs you.
   await expect.element(screen.getByText("Nothing waiting on you")).toBeVisible();
   await expect.element(screen.getByText("Agent merge conflict")).not.toBeInTheDocument();
   await expect.element(screen.getByRole("button", { name: /^Submit/ })).not.toBeInTheDocument();
 
-  // Expand acknowledged shelf, stage Unacknowledge, and submit.
   await screen.getByRole("button", { name: /1 acknowledged until due or worse/ }).click();
   await expect.element(screen.getByText("Review the deck")).toBeVisible();
   await screen.getByRole("button", { name: "Unacknowledge" }).click();

@@ -67,6 +67,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Starting an agent moves ownership too, and runs a provider on a host.
   [WS_METHODS.trackerStartAgent]: AuthOrchestrationOperateScope,
   [WS_METHODS.trackerAnswerCard]: AuthOrchestrationOperateScope,
+  [WS_METHODS.trackerAnswerDomainCard]: AuthOrchestrationOperateScope,
+  [WS_METHODS.trackerAckDomainWait]: AuthOrchestrationOperateScope,
   [WS_METHODS.trackerDoneDeciding]: AuthOrchestrationOperateScope,
   // A snooze or cancel decides when, or whether, an agent is woken.
   [WS_METHODS.trackerUpdateWatch]: AuthOrchestrationOperateScope,

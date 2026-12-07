@@ -369,3 +369,59 @@ it("submits the named option and the choices Eric saw", async () => {
     },
   });
 });
+
+it("submits a free-text custom answer on an option card without selecting an option", async () => {
+  command.mockClear();
+  await using screen = await render(
+    <TrackerWorkView
+      environmentId={EnvironmentId.make("local")}
+      work={{
+        ...baseWork,
+        cards: [
+          {
+            id: "targets",
+            kind: "decision",
+            title: "Choose rollout targets",
+            ask: "Which hosts should receive the update?",
+            status: "open",
+            phase: "",
+            context: "",
+            plan: "",
+            risk: "",
+            recommend: "",
+            decidedAt: null,
+            comments: [],
+            answerable: true,
+            options: [
+              { label: "Workstation only", value: "work" },
+              { label: "Laptop only", value: "laptop" },
+            ],
+            optionsHash: "targets-v1",
+          },
+        ],
+      }}
+      density="page"
+      domainColour={null}
+      domainLabel={null}
+    />,
+  );
+
+  await screen.getByRole("textbox", { name: "Comment on Choose rollout targets" }).fill("all");
+  await screen.getByRole("button", { name: "Send Custom Answer" }).click();
+  expect(command).toHaveBeenCalledExactlyOnceWith({
+    environmentId: "local",
+    input: {
+      workId: "work-1",
+      card: {
+        id: "targets",
+        status: "open",
+        title: "Choose rollout targets",
+        ask: "Which hosts should receive the update?",
+        comments: 0,
+        optionsHash: "targets-v1",
+      },
+      status: "answered",
+      comment: "all",
+    },
+  });
+});

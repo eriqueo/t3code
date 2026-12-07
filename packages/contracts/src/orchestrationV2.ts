@@ -2408,6 +2408,10 @@ export const OrchestrationV2ProjectedTurnItem = Schema.Struct({
   sourceThreadId: ThreadId,
   sourceItemId: TurnItemId,
   item: OrchestrationV2TurnItem,
+  /** Inherited from a quiet source run (e.g. across thread forks whose local runs omit parent runs). */
+  runQuiet: Schema.optional(Schema.Boolean),
+  /** True when the inherited quiet source run ended in `failed`, so its items remain visible. */
+  runFailed: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2ProjectedTurnItem = typeof OrchestrationV2ProjectedTurnItem.Type;
 

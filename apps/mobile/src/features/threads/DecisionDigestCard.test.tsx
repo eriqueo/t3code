@@ -247,3 +247,50 @@ it("submits Acknowledge on open waits and Unacknowledge on a shelf-only card", a
     },
   });
 });
+
+it("submits a free-text override on a choice decision without selecting an option", async () => {
+  test.submit.mockReset().mockResolvedValue({ _tag: "Success", value: { sequence: 1 } });
+  const choiceOnly: typeof item = {
+    ...item,
+    digest: {
+      ...item.digest,
+      decisions: [
+        {
+          ...item.digest.decisions[0]!,
+          options: [
+            { id: "ship", label: "Ship Parser" },
+            { id: "hold", label: "Hold Release" },
+          ],
+        },
+      ],
+      waits: [],
+    },
+  };
+  using screen = renderCard(false, choiceOnly);
+  const { container } = screen;
+  const noteInput = container.querySelector<HTMLTextAreaElement>(
+    'textarea[aria-label="Comment (optional)"]',
+  )!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+      noteInput,
+      "all",
+    );
+    noteInput.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const submit = [...container.querySelectorAll("button")].find(
+    (button) => button.textContent === "Submit",
+  )!;
+  expect(submit.disabled).toBe(false);
+  await act(async () => submit.click());
+  expect(test.submit).toHaveBeenCalledExactlyOnceWith({
+    environmentId,
+    input: {
+      threadId: item.threadId,
+      itemId: item.id,
+      answers: [{ key: choiceOnly.digest.decisions[0]!.key, comment: "all" }],
+      waitActions: [],
+      projectActions: [],
+    },
+  });
+});

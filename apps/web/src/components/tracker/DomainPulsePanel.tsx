@@ -1,0 +1,1091 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  ThreadId,
+  type EnvironmentId,
+  type TrackerDomainPulse,
+  type TrackerDomainPulseActiveProject,
+  type TrackerDomainPulseCounts,
+  type TrackerDomainPulseDecision,
+  type TrackerDomainPulseWait,
+} from "@t3tools/contracts";
+import { T, useGT, Var } from "gt-react";
+import {
+  ArrowUpRightIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  ClockIcon,
+  SlidersHorizontalIcon,
+} from "lucide-react";
+import { type ReactNode, useState } from "react";
+
+import { cn, randomUUID } from "~/lib/utils";
+import { serverEnvironment } from "~/state/server";
+import { errorText, useTrackerDomainPulse } from "~/state/tracker";
+import { useAtomCommand } from "~/state/use-atom-command";
+import { formatMonthDayTime } from "../../timestampFormat";
+
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { Skeleton } from "../ui/skeleton";
+import { Textarea } from "../ui/textarea";
+import { toastManager } from "../ui/toast";
+import { TrackerHubNotice } from "./TrackerPanel";
+import { UnifiedDecisionCard, type UnifiedImmediateSubmission } from "./UnifiedDecisionCard";
+import { UnifiedProjectTitle } from "./UnifiedProjectTitle";
+
+type ActiveProjectState = TrackerDomainPulseActiveProject["state"];
+type ProjectActionKind = "steer" | "close" | "park";
+type WaitConverseKind = "done" | "reply";
+
+const MOVED_CAP = 8;
+
+function isActionablePulseWait(
+  wait: TrackerDomainPulseWait,
+): wait is TrackerDomainPulseWait & { readonly key: string; readonly project: string } {
+  return (
+    wait.key !== undefined &&
+    wait.key.trim() !== "" &&
+    wait.project !== undefined &&
+    wait.project.trim() !== ""
+  );
+}
+
+function resolveCounts(pulse: TrackerDomainPulse): TrackerDomainPulseCounts {
+  if (pulse.counts !== undefined) return pulse.counts;
+  const projects = pulse.digest.activeProjects;
+  const count = (state: ActiveProjectState) =>
+    projects.filter((project) => project.state === state).length;
+  return {
+    active: projects.length,
+    running: count("running"),
+    waitingOnEric: count("waiting-on-eric"),
+    blocked: count("blocked"),
+    prWatch: count("pr-watch"),
+    hold: count("hold"),
+    idle: count("idle"),
+  };
+}
+
+function projectStateBadgeVariant(
+  state: ActiveProjectState,
+): "info" | "warning" | "error" | "outline" | "secondary" {
+  switch (state) {
+    case "running":
+      return "info";
+    case "waiting-on-eric":
+      return "warning";
+    case "blocked":
+      return "error";
+    case "pr-watch":
+      return "secondary";
+    case "hold":
+    case "idle":
+      return "outline";
+  }
+}
+
+function projectStateLabel(state: ActiveProjectState, gt: ReturnType<typeof useGT>): string {
+  switch (state) {
+    case "running":
+      return gt("Running");
+    case "waiting-on-eric":
+      return gt("Waiting on you");
+    case "blocked":
+      return gt("Blocked");
+    case "pr-watch":
+      return gt("PR watch");
+    case "hold":
+      return gt("Hold");
+    case "idle":
+      return gt("Idle");
+  }
+}
+
+function CollapsibleTier(props: {
+  readonly tierId: string;
+  readonly title: string;
+  readonly count?: number | undefined;
+  readonly countTone?: "warning" | "muted" | undefined;
+  readonly defaultOpen: boolean;
+  readonly children: ReactNode;
+}) {
+  const [open, setOpen] = useState(props.defaultOpen);
+  return (
+    <section className="flex min-w-0 flex-col gap-2" data-pulse-tier={props.tierId}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+        className="flex w-full items-center justify-between gap-2 border-border border-b pb-1 text-left transition-colors hover:text-foreground"
+      >
+        <span className="flex min-w-0 items-center gap-1.5">
+          <ChevronDownIcon
+            aria-hidden
+            className={cn(
+              "size-3.5 shrink-0 text-muted-foreground transition-transform",
+              !open && "-rotate-90",
+            )}
+          />
+          <span className="font-serif text-base text-foreground">{props.title}</span>
+        </span>
+        {props.count !== undefined ? (
+          <span
+            className={cn(
+              "font-mono text-xs tabular-nums",
+              props.countTone === "warning" && props.count > 0
+                ? "text-warning-foreground"
+                : "text-muted-foreground",
+            )}
+          >
+            {props.count}
+          </span>
+        ) : null}
+      </button>
+      {open ? props.children : null}
+    </section>
+  );
+}
+
+function keyedByText<A>(
+  items: ReadonlyArray<A>,
+  text: (item: A) => string,
+): ReadonlyArray<readonly [string, A]> {
+  const seen = new Map<string, number>();
+  return items.map((item) => {
+    const value = text(item);
+    const count = seen.get(value) ?? 0;
+    seen.set(value, count + 1);
+    return [`${count}:${value}`, item] as const;
+  });
+}
+
+function buildSidebarDigestMessage(
+  pulse: TrackerDomainPulse,
+  payload: {
+    readonly waitActions?: ReadonlyArray<Record<string, unknown>>;
+    readonly projectActions?: ReadonlyArray<Record<string, unknown>>;
+  },
+): string {
+  const json = JSON.stringify({
+    groupKey: pulse.digest.groupKey,
+    digestId: pulse.cursor?.lastDigestId ?? `${pulse.domain}-sidebar`,
+    generation: pulse.cursor?.generation ?? 0,
+    answers: [],
+    ...(payload.waitActions && payload.waitActions.length > 0
+      ? { waitActions: payload.waitActions }
+      : {}),
+    ...(payload.projectActions && payload.projectActions.length > 0
+      ? { projectActions: payload.projectActions }
+      : {}),
+    remaining: pulse.digest.decisions.length,
+  });
+  return `[Decision digest submitted] ${pulse.digest.title}\n\`\`\`json\n${json}\n\`\`\``;
+}
+
+function PulseWaitRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly wait: TrackerDomainPulseWait & { readonly key: string; readonly project: string };
+  readonly busy: boolean;
+  readonly canAck: boolean;
+  readonly canSendToConversation: boolean;
+  readonly sentLabel: string | null;
+  readonly onAcknowledge: () => Promise<void>;
+  readonly onSendWaitAction: (action: WaitConverseKind, comment: string) => Promise<void>;
+}) {
+  const { wait } = props;
+  const gt = useGT();
+  const [mode, setMode] = useState<WaitConverseKind | null>(null);
+  const [comment, setComment] = useState("");
+  const [sending, setSending] = useState(false);
+
+  const submitConverse = async () => {
+    if (mode === null) return;
+    if (mode === "reply" && comment.trim() === "") return;
+    setSending(true);
+    try {
+      await props.onSendWaitAction(mode, comment.trim());
+      setMode(null);
+      setComment("");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <li
+      data-pulse-wait-key={wait.key}
+      className="flex min-w-0 flex-col gap-2 rounded-lg border border-border/60 bg-card p-3"
+    >
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
+        <span className="min-w-0 text-sm font-medium wrap-anywhere text-foreground">
+          {wait.text}
+        </span>
+        {wait.due !== undefined ? (
+          <Badge variant={wait.severity === "red" ? "error" : "warning"} size="sm">
+            {gt("Due {date}", { date: wait.due })}
+          </Badge>
+        ) : null}
+        {wait.projectTitle !== undefined ? (
+          <span className="text-xs text-muted-foreground">
+            <UnifiedProjectTitle
+              environmentId={props.environmentId}
+              title={wait.projectTitle}
+              link={wait.link}
+            />
+          </span>
+        ) : null}
+      </div>
+
+      {props.sentLabel !== null ? (
+        <p className="flex items-center gap-1.5 text-xs text-success-foreground">
+          <CheckIcon className="size-3.5 shrink-0" aria-hidden />
+          <span>{props.sentLabel}</span>
+        </p>
+      ) : null}
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          disabled={props.busy || sending || !props.canAck}
+          onClick={() => void props.onAcknowledge()}
+        >
+          <ClockIcon aria-hidden />
+          <T>Acknowledge</T>
+        </Button>
+        {props.canSendToConversation ? (
+          <>
+            <Button
+              type="button"
+              size="xs"
+              variant={mode === "done" ? "default" : "outline"}
+              disabled={props.busy || sending}
+              onClick={() => setMode((current) => (current === "done" ? null : "done"))}
+            >
+              <T>Accept</T>
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant={mode === "reply" ? "default" : "outline"}
+              disabled={props.busy || sending}
+              onClick={() => setMode((current) => (current === "reply" ? null : "reply"))}
+            >
+              <T>Reply</T>
+            </Button>
+          </>
+        ) : null}
+      </div>
+
+      {mode !== null ? (
+        <div className="flex flex-col gap-2">
+          <Textarea
+            size="sm"
+            rows={2}
+            value={comment}
+            disabled={sending}
+            placeholder={mode === "reply" ? gt("Your reply") : gt("Comment (optional)")}
+            aria-label={mode === "reply" ? gt("Your reply") : gt("Comment (optional)")}
+            onChange={(event) => setComment(event.currentTarget.value)}
+          />
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="xs"
+              disabled={sending || (mode === "reply" && comment.trim() === "")}
+              onClick={() => void submitConverse()}
+            >
+              {sending ? (
+                <T>Sending…</T>
+              ) : mode === "reply" ? (
+                <T>Send Reply</T>
+              ) : (
+                <T>Send Accept</T>
+              )}
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              disabled={sending}
+              onClick={() => {
+                setMode(null);
+                setComment("");
+              }}
+            >
+              <T>Cancel</T>
+            </Button>
+          </div>
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+function PulseActiveProjectRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly project: TrackerDomainPulseActiveProject;
+  readonly canSendToConversation: boolean;
+  readonly sentLabel: string | null;
+  readonly onSendProjectAction: (action: ProjectActionKind, comment: string) => Promise<void>;
+}) {
+  const { project } = props;
+  const gt = useGT();
+  const [expanded, setExpanded] = useState(false);
+  const [action, setAction] = useState<ProjectActionKind | null>(null);
+  const [comment, setComment] = useState("");
+  const [sending, setSending] = useState(false);
+
+  const submit = async () => {
+    if (action === null) return;
+    if (action === "steer" && comment.trim() === "") return;
+    setSending(true);
+    try {
+      await props.onSendProjectAction(action, comment.trim());
+      setExpanded(false);
+      setAction(null);
+      setComment("");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <li
+      data-pulse-project={project.project}
+      className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-border/50 px-3 py-2"
+    >
+      <div className="flex min-w-0 items-start justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="font-medium text-sm text-foreground">
+            <UnifiedProjectTitle
+              environmentId={props.environmentId}
+              title={project.title}
+              link={project.link}
+            />
+          </span>
+          <Badge variant={projectStateBadgeVariant(project.state)} size="sm">
+            {projectStateLabel(project.state, gt)}
+          </Badge>
+          {project.watches > 0 ? (
+            <span className="font-mono text-muted-foreground text-xs tabular-nums">
+              {gt("{count, plural, one {# watch} other {# watches}}", { count: project.watches })}
+            </span>
+          ) : null}
+        </div>
+        {props.canSendToConversation ? (
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            aria-expanded={expanded}
+            aria-label={gt("Actions for {title}", { title: project.title })}
+            onClick={() => setExpanded((current) => !current)}
+          >
+            <SlidersHorizontalIcon aria-hidden />
+          </Button>
+        ) : null}
+      </div>
+
+      {project.summary ? (
+        <p className="text-muted-foreground text-xs leading-relaxed wrap-anywhere">
+          {project.summary}
+        </p>
+      ) : null}
+
+      {props.sentLabel !== null ? (
+        <p className="flex items-center gap-1.5 text-xs text-success-foreground">
+          <CheckIcon className="size-3.5 shrink-0" aria-hidden />
+          <span>{props.sentLabel}</span>
+        </p>
+      ) : null}
+
+      {expanded && props.canSendToConversation ? (
+        <div className="flex flex-col gap-2 pt-1">
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                ["steer", gt("Steer")],
+                ["close", gt("Close")],
+                ["park", gt("Park")],
+              ] as const
+            ).map(([kind, label]) => (
+              <Button
+                key={kind}
+                type="button"
+                size="xs"
+                variant={action === kind ? "default" : "outline"}
+                disabled={sending}
+                onClick={() => setAction((current) => (current === kind ? null : kind))}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+          {action !== null ? (
+            <div className="flex flex-col gap-2">
+              <Textarea
+                size="sm"
+                rows={2}
+                value={comment}
+                disabled={sending}
+                placeholder={
+                  action === "steer" ? gt("Instruction for this project") : gt("Note (optional)")
+                }
+                aria-label={
+                  action === "steer"
+                    ? gt("Instruction for {title}", { title: project.title })
+                    : gt("Note for {title}", { title: project.title })
+                }
+                onChange={(event) => setComment(event.currentTarget.value)}
+              />
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="xs"
+                  disabled={sending || (action === "steer" && comment.trim() === "")}
+                  onClick={() => void submit()}
+                >
+                  {sending ? (
+                    <T>Sending…</T>
+                  ) : action === "steer" ? (
+                    <T>Send Steer</T>
+                  ) : action === "close" ? (
+                    <T>Send Close</T>
+                  ) : (
+                    <T>Send Park</T>
+                  )}
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  disabled={sending}
+                  onClick={() => {
+                    setAction(null);
+                    setComment("");
+                  }}
+                >
+                  <T>Cancel</T>
+                </Button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+function waitReceiptKey(wait: TrackerDomainPulseWait & { readonly key: string }): string {
+  return `${wait.key}\n${wait.text}\n${wait.due ?? ""}\n${wait.severity ?? ""}`;
+}
+
+/**
+ * Live domain status and pending-decision surface for standing orchestrator threads,
+ * organized into four collapsible tiers in the T3 Tracker right sidebar.
+ */
+export function DomainPulsePanel(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: string;
+  readonly domainId: string;
+  readonly domainLabel: string;
+  readonly domainColour: string | null;
+  readonly hubUrl: string;
+  /** Defined only when this thread is the orchestrator record's own linked conversation. */
+  readonly onSendToConversation: ((text: string) => Promise<void>) | undefined;
+  readonly agentActions?: ReactNode;
+  readonly actions?: ReactNode;
+}) {
+  const gt = useGT();
+  const polled = useTrackerDomainPulse(props.environmentId, props.domainId);
+  const answerCard = useAtomCommand(serverEnvironment.trackerAnswerDomainCard, {
+    reportFailure: false,
+  });
+  const canAnswerCard = useAtomValue(
+    serverEnvironment.trackerAnswerDomainCard.permissionAtom(props.environmentId),
+  );
+  const ackWait = useAtomCommand(serverEnvironment.trackerAckDomainWait, {
+    reportFailure: false,
+  });
+  const canAckWait = useAtomValue(
+    serverEnvironment.trackerAckDomainWait.permissionAtom(props.environmentId),
+  );
+  const checkThreadOwner = useAtomCommand(serverEnvironment.trackerThreadOwner, {
+    reportFailure: false,
+  });
+
+  // Hold the freshest write response until the 5-second poll catches up.
+  const [freshPulse, setFreshPulse] = useState<TrackerDomainPulse | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [showAllMoved, setShowAllMoved] = useState(false);
+  const [sentWaits, setSentWaits] = useState<Readonly<Record<string, string>>>({});
+  const [sentProjects, setSentProjects] = useState<Readonly<Record<string, string>>>({});
+
+  const pulse =
+    freshPulse !== null &&
+    freshPulse.domain === props.domainId &&
+    (polled.value === null || freshPulse.fetchedAt >= polled.value.fetchedAt)
+      ? freshPulse
+      : polled.value;
+
+  if (pulse === null) {
+    return (
+      <div className="flex flex-col gap-4" data-domain-pulse={props.domainId}>
+        {polled.error ? <TrackerHubNotice error={polled.error} stale={false} /> : null}
+        {polled.loading ? <Skeleton className="h-64 w-full" /> : null}
+        {props.agentActions}
+        {props.actions ? <div className="flex flex-wrap gap-2">{props.actions}</div> : null}
+      </div>
+    );
+  }
+
+  const { digest } = pulse;
+  const counts = resolveCounts(pulse);
+  const ericWaits = digest.waits.filter((wait) => wait.on === "eric");
+  const actionableEricWaits = ericWaits.filter(isActionablePulseWait);
+  const noticeEricWaits = ericWaits.filter((wait) => !isActionablePulseWait(wait));
+  const externalWaits = digest.waits.filter((wait) => wait.on !== "eric");
+  const acknowledgedWaits = digest.acknowledgedWaits;
+  const visibleMoved = showAllMoved ? digest.moved : digest.moved.slice(0, MOVED_CAP);
+  const hiddenMoved = Math.max(0, digest.moved.length - visibleMoved.length);
+  const targetMatchesThisThread =
+    pulse.target !== null &&
+    pulse.target.threadId === props.threadId &&
+    pulse.target.host === pulse.host;
+  const canSendToConversation = props.onSendToConversation !== undefined && targetMatchesThisThread;
+  const domainHubUrl = `${(pulse.hubUrl || props.hubUrl).replace(/\/$/, "")}/?domain=${encodeURIComponent(props.domainId)}`;
+
+  const needsCount = digest.decisions.length + ericWaits.length;
+  const tier3Count = externalWaits.length + digest.watching.length + pulse.held.length;
+  const tier4Count = digest.moved.length + acknowledgedWaits.length;
+
+  const handleAnswerDecision = async (
+    decision: TrackerDomainPulseDecision,
+    submission: UnifiedImmediateSubmission,
+  ): Promise<boolean> => {
+    setBusyKey(decision.key);
+    const result = await answerCard({
+      environmentId: props.environmentId,
+      input: {
+        domain: props.domainId,
+        workId: decision.project,
+        cardId: decision.cardId,
+        expectedVersion: decision.version,
+        ...(pulse.cardHashes?.[decision.key] === undefined
+          ? {}
+          : { expectedFingerprint: pulse.cardHashes[decision.key] }),
+        expectedTitle: decision.title,
+        expectedQuestion: decision.question,
+        expectedKind: decision.kind,
+        ...(submission.option === undefined ? {} : { option: submission.option }),
+        ...(submission.status === undefined ? {} : { status: submission.status }),
+        comment: submission.comment,
+        autoHandoff: decision.project === pulse.orchestrator,
+      },
+    });
+    setBusyKey(null);
+    if (result._tag === "Success") {
+      setFreshPulse(result.value);
+      toastManager.add({
+        type: "success",
+        title: gt("Saved answer for {title}", { title: decision.title }),
+      });
+      return true;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      toastManager.add({
+        type: "error",
+        title: gt("Could not save your answer"),
+        description: errorText(squashAtomCommandFailure(result)),
+      });
+    }
+    return false;
+  };
+
+  const handleAckWait = async (
+    wait: TrackerDomainPulseWait & { readonly key: string; readonly project: string },
+    action: "acknowledge" | "unacknowledge",
+  ) => {
+    setBusyKey(wait.key);
+    const result = await ackWait({
+      environmentId: props.environmentId,
+      input: {
+        domain: props.domainId,
+        project: wait.project,
+        key: wait.key,
+        action,
+        ...(action === "acknowledge" ? { text: wait.text } : {}),
+        ...(action === "unacknowledge" && wait.acknowledgedUntil !== undefined
+          ? { acknowledgedUntil: wait.acknowledgedUntil }
+          : {}),
+      },
+    });
+    setBusyKey(null);
+    if (result._tag === "Success") {
+      setFreshPulse(result.value);
+      toastManager.add({
+        type: "success",
+        title: action === "acknowledge" ? gt("Acknowledged wait") : gt("Unacknowledged wait"),
+      });
+    } else if (!isAtomCommandInterrupted(result)) {
+      toastManager.add({
+        type: "error",
+        title:
+          action === "acknowledge"
+            ? gt("Could not acknowledge wait")
+            : gt("Could not unacknowledge wait"),
+        description: errorText(squashAtomCommandFailure(result)),
+      });
+    }
+  };
+
+  const verifyLiveOrchestratorOwner = async (): Promise<boolean> => {
+    if (!targetMatchesThisThread || pulse.orchestrator === null) return false;
+    const result = await checkThreadOwner({
+      environmentId: props.environmentId,
+      input: { threadId: ThreadId.make(props.threadId) },
+    });
+    if (result._tag !== "Success") return false;
+    return result.value.workId === pulse.orchestrator;
+  };
+
+  const handleSendWaitAction = async (
+    wait: TrackerDomainPulseWait & { readonly key: string; readonly project: string },
+    action: WaitConverseKind,
+    comment: string,
+  ) => {
+    if (!props.onSendToConversation || !(await verifyLiveOrchestratorOwner())) {
+      toastManager.add({
+        type: "error",
+        title: gt("Orchestrator moved to another conversation"),
+      });
+      return;
+    }
+    const message = buildSidebarDigestMessage(pulse, {
+      waitActions: [
+        {
+          key: wait.key,
+          project: wait.project,
+          phase: wait.phase ?? null,
+          text: wait.text,
+          action,
+          comment: comment || null,
+          actionId: `wa-${randomUUID()}`,
+          ...(wait.due !== undefined ? { due: wait.due } : {}),
+          ...(wait.severity !== undefined ? { severity: wait.severity } : {}),
+        },
+      ],
+    });
+    try {
+      await props.onSendToConversation(message);
+      const label = action === "done" ? gt("Sent: Accept") : gt("Sent: Reply");
+      setSentWaits((current) => ({ ...current, [waitReceiptKey(wait)]: label }));
+      toastManager.add({ type: "success", title: label });
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: gt("Could not send wait response"),
+        description: errorText(error),
+      });
+    }
+  };
+
+  const handleSendProjectAction = async (
+    project: TrackerDomainPulseActiveProject,
+    action: ProjectActionKind,
+    comment: string,
+  ) => {
+    if (!props.onSendToConversation || !(await verifyLiveOrchestratorOwner())) {
+      toastManager.add({
+        type: "error",
+        title: gt("Orchestrator moved to another conversation"),
+      });
+      return;
+    }
+    const message = buildSidebarDigestMessage(pulse, {
+      projectActions: [
+        {
+          project: project.project,
+          title: project.title,
+          action,
+          comment: comment || null,
+          actionId: `pa-${randomUUID()}`,
+        },
+      ],
+    });
+    try {
+      await props.onSendToConversation(message);
+      const label =
+        action === "steer"
+          ? gt("Sent: Steer")
+          : action === "close"
+            ? gt("Sent: Close")
+            : gt("Sent: Park");
+      setSentProjects((current) => ({ ...current, [project.project]: label }));
+      toastManager.add({ type: "success", title: label });
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: gt("Could not send project action"),
+        description: errorText(error),
+      });
+    }
+  };
+
+  return (
+    <div className="flex min-w-0 flex-col gap-5" data-domain-pulse={props.domainId}>
+      {polled.error ? <TrackerHubNotice error={polled.error} stale /> : null}
+
+      <header className="flex min-w-0 flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            {props.domainColour ? (
+              <span
+                aria-hidden
+                className="size-2 shrink-0 rounded-full"
+                style={{ backgroundColor: props.domainColour }}
+              />
+            ) : null}
+            <span className="font-mono text-muted-foreground text-xs uppercase tracking-wide">
+              {props.domainLabel}
+            </span>
+          </div>
+          <a
+            href={domainHubUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex shrink-0 items-center gap-1 text-muted-foreground text-xs hover:text-foreground"
+          >
+            <T>Hub</T>
+            <ArrowUpRightIcon className="size-3" aria-hidden />
+          </a>
+        </div>
+
+        <h2 className="font-serif text-lg leading-snug wrap-anywhere text-foreground">
+          {digest.title}
+        </h2>
+
+        <div
+          className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs tabular-nums"
+          data-pulse-counts="true"
+        >
+          <span className="font-medium text-foreground">
+            {gt("{count} active", { count: counts.active })}
+          </span>
+          <span className="text-info-foreground">
+            {gt("{count} running", { count: counts.running })}
+          </span>
+          {counts.waitingOnEric > 0 ? (
+            <span className="text-warning-foreground">
+              {gt("{count} waiting", { count: counts.waitingOnEric })}
+            </span>
+          ) : null}
+          {counts.blocked > 0 ? (
+            <span className="text-destructive-foreground">
+              {gt("{count} blocked", { count: counts.blocked })}
+            </span>
+          ) : null}
+          {counts.prWatch > 0 ? (
+            <span className="text-muted-foreground">
+              {gt("{count} watching", { count: counts.prWatch })}
+            </span>
+          ) : null}
+        </div>
+      </header>
+
+      <CollapsibleTier
+        tierId="needs-you"
+        title={gt("Needs You")}
+        count={needsCount}
+        countTone="warning"
+        defaultOpen
+      >
+        {needsCount === 0 ? (
+          <p className="text-muted-foreground text-sm">
+            <T>Nothing waiting on you.</T>
+          </p>
+        ) : (
+          <div className="flex min-w-0 flex-col gap-3">
+            {digest.decisions.length > 0 ? (
+              <ol className="flex min-w-0 flex-col gap-3">
+                {digest.decisions.map((decision, index) => (
+                  <li key={decision.key} className="list-none">
+                    <UnifiedDecisionCard
+                      cardKey={decision.key}
+                      badgeLabel={`D${index + 1}`}
+                      urgency={decision.urgency}
+                      project={
+                        <UnifiedProjectTitle
+                          environmentId={props.environmentId}
+                          title={decision.projectTitle}
+                          link={decision.link}
+                        />
+                      }
+                      title={decision.title}
+                      question={decision.question}
+                      cardKind={decision.kind}
+                      options={decision.options}
+                      hubUrl={decision.url}
+                      status="open"
+                      disabled={busyKey !== null || !canAnswerCard}
+                      pending={busyKey === decision.key}
+                      mode="immediate"
+                      onImmediateSubmit={(submission) => handleAnswerDecision(decision, submission)}
+                      compact
+                    />
+                  </li>
+                ))}
+              </ol>
+            ) : null}
+
+            {actionableEricWaits.length > 0 ? (
+              <ul className="flex min-w-0 flex-col gap-2">
+                {actionableEricWaits.map((wait) => (
+                  <PulseWaitRow
+                    key={waitReceiptKey(wait)}
+                    environmentId={props.environmentId}
+                    wait={wait}
+                    busy={busyKey !== null}
+                    canAck={canAckWait}
+                    canSendToConversation={canSendToConversation}
+                    sentLabel={sentWaits[waitReceiptKey(wait)] ?? null}
+                    onAcknowledge={() => handleAckWait(wait, "acknowledge")}
+                    onSendWaitAction={(action, comment) =>
+                      handleSendWaitAction(wait, action, comment)
+                    }
+                  />
+                ))}
+              </ul>
+            ) : null}
+
+            {noticeEricWaits.length > 0 ? (
+              <ul className="flex min-w-0 flex-col gap-1.5 text-sm text-muted-foreground">
+                {keyedByText(noticeEricWaits, (wait) => wait.text).map(([key, wait]) => (
+                  <li key={key} className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+                    {wait.projectTitle !== undefined ? (
+                      <UnifiedProjectTitle
+                        environmentId={props.environmentId}
+                        title={wait.projectTitle}
+                        link={wait.link}
+                      />
+                    ) : null}
+                    <span className="wrap-anywhere text-foreground">{wait.text}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        )}
+      </CollapsibleTier>
+
+      <CollapsibleTier
+        tierId="active-projects"
+        title={gt("Active Projects")}
+        count={counts.active}
+        defaultOpen
+      >
+        {digest.activeProjects.length === 0 ? (
+          <p className="text-muted-foreground text-sm">
+            <T>No active projects in this domain.</T>
+          </p>
+        ) : (
+          <ul className="flex min-w-0 flex-col gap-2">
+            {digest.activeProjects.map((project) => (
+              <PulseActiveProjectRow
+                key={project.project}
+                environmentId={props.environmentId}
+                project={project}
+                canSendToConversation={canSendToConversation}
+                sentLabel={sentProjects[project.project] ?? null}
+                onSendProjectAction={(action, comment) =>
+                  handleSendProjectAction(project, action, comment)
+                }
+              />
+            ))}
+          </ul>
+        )}
+      </CollapsibleTier>
+
+      {tier3Count > 0 ? (
+        <CollapsibleTier
+          tierId="waiting-watching-held"
+          title={gt("Waiting, Watching & Held")}
+          count={tier3Count}
+          defaultOpen={false}
+        >
+          <div className="flex min-w-0 flex-col gap-3">
+            {externalWaits.length > 0 ? (
+              <div className="flex flex-col gap-1.5">
+                <h4 className="font-mono text-muted-foreground text-xs uppercase tracking-wide">
+                  <T>Waiting on Others</T>
+                </h4>
+                <ul className="flex min-w-0 flex-col gap-1.5 text-xs">
+                  {keyedByText(externalWaits, (wait) => `${wait.project ?? ""}:${wait.text}`).map(
+                    ([key, wait]) => (
+                      <li
+                        key={key}
+                        className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-muted-foreground"
+                      >
+                        {wait.projectTitle !== undefined ? (
+                          <UnifiedProjectTitle
+                            environmentId={props.environmentId}
+                            title={wait.projectTitle}
+                            link={wait.link}
+                          />
+                        ) : null}
+                        {wait.on ? (
+                          <span className="font-mono text-foreground">{wait.on}:</span>
+                        ) : null}
+                        <span className="wrap-anywhere text-foreground">{wait.text}</span>
+                        {wait.due !== undefined ? (
+                          <Badge variant={wait.severity === "red" ? "error" : "outline"} size="sm">
+                            {gt("Due {date}", { date: wait.due })}
+                          </Badge>
+                        ) : null}
+                      </li>
+                    ),
+                  )}
+                </ul>
+              </div>
+            ) : null}
+
+            {digest.watching.length > 0 ? (
+              <div className="flex flex-col gap-1.5">
+                <h4 className="font-mono text-muted-foreground text-xs uppercase tracking-wide">
+                  <T>Watching</T>
+                </h4>
+                <ul className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+                  {keyedByText(digest.watching, (line) => line).map(([key, line]) => (
+                    <li key={key} className="wrap-anywhere">
+                      {line}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            {pulse.held.length > 0 ? (
+              <div className="flex flex-col gap-1.5">
+                <h4 className="font-mono text-muted-foreground text-xs uppercase tracking-wide">
+                  <T>Held for Screening</T>
+                </h4>
+                <ul className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+                  {pulse.held.map((entry) => (
+                    <li key={entry.askKey} className="wrap-anywhere">
+                      <T>
+                        <Var>{entry.project}</Var>: <Var>{entry.title}</Var>
+                      </T>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </div>
+        </CollapsibleTier>
+      ) : null}
+
+      {tier4Count > 0 ? (
+        <CollapsibleTier
+          tierId="recent-acknowledged"
+          title={gt("Recent Movement & Acknowledged")}
+          count={tier4Count}
+          defaultOpen={false}
+        >
+          <div className="flex min-w-0 flex-col gap-3">
+            {digest.moved.length > 0 ? (
+              <div className="flex flex-col gap-1.5">
+                <h4 className="font-mono text-muted-foreground text-xs uppercase tracking-wide">
+                  <T>Recent Movement</T>
+                </h4>
+                <ul className="flex min-w-0 flex-col gap-1.5 text-xs text-muted-foreground">
+                  {keyedByText(visibleMoved, (line) => line).map(([key, line]) => (
+                    <li key={key} className="wrap-anywhere leading-relaxed">
+                      {line}
+                    </li>
+                  ))}
+                </ul>
+                {hiddenMoved > 0 || (showAllMoved && digest.moved.length > MOVED_CAP) ? (
+                  <div>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => setShowAllMoved((current) => !current)}
+                    >
+                      {showAllMoved
+                        ? gt("Show fewer")
+                        : gt("Show {count} more", { count: hiddenMoved })}
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {acknowledgedWaits.length > 0 ? (
+              <div className="flex flex-col gap-1.5" data-section="acknowledged-waits">
+                <h4 className="font-mono text-muted-foreground text-xs uppercase tracking-wide">
+                  <T>Acknowledged Waits</T>
+                </h4>
+                <ul className="flex min-w-0 flex-col gap-1.5 text-sm">
+                  {keyedByText(acknowledgedWaits, (wait) => wait.key ?? wait.text).map(
+                    ([rowKey, wait]) => {
+                      const actionable = isActionablePulseWait(wait);
+                      const untilLabel =
+                        wait.acknowledgedUntil !== undefined
+                          ? formatMonthDayTime(wait.acknowledgedUntil) || wait.acknowledgedUntil
+                          : null;
+                      return (
+                        <li
+                          key={rowKey}
+                          data-acknowledged-wait-key={wait.key}
+                          className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border/40 px-2.5 py-1.5"
+                        >
+                          <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-xs">
+                            {wait.projectTitle !== undefined ? (
+                              <UnifiedProjectTitle
+                                environmentId={props.environmentId}
+                                title={wait.projectTitle}
+                                link={wait.link}
+                              />
+                            ) : null}
+                            <span className="wrap-anywhere text-foreground">{wait.text}</span>
+                            {untilLabel !== null ? (
+                              <span className="text-muted-foreground">
+                                {gt("Until {when}", { when: untilLabel })}
+                              </span>
+                            ) : null}
+                          </div>
+                          {actionable ? (
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              disabled={busyKey !== null || !canAckWait}
+                              onClick={() => void handleAckWait(wait, "unacknowledge")}
+                            >
+                              <T>Unacknowledge</T>
+                            </Button>
+                          ) : null}
+                        </li>
+                      );
+                    },
+                  )}
+                </ul>
+              </div>
+            ) : null}
+          </div>
+        </CollapsibleTier>
+      ) : null}
+
+      {props.agentActions}
+
+      {props.actions ? <div className="flex flex-wrap gap-2">{props.actions}</div> : null}
+    </div>
+  );
+}

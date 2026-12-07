@@ -2068,6 +2068,13 @@ export function createServerEnvironmentAtoms<R, E>(
       refreshIntervalMs: 2_000,
       idleTtlMs: 0,
     }),
+    trackerDomainPulse: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:tracker-domain-pulse",
+      tag: WS_METHODS.trackerGetDomainPulse,
+      staleTimeMs: 5_000,
+      refreshIntervalMs: 5_000,
+      idleTtlMs: 0,
+    }),
     trackerThreadOwner: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:tracker-thread-owner",
       tag: WS_METHODS.trackerGetThreadOwner,
@@ -2099,6 +2106,14 @@ export function createServerEnvironmentAtoms<R, E>(
     trackerAnswerCard: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:tracker-answer-card",
       tag: WS_METHODS.trackerAnswerCard,
+    }),
+    trackerAnswerDomainCard: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:tracker-answer-domain-card",
+      tag: WS_METHODS.trackerAnswerDomainCard,
+    }),
+    trackerAckDomainWait: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:tracker-ack-domain-wait",
+      tag: WS_METHODS.trackerAckDomainWait,
     }),
     trackerDoneDeciding: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:tracker-done-deciding",

@@ -2,13 +2,17 @@ import {
   TrackerCardOption,
   TrackerHubError,
   trackerCardSeen,
+  type TrackerAckDomainWaitInput,
   type TrackerAnswerCardInput,
+  type TrackerAnswerDomainCardInput,
   type TrackerCardSeen,
+  type TrackerDomainPulse,
   type TrackerDoneDecidingInput,
   type TrackerAgentStart,
   type TrackerCreatedSubdomain,
   type TrackerCreateSubdomainInput,
   type TrackerDomainOrchestration,
+  type TrackerGetDomainPulseInput,
   type TrackerGetWorkInput,
   type TrackerPlaceThreadInput,
   type TrackerRunTrainInput,
@@ -48,6 +52,10 @@ export class TrackerHub extends Context.Service<
     readonly work: (
       input: TrackerGetWorkInput,
     ) => Effect.Effect<TrackerWorkDetail, TrackerHubError>;
+    /** Live read of one domain's pulse (status, active projects, pending decisions, waits). */
+    readonly domainPulse: (
+      input: TrackerGetDomainPulseInput,
+    ) => Effect.Effect<TrackerDomainPulse, TrackerHubError>;
     /** Fails when the hub cannot say; an unreachable hub never reads as "owns nothing". */
     readonly threadOwner: (
       input: TrackerThreadOwnerInput,
@@ -67,6 +75,14 @@ export class TrackerHub extends Context.Service<
     readonly answerCard: (
       input: TrackerAnswerCardInput,
     ) => Effect.Effect<TrackerWorkDetail, TrackerHubError>;
+    /** Saves Eric's answer on a domain pulse decision and returns the refreshed domain pulse. */
+    readonly answerDomainCard: (
+      input: TrackerAnswerDomainCardInput,
+    ) => Effect.Effect<TrackerDomainPulse, TrackerHubError>;
+    /** Acknowledges or unacknowledges an Eric wait on a domain pulse and returns the refreshed pulse. */
+    readonly ackDomainWait: (
+      input: TrackerAckDomainWaitInput,
+    ) => Effect.Effect<TrackerDomainPulse, TrackerHubError>;
     /** Eric's "Done deciding": the hub queues his answers for the linked conversation. */
     readonly doneDeciding: (
       input: TrackerDoneDecidingInput,
@@ -366,6 +382,14 @@ const linkedThreadFromHub = (value: unknown): TrackerLinkedThread | null => {
       };
 };
 
+const encodeStringTupleJson = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
+
+const cardFingerprint = async (parts: ReadonlyArray<string>): Promise<string> => {
+  const bytes = new TextEncoder().encode(encodeStringTupleJson(parts));
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+};
+
 /** The hub's project view; `null` when the body is not a project record. */
 export const workFromHub = (value: unknown, context: HubReadContext): TrackerWorkDetail | null => {
   const work = record(value);
@@ -482,6 +506,190 @@ export const workFromHub = (value: unknown, context: HubReadContext): TrackerWor
         }
       : {}),
     handoff: handoffFromHub(work.handoff),
+  };
+};
+
+const isPulseProjectState = (
+  value: string,
+): value is TrackerDomainPulse["digest"]["activeProjects"][number]["state"] =>
+  value === "running" ||
+  value === "waiting-on-eric" ||
+  value === "blocked" ||
+  value === "pr-watch" ||
+  value === "hold" ||
+  value === "idle";
+
+const isPulseDecisionKind = (
+  value: string,
+): value is TrackerDomainPulse["digest"]["decisions"][number]["kind"] =>
+  value === "choice" || value === "question" || value === "hub";
+
+const pulseWaitFromHub = (raw: Json): TrackerDomainPulse["digest"]["waits"][number] => {
+  const key = textOrNull(raw.key);
+  const project = textOrNull(raw.project);
+  const projectTitle = textOrNull(raw.projectTitle);
+  const phase = textOrNull(raw.phase);
+  const on = textOrNull(raw.on);
+  const due = textOrNull(raw.due);
+  const severity = raw.severity === "red" || raw.severity === "amber" ? raw.severity : null;
+  const acknowledgedUntil = textOrNull(raw.acknowledgedUntil);
+  const link = textOrNull(raw.link);
+  const url = textOrNull(raw.url);
+  return {
+    text: text(raw.text),
+    ...(key === null ? {} : { key }),
+    ...(project === null ? {} : { project }),
+    ...(projectTitle === null ? {} : { projectTitle }),
+    ...(phase === null ? {} : { phase }),
+    ...(on === null ? {} : { on }),
+    ...(due === null ? {} : { due }),
+    ...(severity === null ? {} : { severity }),
+    ...(acknowledgedUntil === null ? {} : { acknowledgedUntil }),
+    ...(link === null ? {} : { link }),
+    ...(url === null ? {} : { url }),
+  };
+};
+
+/** The hub's live domain pulse read (`GET /api/v1/domains/{domain}/pulse`), or `null` if malformed. */
+export const domainPulseFromHub = (
+  value: unknown,
+  context: HubReadContext,
+): TrackerDomainPulse | null => {
+  const raw = record(value);
+  const domain = text(raw.domain);
+  if (domain === "") return null;
+  const digestRaw = record(raw.digest);
+  const targetRaw = raw.target === null || raw.target === undefined ? null : record(raw.target);
+  const target =
+    targetRaw !== null && text(targetRaw.host) !== "" && text(targetRaw.threadId) !== ""
+      ? { host: text(targetRaw.host), threadId: text(targetRaw.threadId) }
+      : null;
+  const cursorRaw = raw.cursor === null || raw.cursor === undefined ? null : record(raw.cursor);
+  const cursor =
+    cursorRaw === null
+      ? null
+      : {
+          lastPushedAt: textOrNull(cursorRaw.lastPushedAt),
+          lastDigestId: textOrNull(cursorRaw.lastDigestId),
+          lastThreadId: textOrNull(cursorRaw.lastThreadId),
+          generation: count(cursorRaw.generation),
+          lastError: textOrNull(cursorRaw.lastError),
+        };
+  const countsRaw =
+    typeof raw.counts === "object" && raw.counts !== null && !Array.isArray(raw.counts)
+      ? record(raw.counts)
+      : null;
+  return {
+    ...context,
+    domain,
+    decisionSurface: raw.decisionSurface === "t3" ? "t3" : "hub",
+    orchestrator: textOrNull(raw.orchestrator),
+    target,
+    hash: text(raw.hash),
+    ...(typeof raw.attentionHash === "string" ? { attentionHash: raw.attentionHash } : {}),
+    ...(raw.cardHashes !== null &&
+    typeof raw.cardHashes === "object" &&
+    !Array.isArray(raw.cardHashes)
+      ? {
+          cardHashes: Object.fromEntries(
+            Object.entries(raw.cardHashes as Record<string, unknown>).filter(
+              (entry): entry is [string, string] => typeof entry[1] === "string",
+            ),
+          ),
+        }
+      : {}),
+    ...(countsRaw === null
+      ? {}
+      : {
+          counts: {
+            active: count(countsRaw.active),
+            running: count(countsRaw.running),
+            waitingOnEric: count(countsRaw.waitingOnEric),
+            blocked: count(countsRaw.blocked),
+            prWatch: count(countsRaw.prWatch),
+            hold: count(countsRaw.hold),
+            idle: count(countsRaw.idle),
+          },
+        }),
+    held: list(raw.held)
+      .map(record)
+      .filter((entry) => text(entry.askKey) !== "")
+      .map((entry) => {
+        const heldAt = textOrNull(entry.heldAt);
+        const releaseAt = textOrNull(entry.releaseAt);
+        return {
+          project: text(entry.project),
+          askKey: text(entry.askKey),
+          title: text(entry.title),
+          ...(heldAt === null ? {} : { heldAt }),
+          ...(releaseAt === null ? {} : { releaseAt }),
+        };
+      }),
+    digest: {
+      groupKey: text(digestRaw.groupKey) || `domain-pulse:${domain}`,
+      title: text(digestRaw.title) || `${domain} pulse`,
+      decisions: list(digestRaw.decisions)
+        .map(record)
+        .filter((entry) => text(entry.key) !== "" && text(entry.project) !== "")
+        .map((entry) => {
+          const kindRaw = text(entry.kind);
+          const link = textOrNull(entry.link);
+          const url = textOrNull(entry.url);
+          const createdAt = textOrNull(entry.createdAt);
+          return {
+            key: text(entry.key),
+            project: text(entry.project),
+            projectTitle: text(entry.projectTitle) || text(entry.project),
+            cardId: text(entry.cardId),
+            title: text(entry.title),
+            question: text(entry.question),
+            kind: isPulseDecisionKind(kindRaw) ? kindRaw : "choice",
+            options: list(entry.options)
+              .map(record)
+              .filter((option) => text(option.id) !== "")
+              .map((option) => {
+                const consequence = textOrNull(option.consequence);
+                return {
+                  id: text(option.id),
+                  label: text(option.label) || text(option.id),
+                  ...(consequence === null ? {} : { consequence }),
+                  ...(option.recommended === true ? { recommended: true } : {}),
+                };
+              }),
+            urgency: entry.urgency === "blocking" ? ("blocking" as const) : ("normal" as const),
+            version: text(entry.version),
+            ...(link === null ? {} : { link }),
+            ...(url === null ? {} : { url }),
+            ...(createdAt === null ? {} : { createdAt }),
+          };
+        }),
+      waits: list(digestRaw.waits).map(record).map(pulseWaitFromHub),
+      acknowledgedWaits: list(digestRaw.acknowledgedWaits).map(record).map(pulseWaitFromHub),
+      activeProjects: list(digestRaw.activeProjects)
+        .map(record)
+        .filter((entry) => text(entry.project) !== "")
+        .map((entry) => {
+          const stateRaw = text(entry.state);
+          const link = textOrNull(entry.link);
+          const url = textOrNull(entry.url);
+          return {
+            project: text(entry.project),
+            title: text(entry.title) || text(entry.project),
+            state: isPulseProjectState(stateRaw) ? stateRaw : "idle",
+            summary: text(entry.summary),
+            watches: count(entry.watches),
+            ...(link === null ? {} : { link }),
+            ...(url === null ? {} : { url }),
+          };
+        }),
+      moved: list(digestRaw.moved)
+        .map(text)
+        .filter((line) => line !== ""),
+      watching: list(digestRaw.watching)
+        .map(text)
+        .filter((line) => line !== ""),
+    },
+    cursor,
   };
 };
 
@@ -648,6 +856,20 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
     return detail;
   });
 
+  const domainPulse = Effect.fn("TrackerHub.domainPulse")(function* ({
+    domain,
+  }: TrackerGetDomainPulseInput) {
+    const body = yield* json(`/api/v1/domains/${encodeURIComponent(domain)}/pulse`);
+    const pulse = domainPulseFromHub(body, yield* context);
+    if (pulse === null) {
+      return yield* new TrackerHubError({
+        reason: "invalidResponse",
+        detail: `The tracker hub answered ${domain} pulse with an unexpected payload.`,
+      });
+    }
+    return pulse;
+  });
+
   // A write that may have reached the hub is never retried blindly: the caller reloads.
   const post = (path: string, body: unknown, method: "POST" | "DELETE" = "POST") =>
     client
@@ -754,6 +976,7 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
       Effect.withSpan("TrackerHub.portfolio"),
     ),
     work,
+    domainPulse,
     threadOwner: Effect.fn("TrackerHub.threadOwner")(function* ({ threadId }) {
       const portfolio = record(yield* json("/api/portfolio"));
       if (typeof portfolio.projects !== "object" || portfolio.projects === null) {
@@ -897,6 +1120,156 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
         },
       ),
     ),
+    answerDomainCard: Effect.fn("TrackerHub.answerDomainCard")(function* (input) {
+      const workPath = `/api/v1/projects/${encodeURIComponent(input.workId)}`;
+      const projectPath = `/api/projects/${encodeURIComponent(input.workId)}`;
+      const answerPath = `${workPath}/cards/${encodeURIComponent(input.cardId)}/answer`;
+      const matchesClipped = (live: string, expected: string): boolean => {
+        const liveNorm = live.trim().replace(/\s+/g, " ");
+        const expNorm = expected.trim().replace(/\s+/g, " ");
+        if (expNorm === "") return true;
+        if (expNorm.endsWith("…")) {
+          return liveNorm.startsWith(expNorm.slice(0, -1));
+        }
+        return liveNorm === expNorm;
+      };
+      for (let attempt = 0; ; attempt += 1) {
+        const revision = text(record(yield* json(workPath)).revision);
+        const rawProject = record(yield* json(projectPath));
+        const rawCard = list(rawProject.cards)
+          .map(record)
+          .find((entry) => text(entry.id) === input.cardId);
+        const fresh = workFromHub(rawProject, yield* context);
+        const card = fresh?.cards.find((entry) => entry.id === input.cardId);
+        if (card === undefined || card.status !== "open") {
+          return yield* new TrackerHubError({
+            reason: "cardChanged",
+            detail: `${card?.title || input.cardId} is no longer open. Reload to see its current state.`,
+          });
+        }
+        if (input.expectedVersion !== "" && card.optionsHash !== input.expectedVersion) {
+          return yield* new TrackerHubError({
+            reason: "cardChanged",
+            detail: `${card.title || input.cardId} changed while you read it. Read the updated choices first.`,
+          });
+        }
+        const liveKind =
+          card.answerable === false ? "hub" : card.kind === "question" ? "question" : "choice";
+        const liveQuestion = text(rawCard?.summary).trim() || card.ask;
+        if (input.expectedFingerprint !== undefined && input.expectedFingerprint !== "") {
+          const liveFingerprint = yield* Effect.promise(() =>
+            cardFingerprint([card.title, liveQuestion, liveKind, card.optionsHash ?? ""]),
+          );
+          if (liveFingerprint !== input.expectedFingerprint) {
+            return yield* new TrackerHubError({
+              reason: "cardChanged",
+              detail: `${card.title || input.cardId} changed while you read it. Refresh to read the updated prompt.`,
+            });
+          }
+        }
+        if (input.expectedKind !== undefined && liveKind !== input.expectedKind) {
+          return yield* new TrackerHubError({
+            reason: "cardChanged",
+            detail: `${card.title || input.cardId} changed while you read it. Refresh to see its current form.`,
+          });
+        }
+        if (input.expectedTitle !== undefined && !matchesClipped(card.title, input.expectedTitle)) {
+          return yield* new TrackerHubError({
+            reason: "cardChanged",
+            detail: `${card.title || input.cardId} changed while you read it. Refresh to read the updated prompt.`,
+          });
+        }
+        if (
+          input.expectedQuestion !== undefined &&
+          !matchesClipped(liveQuestion, input.expectedQuestion)
+        ) {
+          return yield* new TrackerHubError({
+            reason: "cardChanged",
+            detail: `${card.title || input.cardId} changed while you read it. Refresh to read the updated question.`,
+          });
+        }
+        // Legacy decision cards without named options expose synthetic `approved`/`rejected`
+        // options in the pulse; Tracker's HumanAnswer endpoint expects `status` for those.
+        const hasNamedOptions = (card.options?.length ?? 0) > 0;
+        const syntheticStatus =
+          !hasNamedOptions && (input.option === "approved" || input.option === "rejected")
+            ? input.option
+            : null;
+        const payloadStatus = syntheticStatus ?? (input.status == null ? undefined : input.status);
+        const payloadOption = syntheticStatus === null ? input.option : undefined;
+        const reply = yield* post(answerPath, {
+          schemaVersion: 1,
+          expectedRevision: revision,
+          ...(payloadStatus === undefined ? {} : { status: payloadStatus }),
+          ...(payloadOption === undefined ? {} : { option: payloadOption }),
+          ...(input.comment.trim() === "" ? {} : { comment: input.comment }),
+        });
+        if (reply.ok) {
+          const replyObj = record(reply.json);
+          const cardObj = record(replyObj.card);
+          const routing = text(cardObj.routing) || text(replyObj.routing);
+          if (input.autoHandoff === true && routing === "none") {
+            const committedRevision =
+              text(replyObj.revision) || text(record(yield* json(workPath)).revision);
+            if (committedRevision !== "") {
+              const handoffReply = yield* post(`${workPath}/handoff`, {
+                schemaVersion: 1,
+                expectedRevision: committedRevision,
+              });
+              if (!handoffReply.ok) {
+                const refusal = hubRefusal(handoffReply.json);
+                return yield* new TrackerHubError({
+                  reason: "refused",
+                  detail: `Your answer was saved, but notifying the agent failed: ${refusal.detail || "no reason given"}.`,
+                });
+              }
+            }
+          }
+          return yield* domainPulse({ domain: input.domain });
+        }
+        const refusal = hubRefusal(reply.json);
+        if (refusal.code === "stale-revision" && attempt === 0) continue;
+        return yield* new TrackerHubError({
+          reason: refusal.code === "stale-revision" ? "cardChanged" : "refused",
+          detail:
+            refusal.code === "stale-revision"
+              ? "The project keeps changing. Try again."
+              : `The tracker hub did not save it: ${refusal.detail || "no reason given"}.`,
+        });
+      }
+    }),
+    ackDomainWait: Effect.fn("TrackerHub.ackDomainWait")(function* (input) {
+      const path =
+        input.action === "acknowledge"
+          ? "/api/v1/waits/acknowledge"
+          : "/api/v1/waits/unacknowledge";
+      const body =
+        input.action === "acknowledge"
+          ? {
+              project: input.project,
+              key: input.key,
+              ...(input.text === undefined ? {} : { text: input.text }),
+            }
+          : {
+              project: input.project,
+              key: input.key,
+              ...(input.acknowledgedUntil === undefined
+                ? {}
+                : { acknowledgedUntil: input.acknowledgedUntil }),
+            };
+      const reply = yield* post(path, body);
+      if (!reply.ok) {
+        const refusal = hubRefusal(reply.json);
+        const changed = refusal.code === "wait-changed" || refusal.code === "ack-changed";
+        return yield* new TrackerHubError({
+          reason: changed ? "cardChanged" : "refused",
+          detail: changed
+            ? "That wait changed while you read it. Refresh to see its current state."
+            : `The tracker hub did not save it: ${refusal.detail || "no reason given"}.`,
+        });
+      }
+      return yield* domainPulse({ domain: input.domain });
+    }),
     doneDeciding: Effect.fn("TrackerHub.doneDeciding")((input) =>
       humanWrite(
         input.workId,

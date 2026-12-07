@@ -1,9 +1,21 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ComposerContextId, GuestMessageId, ScheduledTaskId } from "@t3tools/contracts";
+import {
+  ComposerContextId,
+  GuestMessageId,
+  MessageId,
+  RunId,
+  ScheduledTaskId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 
 import {
+  deriveSuppressedQuietRunIds,
+  isAutomatedTrackerWakeMessage,
+  isEmptyAmbientDecisionDigest,
   resolveUserMessageFileCards,
   resolveUserMessageGrouping,
   resolveUserMessagePresentation,
@@ -232,5 +244,147 @@ describe("resolveUserMessagePresentation", () => {
         scheduledTaskId: "task:daily-audit",
       });
     }
+  });
+
+  it("attributes server-dispatched Tracker sweep wakes to automation without matching manual user prompts", () => {
+    const wakeText =
+      "Sweep infra. Read /etc/agent-harness/roles/orchestrator/protocol.md and routing.toml.";
+    expect(
+      isAutomatedTrackerWakeMessage({ role: "user", creationSource: "server", text: wakeText }),
+    ).toBe(true);
+    expect(
+      isAutomatedTrackerWakeMessage({ role: "user", creationSource: "web", text: wakeText }),
+    ).toBe(false);
+    expect(
+      resolveUserMessagePresentation({
+        role: "user",
+        createdBy: "user",
+        creationSource: "server",
+        text: wakeText,
+      }),
+    ).toEqual({
+      text: wakeText,
+      attribution: "automation",
+      scheduledTaskId: undefined,
+    });
+  });
+});
+
+describe("deriveSuppressedQuietRunIds", () => {
+  const now = DateTime.makeUnsafe("2026-12-07T12:00:00Z");
+  const threadId = ThreadId.make("thread-1");
+  const run1 = RunId.make("run-1");
+  const run2 = RunId.make("run-2");
+  const projected = (item: any, position: number) => ({
+    visibility: "local" as const,
+    sourceThreadId: threadId,
+    sourceItemId: item.id,
+    position,
+    item,
+  });
+
+  it("suppresses routine quiet runs while keeping failed runs, approvals, digests, and human steers visible", () => {
+    const routineWake = projected(
+      {
+        id: TurnItemId.make("u1"),
+        threadId,
+        runId: run1,
+        nodeId: null,
+        type: "user_message",
+        messageId: MessageId.make("m1"),
+        text: "Sweep infra. Read protocol.md",
+        inputIntent: "turn_start",
+        createdBy: "user",
+        creationSource: "server",
+        status: "completed",
+        startedAt: now,
+        updatedAt: now,
+        completedAt: now,
+      },
+      0,
+    );
+    const approval = projected(
+      {
+        id: TurnItemId.make("a1"),
+        threadId,
+        runId: run2,
+        nodeId: null,
+        type: "approval_request",
+        requestId: "req-1",
+        requestKind: "command",
+        title: "Run deploy",
+        detail: "deploy",
+        status: "waiting",
+        startedAt: now,
+        updatedAt: now,
+        completedAt: null,
+      },
+      1,
+    );
+
+    const visibility = deriveSuppressedQuietRunIds(
+      [
+        { id: run1, quiet: true, status: "completed" },
+        { id: run2, quiet: true, status: "running" },
+      ],
+      [routineWake, approval],
+    );
+    expect(visibility.quietRunIds.has(run1)).toBe(true);
+    expect(visibility.suppressedQuietRunIds.has(run1)).toBe(true);
+    expect(visibility.quietRunIds.has(run2)).toBe(true);
+    expect(visibility.suppressedQuietRunIds.has(run2)).toBe(false);
+
+    const failed = deriveSuppressedQuietRunIds(
+      [{ id: run1, quiet: true, status: "failed" }],
+      [routineWake],
+    );
+    expect(failed.suppressedQuietRunIds.has(run1)).toBe(false);
+  });
+
+  it("distinguishes empty ambient digests from shelf-only digests", () => {
+    const base = {
+      id: TurnItemId.make("d1"),
+      threadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      title: "Infra pulse",
+      type: "decision_digest" as const,
+      status: "completed" as const,
+      digestStatus: "current" as const,
+      digest: {
+        groupKey: "domain-pulse:infra",
+        digestId: "d1",
+        generation: 1,
+        title: "Infra pulse",
+        generatedAt: "2026-12-07T12:00:00Z",
+        decisions: [],
+        waits: [{ text: "External wait", on: "vendor" }],
+        acknowledgedWaits: [],
+        activeProjects: [],
+        moved: ["Alpha shipped"],
+        watching: [],
+      },
+      answers: [],
+      waitActions: [],
+      projectActions: [],
+      startedAt: now,
+      updatedAt: now,
+      completedAt: now,
+    };
+    expect(isEmptyAmbientDecisionDigest(base)).toBe(true);
+    expect(
+      isEmptyAmbientDecisionDigest({
+        ...base,
+        digest: {
+          ...base.digest,
+          acknowledgedWaits: [{ text: "Shelved wait", key: "wait:a/p1", project: "a", on: "eric" }],
+        },
+      }),
+    ).toBe(false);
   });
 });

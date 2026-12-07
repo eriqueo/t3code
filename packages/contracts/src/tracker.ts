@@ -404,12 +404,165 @@ export function trackerCardSeen(card: TrackerCard): TrackerCardSeen {
 export const TrackerAnswerCardInput = Schema.Struct({
   workId: TrackerWorkId,
   card: TrackerCardSeen,
-  /** Omitted or null for a comment, question answer, or named choice. */
-  status: Schema.optionalKey(Schema.NullOr(Schema.Literals(["open", "approved", "rejected"]))),
+  /** Omitted or null for a comment, question answer, named choice, or free-text override. */
+  status: Schema.optionalKey(
+    Schema.NullOr(Schema.Literals(["open", "approved", "rejected", "answered"])),
+  ),
   option: Schema.optionalKey(Schema.String),
   comment: Schema.String,
 });
 export type TrackerAnswerCardInput = typeof TrackerAnswerCardInput.Type;
+
+export const TrackerDomainPulseCounts = Schema.Struct({
+  active: Schema.Number,
+  running: Schema.Number,
+  waitingOnEric: Schema.Number,
+  blocked: Schema.Number,
+  prWatch: Schema.Number,
+  hold: Schema.Number,
+  idle: Schema.Number,
+});
+export type TrackerDomainPulseCounts = typeof TrackerDomainPulseCounts.Type;
+
+export const TrackerDomainPulseDecisionOption = Schema.Struct({
+  id: Schema.String,
+  label: Schema.String,
+  consequence: Schema.optionalKey(Schema.String),
+  recommended: Schema.optionalKey(Schema.Boolean),
+});
+export type TrackerDomainPulseDecisionOption = typeof TrackerDomainPulseDecisionOption.Type;
+
+export const TrackerDomainPulseDecision = Schema.Struct({
+  key: Schema.String,
+  project: Schema.String,
+  projectTitle: Schema.String,
+  cardId: Schema.String,
+  title: Schema.String,
+  question: Schema.String,
+  kind: Schema.Literals(["choice", "question", "hub"]),
+  options: Schema.Array(TrackerDomainPulseDecisionOption),
+  urgency: Schema.Literals(["blocking", "normal"]),
+  version: Schema.String,
+  link: Schema.optionalKey(Schema.String),
+  url: Schema.optionalKey(Schema.String),
+  createdAt: Schema.optionalKey(Schema.String),
+});
+export type TrackerDomainPulseDecision = typeof TrackerDomainPulseDecision.Type;
+
+export const TrackerDomainPulseWait = Schema.Struct({
+  key: Schema.optionalKey(Schema.String),
+  project: Schema.optionalKey(Schema.String),
+  projectTitle: Schema.optionalKey(Schema.String),
+  phase: Schema.optionalKey(Schema.String),
+  on: Schema.optionalKey(Schema.String),
+  text: Schema.String,
+  due: Schema.optionalKey(Schema.String),
+  severity: Schema.optionalKey(Schema.Literals(["red", "amber"])),
+  acknowledgedUntil: Schema.optionalKey(Schema.String),
+  link: Schema.optionalKey(Schema.String),
+  url: Schema.optionalKey(Schema.String),
+});
+export type TrackerDomainPulseWait = typeof TrackerDomainPulseWait.Type;
+
+export const TrackerDomainPulseActiveProject = Schema.Struct({
+  project: Schema.String,
+  title: Schema.String,
+  state: Schema.Literals(["running", "waiting-on-eric", "blocked", "pr-watch", "hold", "idle"]),
+  summary: Schema.String,
+  watches: Schema.Number,
+  link: Schema.optionalKey(Schema.String),
+  url: Schema.optionalKey(Schema.String),
+});
+export type TrackerDomainPulseActiveProject = typeof TrackerDomainPulseActiveProject.Type;
+
+export const TrackerDomainPulseHeld = Schema.Struct({
+  project: Schema.String,
+  askKey: Schema.String,
+  title: Schema.String,
+  heldAt: Schema.optionalKey(Schema.String),
+  releaseAt: Schema.optionalKey(Schema.String),
+});
+export type TrackerDomainPulseHeld = typeof TrackerDomainPulseHeld.Type;
+
+/**
+ * Live read of a domain's pulse from `GET /api/v1/domains/{domain}/pulse`.
+ * Unlike queued chat deliveries, this read digest omits delivery-only `digestId`/`generation`/`generatedAt`
+ * and permits null `orchestrator`, `target`, and `cursor`.
+ */
+export const TrackerDomainPulse = Schema.Struct({
+  host: Schema.String,
+  hubUrl: Schema.String,
+  fetchedAt: Schema.String,
+  domain: Schema.String,
+  decisionSurface: Schema.Literals(["t3", "hub"]),
+  orchestrator: Schema.NullOr(Schema.String),
+  target: Schema.NullOr(Schema.Struct({ host: Schema.String, threadId: Schema.String })),
+  hash: Schema.String,
+  attentionHash: Schema.optionalKey(Schema.String),
+  counts: Schema.optionalKey(TrackerDomainPulseCounts),
+  /** Full unclipped content fingerprints keyed by `<project>/<cardId>` for exact stale-card checks. */
+  cardHashes: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  held: Schema.Array(TrackerDomainPulseHeld),
+  digest: Schema.Struct({
+    groupKey: Schema.String,
+    title: Schema.String,
+    decisions: Schema.Array(TrackerDomainPulseDecision),
+    waits: Schema.Array(TrackerDomainPulseWait),
+    acknowledgedWaits: Schema.Array(TrackerDomainPulseWait),
+    activeProjects: Schema.Array(TrackerDomainPulseActiveProject),
+    moved: Schema.Array(Schema.String),
+    watching: Schema.Array(Schema.String),
+  }),
+  cursor: Schema.NullOr(
+    Schema.Struct({
+      lastPushedAt: Schema.NullOr(Schema.String),
+      lastDigestId: Schema.NullOr(Schema.String),
+      lastThreadId: Schema.NullOr(Schema.String),
+      generation: Schema.Number,
+      lastError: Schema.NullOr(Schema.String),
+    }),
+  ),
+});
+export type TrackerDomainPulse = typeof TrackerDomainPulse.Type;
+
+export const TrackerGetDomainPulseInput = Schema.Struct({
+  domain: TrimmedNonEmptyString.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,63}$/)),
+});
+export type TrackerGetDomainPulseInput = typeof TrackerGetDomainPulseInput.Type;
+
+export const TrackerAnswerDomainCardInput = Schema.Struct({
+  domain: TrimmedNonEmptyString.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,63}$/)),
+  workId: TrackerWorkId,
+  cardId: TrimmedNonEmptyString,
+  /** The card's optionsHash (`version`) as seen in the pulse, or empty for non-option cards. */
+  expectedVersion: Schema.String,
+  /** Full unclipped card content fingerprint from `pulse.cardHashes[key]`, when present. */
+  expectedFingerprint: Schema.optionalKey(Schema.String),
+  /** Displayed card wording/kind snapshot fallback for older hubs without `cardHashes`. */
+  expectedTitle: Schema.optionalKey(Schema.String),
+  expectedQuestion: Schema.optionalKey(Schema.String),
+  expectedKind: Schema.optionalKey(Schema.Literals(["choice", "question", "hub"])),
+  status: Schema.optionalKey(
+    Schema.NullOr(Schema.Literals(["open", "approved", "rejected", "answered"])),
+  ),
+  option: Schema.optionalKey(Schema.String),
+  comment: Schema.String,
+  /** When true and Tracker reports `routing: "none"` (e.g. orchestrator's own card), trigger handoff. */
+  autoHandoff: Schema.optionalKey(Schema.Boolean),
+});
+export type TrackerAnswerDomainCardInput = typeof TrackerAnswerDomainCardInput.Type;
+
+export const TrackerAckDomainWaitInput = Schema.Struct({
+  domain: TrimmedNonEmptyString.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,63}$/)),
+  project: TrackerWorkId,
+  key: TrimmedNonEmptyString,
+  action: Schema.Literals(["acknowledge", "unacknowledge"]),
+  /** Required stale-check guard for `acknowledge` (matches displayed wait text). */
+  text: Schema.optionalKey(Schema.String),
+  /** Stale-check guard for `unacknowledge` (matches displayed snooze expiry). */
+  acknowledgedUntil: Schema.optionalKey(Schema.String),
+});
+export type TrackerAckDomainWaitInput = typeof TrackerAckDomainWaitInput.Type;
 
 export const TrackerDoneDecidingInput = Schema.Struct({
   workId: TrackerWorkId,

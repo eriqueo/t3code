@@ -2072,3 +2072,311 @@ it("renders automatic completion as a work entry instead of a user bubble", () =
     })[0]?.kind,
   ).toBe("message");
 });
+
+describe("tracker digest and automated sweep suppression", () => {
+  const now = DateTime.makeUnsafe("2026-12-07T12:00:00.000Z");
+  const threadId = ThreadId.make("thread:orch");
+  const baseRow = (item: OrchestrationV2TurnItem, position: number) => ({
+    item,
+    position,
+    visibility: "local" as const,
+    sourceThreadId: threadId,
+    sourceItemId: item.id,
+  });
+
+  const digestItem = (
+    id: string,
+    overrides: Partial<Extract<OrchestrationV2TurnItem, { readonly type: "decision_digest" }>> = {},
+  ): Extract<OrchestrationV2TurnItem, { readonly type: "decision_digest" }> => ({
+    id: TurnItemId.make(id),
+    threadId,
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "waiting",
+    title: "Infra pulse",
+    startedAt: now,
+    completedAt: null,
+    updatedAt: now,
+    type: "decision_digest",
+    digestStatus: "current",
+    answers: [],
+    waitActions: [],
+    projectActions: [],
+    digest: {
+      groupKey: "domain-pulse:infra",
+      digestId: id,
+      generation: 1,
+      title: "Infra pulse",
+      generatedAt: "2026-12-07T12:00:00Z",
+      decisions: [
+        {
+          key: "alpha/c1",
+          project: "alpha",
+          projectTitle: "Alpha",
+          cardId: "c1",
+          title: "Pick",
+          question: "Which?",
+          kind: "choice",
+          options: [{ id: "a", label: "A" }],
+          urgency: "normal",
+          version: "v1",
+        },
+      ],
+      waits: [],
+      acknowledgedWaits: [],
+      activeProjects: [],
+      moved: [],
+      watching: [],
+    },
+    ...overrides,
+  });
+
+  it("drops superseded digests and empty ambient digests while retaining shelf-only digests across incremental updates", () => {
+    const current = baseRow(digestItem("d1"), 0);
+    const ambient = baseRow(
+      digestItem("d2", {
+        digest: {
+          ...digestItem("d2").digest,
+          decisions: [],
+          waits: [{ text: "Vendor", on: "external" }],
+        },
+      }),
+      1,
+    );
+    const shelfOnly = baseRow(
+      digestItem("d3", {
+        digest: {
+          ...digestItem("d3").digest,
+          decisions: [],
+          acknowledgedWaits: [
+            { text: "Shelved", key: "wait:alpha/p1", project: "alpha", on: "eric" },
+          ],
+        },
+      }),
+      2,
+    );
+
+    const first = deriveTimelineEntriesFromVisibleTurnItemsWithState({
+      optimisticMessages: [],
+      visibleTurnItems: [current, ambient, shelfOnly],
+    });
+    expect(first.entries.map((entry) => entry.id)).toEqual(["d1", "d3"]);
+
+    // Transition d1 from current -> superseded: incremental rebuild must remove the tombstone.
+    const superseded = baseRow(
+      digestItem("d1", { digestStatus: "superseded", status: "cancelled" }),
+      0,
+    );
+    const secondInput = {
+      optimisticMessages: [],
+      visibleTurnItems: [superseded, ambient, shelfOnly],
+    };
+    const second = deriveTimelineEntriesFromVisibleTurnItemsWithState(secondInput, first);
+    expect(second.entries).toEqual(deriveTimelineEntriesFromVisibleTurnItems(secondInput));
+    expect(second.entries.map((entry) => entry.id)).toEqual(["d3"]);
+  });
+
+  it("suppresses automated Sweep wakes and routine quiet runs, and reopens cached prefix on approval or failure", () => {
+    const quietRun = RunId.make("run:quiet-1");
+    const alertingRun = RunId.make("run:alert-1");
+    const wakeItem: OrchestrationV2TurnItem = {
+      id: TurnItemId.make("u-quiet"),
+      threadId,
+      runId: quietRun,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed",
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      type: "user_message",
+      messageId: MessageId.make("m-quiet"),
+      text: "Sweep infra. Read /etc/agent-harness/roles/orchestrator/protocol.md.",
+      inputIntent: "turn_start",
+      createdBy: "user",
+      creationSource: "server",
+      attachments: [],
+    };
+    const quietReply: OrchestrationV2TurnItem = {
+      id: TurnItemId.make("a-quiet"),
+      threadId,
+      runId: quietRun,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 2,
+      status: "completed",
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      type: "assistant_message",
+      messageId: MessageId.make("ma-quiet"),
+      text: "Nothing new in infra.",
+      streaming: false,
+    };
+    const alertWake: OrchestrationV2TurnItem = {
+      ...wakeItem,
+      id: TurnItemId.make("u-alert"),
+      runId: alertingRun,
+      messageId: MessageId.make("m-alert"),
+      ordinal: 3,
+    };
+    const alertReply: OrchestrationV2TurnItem = {
+      ...quietReply,
+      id: TurnItemId.make("a-alert"),
+      runId: alertingRun,
+      messageId: MessageId.make("ma-alert"),
+      text: "Heads up: deploy failed.",
+      ordinal: 4,
+    };
+    const approval: OrchestrationV2TurnItem = {
+      id: TurnItemId.make("req-quiet"),
+      threadId,
+      runId: quietRun,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 5,
+      status: "waiting",
+      title: "Run command",
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+      type: "approval_request",
+      requestId: RuntimeRequestId.make("req-1"),
+      requestKind: "command",
+      prompt: "systemctl restart",
+    };
+
+    const initialInput = {
+      optimisticMessages: [],
+      runs: [
+        { id: quietRun, quiet: true, status: "running" as const },
+        { id: alertingRun, quiet: false, status: "completed" as const },
+      ],
+      visibleTurnItems: [
+        baseRow(wakeItem, 0),
+        baseRow(quietReply, 1),
+        baseRow(alertWake, 2),
+        baseRow(alertReply, 3),
+      ],
+    };
+    const initial = deriveTimelineEntriesFromVisibleTurnItemsWithState(initialInput);
+    // Routine quiet run is fully hidden; alerting run hides only the automated Sweep prompt and keeps the agent reply.
+    expect(initial.entries.map((entry) => entry.id)).toEqual(["ma-alert"]);
+
+    // Appending an approval to the quiet run invalidates cache and reveals the run's reply + approval (still hiding its Sweep prompt).
+    const withApprovalInput = {
+      ...initialInput,
+      visibleTurnItems: [...initialInput.visibleTurnItems, baseRow(approval, 4)],
+    };
+    const withApproval = deriveTimelineEntriesFromVisibleTurnItemsWithState(
+      withApprovalInput,
+      initial,
+    );
+    expect(withApproval.entries).toEqual(
+      deriveTimelineEntriesFromVisibleTurnItems(withApprovalInput),
+    );
+    expect(withApproval.entries.map((entry) => entry.id)).toEqual([
+      "ma-quiet",
+      "ma-alert",
+      "req-quiet",
+    ]);
+
+    // Marking the quiet run failed also reopens its reply while keeping the automated prompt hidden.
+    const failedInput = {
+      ...initialInput,
+      runs: [
+        { id: quietRun, quiet: true, status: "failed" as const },
+        { id: alertingRun, quiet: false, status: "completed" as const },
+      ],
+    };
+    const failed = deriveTimelineEntriesFromVisibleTurnItemsWithState(failedInput, initial);
+    expect(failed.entries).toEqual(deriveTimelineEntriesFromVisibleTurnItems(failedInput));
+    expect(failed.entries.map((entry) => entry.id)).toEqual(["ma-quiet", "ma-alert"]);
+  });
+
+  it("suppresses inherited quiet non-Sweep prompts in forked threads even when local runs omit the parent run", () => {
+    const parentQuietRun = RunId.make("run:parent-quiet");
+    const parentPrompt: OrchestrationV2TurnItem = {
+      id: TurnItemId.make("u-parent-quiet"),
+      threadId: ThreadId.make("thread:parent"),
+      runId: parentQuietRun,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed",
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      type: "user_message",
+      messageId: MessageId.make("m-parent-quiet"),
+      text: "Tickets: 2 open in infra.",
+      inputIntent: "turn_start",
+      createdBy: "user",
+      creationSource: "server",
+      attachments: [],
+    };
+    const parentReply: OrchestrationV2TurnItem = {
+      id: TurnItemId.make("a-parent-quiet"),
+      threadId: ThreadId.make("thread:parent"),
+      runId: parentQuietRun,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 2,
+      status: "completed",
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      type: "assistant_message",
+      messageId: MessageId.make("ma-parent-quiet"),
+      text: "Triaged quietly.",
+      streaming: false,
+    };
+
+    const inheritedRows = [
+      { ...baseRow(parentPrompt, 0), visibility: "inherited" as const, runQuiet: true },
+      { ...baseRow(parentReply, 1), visibility: "inherited" as const, runQuiet: true },
+    ];
+    expect(
+      deriveTimelineEntriesFromVisibleTurnItems({
+        optimisticMessages: [],
+        runs: [],
+        visibleTurnItems: inheritedRows,
+      }),
+    ).toEqual([]);
+
+    // Inherited failed quiet run reveals the reply while keeping the server prompt hidden.
+    const failedInherited = inheritedRows.map((row) => ({ ...row, runFailed: true }));
+    expect(
+      deriveTimelineEntriesFromVisibleTurnItems({
+        optimisticMessages: [],
+        runs: [],
+        visibleTurnItems: failedInherited,
+      }).map((entry) => entry.id),
+    ).toEqual(["ma-parent-quiet"]);
+  });
+});

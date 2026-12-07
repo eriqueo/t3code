@@ -1,0 +1,279 @@
+import { EnvironmentId, type TrackerDomainPulse } from "@t3tools/contracts";
+import { expect, it, vi } from "vite-plus/test";
+
+import "~/index.css";
+import { render } from "../../../test/render";
+import { DomainPulsePanel } from "./DomainPulsePanel";
+
+const state = vi.hoisted(() => ({
+  pulse: null as TrackerDomainPulse | null,
+  ownerWorkId: "infra-orchestrator" as string | null,
+  commands: [] as Array<unknown>,
+  sentMessages: [] as Array<string>,
+  answerCmd: { tag: "answer" },
+  ackCmd: { tag: "ack" },
+  ownerCmd: { tag: "owner" },
+}));
+
+vi.mock("./UnifiedProjectTitle", () => ({
+  UnifiedProjectTitle: (props: { readonly title: string }) => <span>{props.title}</span>,
+}));
+
+vi.mock("./TrackerPanel", () => ({
+  TrackerHubNotice: (props: { readonly error: string }) => <div role="alert">{props.error}</div>,
+}));
+
+vi.mock("~/state/tracker", () => ({
+  useTrackerDomainPulse: () => ({
+    value: state.pulse,
+    error: null,
+    loading: state.pulse === null,
+  }),
+  errorText: String,
+}));
+
+vi.mock("~/state/server", () => ({
+  serverEnvironment: {
+    trackerAnswerDomainCard: { ...state.answerCmd, permissionAtom: () => null },
+    trackerAckDomainWait: { ...state.ackCmd, permissionAtom: () => null },
+    trackerThreadOwner: state.ownerCmd,
+  },
+}));
+
+vi.mock("~/state/use-atom-command", () => ({
+  useAtomCommand: (cmd: unknown) => async (payload: unknown) => {
+    if (cmd === state.ownerCmd) {
+      return { _tag: "Success", value: { workId: state.ownerWorkId } };
+    }
+    state.commands.push(payload);
+    return {
+      _tag: "Success",
+      value: {
+        ...state.pulse!,
+        fetchedAt: "2026-12-07T12:05:00Z",
+        digest: {
+          ...state.pulse!.digest,
+          decisions: [],
+        },
+      },
+    };
+  },
+}));
+
+vi.mock("@effect/atom-react", async (original) => ({
+  ...(await original<typeof import("@effect/atom-react")>()),
+  useAtomValue: () => true,
+}));
+
+const environmentId = EnvironmentId.make("environment:test");
+
+const samplePulse = (): TrackerDomainPulse => ({
+  host: "hwc-work",
+  hubUrl: "http://hwc-work:8765",
+  fetchedAt: "2026-12-07T12:00:00Z",
+  domain: "infra",
+  decisionSurface: "t3",
+  orchestrator: "infra-orchestrator",
+  target: { host: "hwc-work", threadId: "t-orch" },
+  hash: "hash-1",
+  attentionHash: "attn-1",
+  counts: {
+    active: 14,
+    running: 5,
+    waitingOnEric: 2,
+    blocked: 1,
+    prWatch: 2,
+    hold: 1,
+    idle: 3,
+  },
+  held: [{ project: "p-held", askKey: "p-held/c1", title: "Held ask" }],
+  digest: {
+    groupKey: "domain-pulse:infra",
+    title: "Infra pulse",
+    decisions: [
+      {
+        key: "alpha/pick",
+        project: "alpha",
+        projectTitle: "Alpha",
+        cardId: "pick",
+        title: "Choose rollout targets",
+        question: "Which hosts?",
+        kind: "choice",
+        options: [
+          { id: "work", label: "Workstation", consequence: "Fastest check", recommended: true },
+          { id: "laptop", label: "Laptop" },
+        ],
+        urgency: "blocking",
+        version: "v1",
+      },
+    ],
+    waits: [
+      {
+        key: "wait:alpha/P2",
+        project: "alpha",
+        projectTitle: "Alpha",
+        on: "eric",
+        text: "Approve restart",
+        due: "2026-12-08",
+        severity: "amber",
+      },
+      {
+        key: "wait:beta/P1",
+        project: "beta",
+        projectTitle: "Beta",
+        on: "vendor",
+        text: "External vendor reply",
+      },
+    ],
+    acknowledgedWaits: [
+      {
+        key: "wait:gamma/P1",
+        project: "gamma",
+        projectTitle: "Gamma",
+        on: "eric",
+        text: "Shelved wait",
+        acknowledgedUntil: "2026-12-09T09:00:00Z",
+      },
+    ],
+    activeProjects: [
+      {
+        project: "alpha",
+        title: "Alpha",
+        state: "waiting-on-eric",
+        summary: "Waiting for host choice",
+        watches: 1,
+      },
+    ],
+    moved: ["Alpha completed phase P1"],
+    watching: ["PR #42 checks"],
+  },
+  cursor: {
+    lastPushedAt: "2026-12-07T11:55:00Z",
+    lastDigestId: "infra-1",
+    lastThreadId: "t-orch",
+    generation: 3,
+    lastError: null,
+  },
+});
+
+it("renders four collapsible tiers with live counts and answers decisions in place including free-text overrides", async () => {
+  state.pulse = samplePulse();
+  state.commands = [];
+  state.sentMessages = [];
+
+  await using screen = await render(
+    <DomainPulsePanel
+      environmentId={environmentId}
+      threadId="t-orch"
+      domainId="infra"
+      domainLabel="Infra"
+      domainColour="#3b82f6"
+      hubUrl="http://hwc-work:8765"
+      onSendToConversation={async (text) => {
+        state.sentMessages.push(text);
+      }}
+    />,
+  );
+
+  // Header shows live uncapped counts.
+  await expect.element(screen.getByText("14 active")).toBeVisible();
+  await expect.element(screen.getByText("5 running")).toBeVisible();
+  await expect.element(screen.getByText("2 waiting")).toBeVisible();
+  await expect.element(screen.getByText("1 blocked")).toBeVisible();
+
+  // Tier 1 (Needs You) and Tier 2 (Active Projects) start expanded; Tiers 3 & 4 start collapsed.
+  await expect.element(screen.getByText("Choose rollout targets")).toBeVisible();
+  await expect.element(screen.getByText("Waiting for host choice")).toBeVisible();
+  await expect.element(screen.getByText("External vendor reply")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Alpha completed phase P1")).not.toBeInTheDocument();
+
+  // Expanding Tier 3 and Tier 4 reveals external waits, watches, held asks, movement, and shelf.
+  await screen.getByRole("button", { name: /Waiting, Watching & Held/ }).click();
+  await expect.element(screen.getByText("External vendor reply")).toBeVisible();
+  await expect.element(screen.getByText("PR #42 checks")).toBeVisible();
+  await expect.element(screen.getByText(/Held ask/)).toBeVisible();
+
+  await screen.getByRole("button", { name: /Recent Movement & Acknowledged/ }).click();
+  await expect.element(screen.getByText("Alpha completed phase P1")).toBeVisible();
+  await expect.element(screen.getByText("Shelved wait")).toBeVisible();
+
+  // Typing a free-text override on a choice card submits via trackerAnswerDomainCard without an option.
+  await screen.getByRole("textbox", { name: "Comment on Choose rollout targets" }).fill("all");
+  await screen.getByRole("button", { name: "Send Custom Answer" }).click();
+
+  expect(state.commands).toEqual([
+    {
+      environmentId,
+      input: {
+        domain: "infra",
+        workId: "alpha",
+        cardId: "pick",
+        expectedVersion: "v1",
+        expectedTitle: "Choose rollout targets",
+        expectedQuestion: "Which hosts?",
+        expectedKind: "choice",
+        status: "answered",
+        comment: "all",
+        autoHandoff: false,
+      },
+    },
+  ]);
+
+  // Acknowledge wait calls trackerAckDomainWait with text stale guard.
+  await screen.getByRole("button", { name: "Acknowledge" }).click();
+  expect(state.commands[1]).toEqual({
+    environmentId,
+    input: {
+      domain: "infra",
+      project: "alpha",
+      key: "wait:alpha/P2",
+      action: "acknowledge",
+      text: "Approve restart",
+    },
+  });
+
+  // Sending a project Steer shows a receipt while keeping controls available for follow-up actions.
+  state.ownerWorkId = "infra-orchestrator";
+  await screen.getByRole("button", { name: "Actions for Alpha" }).click();
+  await screen.getByRole("button", { name: "Steer" }).click();
+  await screen.getByRole("textbox", { name: "Instruction for Alpha" }).fill("Rebase first");
+  await screen.getByRole("button", { name: "Send Steer" }).click();
+  await expect.element(screen.getByText("Sent: Steer")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Actions for Alpha" })).toBeVisible();
+  expect(state.sentMessages).toHaveLength(1);
+
+  // If the orchestrator was relinked between render and click, dispatch verifies live owner and refuses to send.
+  state.ownerWorkId = null;
+  await screen.getByRole("button", { name: "Actions for Alpha" }).click();
+  await screen.getByRole("button", { name: "Close" }).click();
+  await screen.getByRole("button", { name: "Send Close" }).click();
+  expect(state.sentMessages).toHaveLength(1);
+});
+
+it("hides conversation-sending controls when browsing an unlinked or moved orchestrator", async () => {
+  state.pulse = samplePulse();
+  state.commands = [];
+  state.sentMessages = [];
+
+  await using screen = await render(
+    <DomainPulsePanel
+      environmentId={environmentId}
+      threadId="t-old-moved-thread"
+      domainId="infra"
+      domainLabel="Infra"
+      domainColour={null}
+      hubUrl="http://hwc-work:8765"
+      onSendToConversation={async (text) => {
+        state.sentMessages.push(text);
+      }}
+    />,
+  );
+
+  // Even if onSendToConversation is defined, pulse.target mismatch hides conversation-sending controls.
+  await expect.element(screen.getByRole("button", { name: "Acknowledge" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Accept" })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Reply" })).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("button", { name: "Actions for Alpha" }))
+    .not.toBeInTheDocument();
+});
