@@ -19,6 +19,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { useResizeDrag } from "~/hooks/useResizeDrag";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
+import { usePanelSwipe } from "~/hooks/usePanelSwipe";
 import { useClientSettings } from "~/hooks/useSettings";
 import {
   getLocalStorageItem,
@@ -193,6 +194,7 @@ function createSidebarOpenStore(defaultOpen: boolean, storageKey: string | undef
 
 function SidebarProvider({
   defaultOpen = true,
+  openOnMobileSwipe = false,
   storageKey,
   className,
   style,
@@ -200,6 +202,7 @@ function SidebarProvider({
   ...props
 }: React.ComponentProps<"div"> & {
   defaultOpen?: boolean;
+  openOnMobileSwipe?: boolean;
   storageKey?: string;
 }) {
   const isMobile = useMediaQuery(SIDEBAR_MOBILE_QUERY);
@@ -208,6 +211,11 @@ function SidebarProvider({
     store.subscribe,
     store.getSnapshot,
     store.getSnapshot,
+  );
+  const openMobileSwipeRef = usePanelSwipe(
+    isMobile && openOnMobileSwipe && !openMobile,
+    "right",
+    () => store.setOpenMobile(true),
   );
   const [mobileSheetMounted, setMobileSheetMounted] = React.useState(false);
   if (openMobile && !mobileSheetMounted) {
@@ -236,6 +244,7 @@ function SidebarProvider({
   return (
     <SidebarContext value={contextValue}>
       <div
+        ref={openMobileSwipeRef}
         className={cn(
           "group/sidebar-wrapper flex min-h-svh w-full",
           SIDEBAR_TITLEBAR_CONTROL_SIZE,
@@ -299,6 +308,9 @@ function Sidebar({
   resizable?: boolean | SidebarResizableOptions;
 }) {
   const { isMobile, state, openMobile, setOpenMobile, setMobileSheetMounted } = useSidebar();
+  const closeMobileSwipeRef = usePanelSwipe(isMobile && openMobile, side, () =>
+    setOpenMobile(false),
+  );
   const gt = useGT();
   // Not usePanelAnimationSettings: its navigation suppression would snap the sheet shut mid-exit when an item navigates.
   const panelAnimationDurationMs = useClientSettings(
@@ -340,6 +352,7 @@ function Sidebar({
         >
           {/* Children stay mounted while closed so their window shortcuts, like thread jumps, keep working. */}
           <SheetPopup
+            ref={closeMobileSwipeRef}
             keepMounted
             {...(panelAnimationsActive ? {} : { transitionDurationMs: 0 })}
             className={cn(

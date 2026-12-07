@@ -61,7 +61,7 @@ import { primaryServerConfigAtom, primaryServerWelcomeAtom } from "../state/serv
 import { readProject } from "../state/entities";
 
 import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
-import { isChunkLoadError } from "../lib/chunkReloadGuard";
+import { isChunkLoadError, reloadOnceForChunkLoadError } from "../lib/chunkReloadGuard";
 import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
 
 export const Route = createRootRoute({
@@ -253,6 +253,11 @@ function RootRouteBranch() {
 function RootRouteErrorView({ error }: ErrorComponentProps) {
   const router = useRouter();
   const gt = useGT();
+  const chunkLoadError = isChunkLoadError(error);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refresh the document when the router surfaces a stale chunk
+  useEffect(() => {
+    if (chunkLoadError) reloadOnceForChunkLoadError();
+  }, [chunkLoadError]);
   const message = errorMessage(error) ?? gt("An unexpected router error occurred.");
   // Router pathname rather than window.location: desktop uses hash history, where the window path is always "/".
   const pathname = useLocation({ select: (location) => location.pathname });
@@ -265,9 +270,7 @@ function RootRouteErrorView({ error }: ErrorComponentProps) {
       <div className="mt-5 flex flex-wrap gap-2">
         <Button
           size="sm"
-          onClick={() =>
-            isChunkLoadError(error) ? window.location.reload() : void router.invalidate()
-          }
+          onClick={() => (chunkLoadError ? window.location.reload() : void router.invalidate())}
         >
           <T>Try again</T>
         </Button>

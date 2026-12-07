@@ -5,18 +5,18 @@ const CHUNK_RELOAD_GUARD_KEY = "t3code:chunk-load-reloaded";
 export function reloadOnceForChunkLoadError(
   getStorage: () => Storage = () => window.sessionStorage,
   reload: () => void = () => window.location.reload(),
-  build = import.meta.env.APP_VERSION,
+  build = globalThis.document?.querySelector<HTMLScriptElement>('script[type="module"][src]')
+    ?.src || import.meta.env.APP_VERSION,
 ): boolean {
-  let alreadyReloaded: boolean;
+  const key = `${CHUNK_RELOAD_GUARD_KEY}:${build}`;
   try {
     const storage = getStorage();
-    alreadyReloaded = storage.getItem(CHUNK_RELOAD_GUARD_KEY) === build;
-    if (!alreadyReloaded) storage.setItem(CHUNK_RELOAD_GUARD_KEY, build);
+    if (storage.getItem(key) !== null) return false;
+    storage.setItem(key, "1");
   } catch {
     // Without storage, the reload guard cannot prevent an infinite loop.
     return false;
   }
-  if (alreadyReloaded) return false;
   reload();
   return true;
 }
@@ -26,12 +26,15 @@ const CHUNK_LOAD_ERROR_PREFIXES = [
   "Failed to fetch dynamically imported module", // Chromium
   "error loading dynamically imported module", // Firefox
   "Importing a module script failed", // Safari
+  "Failed to load module script",
 ];
 
 export function isChunkLoadError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : undefined;
   return (
-    message !== undefined && CHUNK_LOAD_ERROR_PREFIXES.some((prefix) => message.startsWith(prefix))
+    message !== undefined &&
+    (CHUNK_LOAD_ERROR_PREFIXES.some((prefix) => message.startsWith(prefix)) ||
+      message.includes("not a valid JavaScript MIME type for module script"))
   );
 }
 

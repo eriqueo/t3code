@@ -32,13 +32,23 @@ describe("reloadOnceForChunkLoadError", () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it("reloads again once a deploy changed the build", () => {
+  it("allows one reload for each entry after same-version deploys", () => {
     const storage = createStorageStub();
     const reload = vi.fn();
 
-    reloadOnceForChunkLoadError(() => storage, reload, "1.0.0");
-
-    expect(reloadOnceForChunkLoadError(() => storage, reload, "1.0.1")).toBe(true);
+    const entry = { src: "/assets/index-old.js" };
+    vi.stubGlobal("document", { querySelector: () => entry });
+    try {
+      expect(reloadOnceForChunkLoadError(() => storage, reload)).toBe(true);
+      expect(reloadOnceForChunkLoadError(() => storage, reload)).toBe(false);
+      entry.src = "/assets/index-new.js";
+      expect(reloadOnceForChunkLoadError(() => storage, reload)).toBe(true);
+      expect(reloadOnceForChunkLoadError(() => storage, reload)).toBe(false);
+      entry.src = "/assets/index-old.js";
+      expect(reloadOnceForChunkLoadError(() => storage, reload)).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
     expect(reload).toHaveBeenCalledTimes(2);
   });
 
@@ -58,6 +68,8 @@ describe("isChunkLoadError", () => {
     ["Failed to fetch dynamically imported module: t3code://app/assets/a.js", true],
     ["error loading dynamically imported module: https://app.t3.codes/assets/a.js", true],
     ["Importing a module script failed.", true],
+    ["'text/html' is not a valid JavaScript MIME type for module script.", true],
+    ["Failed to load module script: expected a JavaScript module.", true],
     ["Cannot read properties of undefined", false],
   ])("%s", (message, expected) => {
     expect(isChunkLoadError(new TypeError(message))).toBe(expected);

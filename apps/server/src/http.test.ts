@@ -557,6 +557,22 @@ it.layer(
     }),
   );
 
+  it.effect("does not serve the SPA shell for missing build assets", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const staticDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-static-missing-" });
+      yield* fs.writeFileString(path.join(staticDir, "index.html"), "<html>app</html>");
+      const request = yield* makeStaticRequest(staticDir);
+
+      for (const method of ["GET", "HEAD"] as const) {
+        const response = yield* request("/assets/missing.js", { method });
+        expect(response.status).toBe(404);
+        expect(response.headers["cache-control"]).toBe("no-store");
+      }
+    }),
+  );
+
   it.effect("closes static descriptors after GET, HEAD, 304, and request cancellation", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

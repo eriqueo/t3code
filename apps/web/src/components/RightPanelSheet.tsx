@@ -1,6 +1,8 @@
 import { T } from "gt-react";
 import { type ReactNode } from "react";
 
+import { useMediaQuery } from "../hooks/useMediaQuery";
+import { usePanelSwipe } from "../hooks/usePanelSwipe";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "./ui/sheet";
 
 export function RightPanelSheet(props: {
@@ -9,6 +11,8 @@ export function RightPanelSheet(props: {
   open: boolean;
   onClose: () => void;
 }) {
+  const isMobile = useMediaQuery("max-md");
+  const closeSwipeRef = usePanelSwipe(isMobile && props.open, "right", props.onClose);
   return (
     <Sheet
       open={props.open}
@@ -22,6 +26,7 @@ export function RightPanelSheet(props: {
       }}
     >
       <SheetPopup
+        ref={closeSwipeRef}
         transitionDurationMs={props.animationDurationMs}
         side="right"
         showCloseButton={false}

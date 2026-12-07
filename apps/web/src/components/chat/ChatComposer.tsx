@@ -252,7 +252,14 @@ import { observeResize } from "~/lib/observeResize";
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
 import { m as resolveMessage } from "../../i18n/messages";
-import { BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
+import {
+  BuildingIcon,
+  CheckIcon,
+  CornerUpRightIcon,
+  ListPlusIcon,
+  PlayIcon,
+  ReplyIcon,
+} from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { assistantCitationNavigation } from "../../lib/assistantCitationNavigation";
@@ -1336,22 +1343,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     !composerDraftHasUserContent(composerDraft) &&
     !messageHasPreparingImages &&
     !isEditingQueuedMessage;
-  const collapsedComposerPrimaryActionDisabled =
-    phase === "running" ||
-    isSendBusy ||
-    composerSendHeld ||
-    isSendDisabled ||
-    noProviderAvailable ||
-    projectSelectionRequired ||
-    environmentUnavailable !== null ||
-    (!hasMessageToSend && !showResumeAction);
-  const collapsedComposerPrimaryActionLabel = composerSendHeld
-    ? gt("Sending when ready")
-    : showResumeAction
-      ? gt("Resume thread")
-      : props.resumeCompactionTokens !== null && !props.keepFullHistory
-        ? gt("Open composer to compact and send")
-        : gt("Send message");
   const showMobilePendingAnswerActions =
     isMobileViewport && !isComposerCollapsedMobile && pendingPrimaryAction !== null;
 
@@ -2757,6 +2748,36 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     codexFeedback: selectedProvider === "codex" && multipleModelSelections === null,
     freshSession: props.onFreshSession !== undefined,
   });
+  const isRunningMessageDispatch =
+    (phase === "running" || phase === "connecting") && !draftRunsLocally;
+  const collapsedDispatchMode = resolveComposerDispatchMode({
+    running: isRunningMessageDispatch,
+    activeTurnDefault: followUpBehavior,
+    canSteer,
+    alternateModifier: false,
+  });
+  const collapsedComposerPrimaryActionDisabled =
+    !canOperateThread ||
+    isSendBusy ||
+    composerSendHeld ||
+    isSendDisabled ||
+    noProviderAvailable ||
+    projectSelectionRequired ||
+    environmentUnavailable !== null ||
+    (!hasMessageToSend && !showResumeAction);
+  const collapsedComposerPrimaryActionLabel = composerSendHeld
+    ? gt("Sending when ready")
+    : showResumeAction
+      ? gt("Resume thread")
+      : props.resumeCompactionTokens !== null && !props.keepFullHistory
+        ? gt("Open composer to compact and send")
+        : isEditingQueuedMessage
+          ? gt("Update queued message")
+          : collapsedDispatchMode === "queue"
+            ? gt("Queue message")
+            : isRunningMessageDispatch
+              ? gt("Steer message")
+              : gt("Send message");
   const replyBannerItems: readonly ComposerBannerStackItem[] = replyTo
     ? [
         {
@@ -3808,6 +3829,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       <Spinner size="sm" aria-hidden="true" />
                     ) : showResumeAction ? (
                       <PlayIcon className="size-4 fill-current" aria-hidden="true" />
+                    ) : isEditingQueuedMessage ? (
+                      <CheckIcon className="size-4" aria-hidden="true" />
+                    ) : collapsedDispatchMode === "queue" ? (
+                      <ListPlusIcon className="size-4" aria-hidden="true" />
+                    ) : isRunningMessageDispatch ? (
+                      <CornerUpRightIcon className="size-4" aria-hidden="true" />
                     ) : (
                       <svg
                         width="16"
@@ -4085,7 +4112,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     compact={isComposerPrimaryActionsCompact}
                     canOperateThread={canOperateThread}
                     pendingAction={pendingPrimaryAction}
-                    isRunning={(phase === "running" || phase === "connecting") && !draftRunsLocally}
+                    isRunning={isRunningMessageDispatch}
                     canInterrupt={canInterrupt}
                     runId={activeThread?.runtime?.activeRunId ?? null}
                     followUpBehavior={followUpBehavior}
