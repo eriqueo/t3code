@@ -47,7 +47,9 @@ import { toastManager } from "./ui/toast";
 interface NotificationState extends ThreadNotificationObservation {
   readonly raw: OrchestrationV2ThreadShell;
   readonly subagentRequest: PendingSubagentRequest | null;
+  readonly subagentRequestId: string | null;
   readonly thread: EnvironmentThreadShell;
+  readonly delegatedAttention: boolean;
   readonly status: SidebarThreadStatus;
 }
 
@@ -70,7 +72,12 @@ export function startThreadNotifications(
 ): () => void {
   const pending = new Map<
     string,
-    { environmentId: EnvironmentId; threadId: ThreadId; notification: Notification }
+    {
+      environmentId: EnvironmentId;
+      threadId: ThreadId;
+      notification: Notification;
+      delegatedAttention: boolean;
+    }
   >();
   const watched = new Map<EnvironmentId, WatchedEnvironment>();
 
@@ -78,23 +85,39 @@ export function startThreadNotifications(
     environmentId: EnvironmentId,
     threadId: ThreadId,
     notification: Notification,
+    delegatedAttention: boolean,
   ) => {
     pending.get(notification.tag)?.notification.close();
-    pending.set(notification.tag, { environmentId, threadId, notification });
+    pending.set(notification.tag, { environmentId, threadId, notification, delegatedAttention });
     setNotificationBadge(pending.size);
   };
   // Toast ids by thread key, so hiding or opening a thread, or removing its environment, closes them.
-  const openToasts = new Map<string, Array<ToastId>>();
+  const openToasts = new Map<string, Array<{ id: ToastId; delegatedAttention: boolean }>>();
   const forgetToast = (key: string, toastId: ToastId) => {
-    const remaining = (openToasts.get(key) ?? []).filter((id) => id !== toastId);
+    const remaining = (openToasts.get(key) ?? []).filter((toast) => toast.id !== toastId);
     if (remaining.length === 0) openToasts.delete(key);
     else openToasts.set(key, remaining);
   };
-  const closeToasts = (shouldClose: (key: string) => boolean) => {
-    for (const [key, toastIds] of openToasts) {
-      if (!shouldClose(key)) continue;
-      for (const toastId of toastIds) toastManager.close(toastId);
-      openToasts.delete(key);
+  const closeToasts = (shouldClose: (key: string, delegatedAttention: boolean) => boolean) => {
+    for (const [key, toasts] of openToasts) {
+      const remaining = toasts.filter((toast) => {
+        if (!shouldClose(key, toast.delegatedAttention)) return true;
+        toastManager.close(toast.id);
+        return false;
+      });
+      if (remaining.length === 0) openToasts.delete(key);
+      else openToasts.set(key, remaining);
+    }
+  };
+  const clearDelegatedAlert = (environmentId: EnvironmentId, threadId: ThreadId) => {
+    const key = threadKey({ environmentId, threadId });
+    closeToasts((toastKey, delegatedAttention) => toastKey === key && delegatedAttention);
+    const tag = threadNotificationTag(environmentId, threadId);
+    const notification = pending.get(tag);
+    if (notification?.delegatedAttention) {
+      notification.notification.close();
+      pending.delete(tag);
+      setNotificationBadge(pending.size);
     }
   };
   const activeThread = () =>
@@ -145,6 +168,8 @@ export function startThreadNotifications(
       return;
     const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
     const active = activeThread();
+    const delegatedAttention = kind === "input" && state.delegatedAttention;
+    const focused = document.visibilityState === "visible" && document.hasFocus();
     const title =
       kind === "completion"
         ? m(msg("Thread completed"))
@@ -164,13 +189,15 @@ export function startThreadNotifications(
     }
     if (
       inAppNotificationsEnabled &&
-      document.visibilityState === "visible" &&
-      document.hasFocus() &&
-      (active.environmentId !== environmentId || active.threadId !== thread.id)
+      focused &&
+      (delegatedAttention ||
+        active.environmentId !== environmentId ||
+        active.threadId !== thread.id)
     ) {
       const toastKey = threadKey({ environmentId, threadId: thread.id });
       const toastId: ToastId = toastManager.add({
         onRemove: (): void => forgetToast(toastKey, toastId),
+        ...(delegatedAttention ? { timeout: 0 } : {}),
         type: kind === "completion" ? "success" : status === "failed" ? "error" : "warning",
         title,
         description: thread.title,
@@ -200,12 +227,15 @@ export function startThreadNotifications(
           },
         },
       });
-      openToasts.set(toastKey, [...(openToasts.get(toastKey) ?? []), toastId]);
+      openToasts.set(toastKey, [
+        ...(openToasts.get(toastKey) ?? []),
+        { id: toastId, delegatedAttention },
+      ]);
       return;
     }
     if (
       !hasDesktopNotifications(mode) ||
-      (document.visibilityState === "visible" && document.hasFocus()) ||
+      (focused && !delegatedAttention) ||
       typeof Notification === "undefined" ||
       Notification.permission !== "granted"
     )
@@ -218,7 +248,7 @@ export function startThreadNotifications(
         // Windows drops clicks after a toast moves into Notification Center.
         requireInteraction: kind === "completion" && isWindowsPlatform(navigator.platform),
       });
-      trackNotification(environmentId, thread.id, notification);
+      trackNotification(environmentId, thread.id, notification, delegatedAttention);
       notification.addEventListener("click", () => {
         notification.close();
         window.focus();
@@ -257,11 +287,14 @@ export function startThreadNotifications(
         continue;
       }
       const prior = previous.get(rawThread.id);
-      const subagentRequest = subagentRequests.get(rawThread.id) ?? null;
+      const childRequest = subagentRequests.get(rawThread.id);
+      const subagentRequest = childRequest?.kind ?? null;
+      const subagentRequestId = childRequest?.id ?? null;
       if (
         !entry.reconnecting &&
         prior?.raw === rawThread &&
-        prior.subagentRequest === subagentRequest
+        prior.subagentRequest === subagentRequest &&
+        prior.subagentRequestId === subagentRequestId
       ) {
         next.set(rawThread.id, prior);
         continue;
@@ -275,7 +308,14 @@ export function startThreadNotifications(
         status === "approval" ||
         status === "failed" ||
         status === "limited";
-      const requestId = needsAttention ? resolveBackgroundThreadRequest(thread).requestId : null;
+      const request = resolveBackgroundThreadRequest(thread);
+      const delegatedAttention =
+        subagentRequest !== null && request.request !== null && request.requestId === null;
+      const requestId = needsAttention
+        ? delegatedAttention
+          ? subagentRequestId
+          : request.requestId
+        : null;
       // Queued messages become the latest run while a request stays pending, so a request
       // with an id is keyed by that id alone and announces once.
       const attention = !needsAttention
@@ -290,8 +330,11 @@ export function startThreadNotifications(
       const state = {
         raw: rawThread,
         subagentRequest,
+        subagentRequestId,
         thread,
         status,
+        delegatedAttention,
+        alertOnFirstObservation: delegatedAttention,
         attention,
         requestId,
         settled,
@@ -303,6 +346,13 @@ export function startThreadNotifications(
     }
     entry.reconnecting = false;
     entry.previous = next;
+    for (const [threadId, prior] of previous) {
+      if (!prior.delegatedAttention) continue;
+      const state = next.get(threadId);
+      if (!state?.delegatedAttention || state.attention !== prior.attention) {
+        clearDelegatedAlert(environmentId, threadId);
+      }
+    }
     entry.gate.retain(new Set(next.keys()));
     const now = Date.now();
     for (const [prior, state] of changed) {

@@ -2061,7 +2061,7 @@ describe("ChatGPT sharing presentation", () => {
 
   it("matches exhausted quota windows through model aliases such as antigravity-default", () => {
     const antigravity = provider({
-      driver: "antigravity",
+      driver: ProviderDriverKind.make("antigravity"),
       models: [
         {
           slug: "gemini-4-neon-high",
@@ -2069,6 +2069,7 @@ describe("ChatGPT sharing presentation", () => {
           isCustom: false,
           isDefault: true,
           aliases: ["antigravity-default"],
+          capabilities: null,
         },
       ],
       usageLimits: {

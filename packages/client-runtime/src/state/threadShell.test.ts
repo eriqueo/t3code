@@ -145,7 +145,7 @@ describe("v2 thread shell lists", () => {
     registry.dispose();
   });
 
-  it("keeps a live subagent question inside the parent without flagging its thread", () => {
+  it.each([true, false])("flags only blocking subagent questions (blocking: %s)", (blocking) => {
     const { registry, threads, snapshotAtom } = makeHarness();
     const root = v2ThreadShell;
     const child = {
@@ -163,6 +163,7 @@ describe("v2 thread shell lists", () => {
         id: RuntimeRequestId.make("question"),
         kind: "user_input" as const,
         createdAt: v2Now,
+        blocking,
       },
     };
     const inputs = threads.childThreadInputsAtom({ environmentId, threadId: root.id });
@@ -172,7 +173,7 @@ describe("v2 thread shell lists", () => {
     expect(
       registry.get(threads.threadShellAtom({ environmentId, threadId: root.id }))
         ?.pendingSubagentRequest,
-    ).toBeNull();
+    ).toBe(blocking ? "user_input" : null);
     registry.set(snapshotAtom(environmentId), {
       ...v2ShellSnapshot,
       threads: [root, { ...child, status: "queued" as const }],
@@ -183,6 +184,10 @@ describe("v2 thread shell lists", () => {
       threads: [root, { ...child, status: "completed" as const, activityRunStatus: null }],
     });
     expect(registry.get(inputs)).toEqual([]);
+    expect(
+      registry.get(threads.threadShellAtom({ environmentId, threadId: root.id }))
+        ?.pendingSubagentRequest,
+    ).toBeNull();
     const { activityRunStatus: _omitted, ...legacyChild } = child;
     registry.set(snapshotAtom(environmentId), {
       ...v2ShellSnapshot,

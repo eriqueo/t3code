@@ -27,7 +27,7 @@ export interface SubagentRequestAwareness {
   readonly requestId: RuntimeRequestId;
   /** The child's own update time, which moves whenever its request changes. */
   readonly updatedAt: DateTime.Utc;
-  /** A card only the user can answer, rather than an approval. */
+  /** A blocking question or user-only card, rather than an approval. */
   readonly waitsForInput?: boolean;
 }
 
@@ -39,9 +39,19 @@ export interface SubagentRequestAwareness {
 export const turnItemCanChangeUserWait = (item: { readonly type: string }) =>
   item.type === "secret_request" || item.type === "link_request" || item.type === "user_message";
 
+export function requestNeedsAttention(
+  request: OrchestrationV2ThreadShell["pendingRuntimeRequest"],
+): boolean {
+  return (
+    request !== null &&
+    request.kind !== "auth_refresh" &&
+    (request.kind !== "user_input" || request.blocking === true || request.userOnly === true)
+  );
+}
+
 /**
- * Provider-native subagents ask on their parent. The coordinator answers child questions,
- * but not a card only the user can answer, such as a secret.
+ * Provider-native subagents ask on their parent. Non-blocking child questions can be handled
+ * by the coordinator while the child keeps working.
  */
 export function subagentAwaitsUser(
   thread: Pick<
@@ -49,11 +59,8 @@ export function subagentAwaitsUser(
     "activityRunStatus" | "creationSource" | "lineage" | "pendingRuntimeRequest"
   >,
 ): boolean {
-  const kind = thread.pendingRuntimeRequest?.kind;
   return (
-    kind !== undefined &&
-    kind !== "auth_refresh" &&
-    (kind !== "user_input" || thread.pendingRuntimeRequest?.userOnly === true) &&
+    requestNeedsAttention(thread.pendingRuntimeRequest) &&
     thread.lineage.relationshipToParent === "subagent" &&
     !isProviderNativeSubagentThread(thread) &&
     // The activity run stays set when a follow-up is queued behind a blocked run.

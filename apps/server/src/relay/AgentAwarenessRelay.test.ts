@@ -340,7 +340,10 @@ const makeTestRelay = Effect.fnUntraced(function* (
 });
 
 describe("AgentAwarenessRelay", () => {
-  it.effect("publishes the parent as needing approval while its subagent waits", () =>
+  it.effect.each([
+    ["command", "waiting_for_approval"],
+    ["user_input", "waiting_for_input"],
+  ] as const)("publishes and clears the parent wait for a child %s request", ([kind, phase]) =>
     Effect.gen(function* () {
       const shells = yield* Ref.make(
         new Map<ThreadId, OrchestrationV2ThreadShell>([
@@ -356,11 +359,15 @@ describe("AgentAwarenessRelay", () => {
       });
       yield* relay.publishThread(THREAD_ID);
       yield* setShell(shell({ status: "completed" }));
-      yield* setShell(waitingChild());
+      const child = waitingChild();
+      yield* setShell({
+        ...child,
+        pendingRuntimeRequest: { ...child.pendingRuntimeRequest!, kind, blocking: true },
+      });
       yield* relay.publishThread(CHILD_THREAD_ID);
       assert.equal(publications.length, 2);
       assert.isTrue(publications[1]?.url.includes(`/threads/${THREAD_ID}/`) ?? false);
-      assert.equal(publications[1]?.state?.phase, "waiting_for_approval");
+      assert.equal(publications[1]?.state?.phase, phase);
 
       // A rename keeps the same request's alert time, so the phone doesn't re-alert.
       yield* setShell(

@@ -1,5 +1,5 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, type OrchestrationV2ShellSnapshot } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -54,17 +54,22 @@ vi.mock(import("../state/presentation"), async (original) => {
     },
   };
 });
-vi.mock(import("../state/threads"), async (original) => {
-  const actual = await original();
+vi.mock(import("../state/threads"), async () => {
+  const { createEnvironmentThreadShellAtoms } =
+    await import("@t3tools/client-runtime/state/threads");
+  const { Atom } = await import("effect/reactivity");
+  const snapshotAtom = Atom.family((id: string) =>
+    Atom.make((get) => {
+      const state = get(shellAtom(id)) as { snapshot: Option.Option<OrchestrationV2ShellSnapshot> };
+      return Option.getOrNull(state.snapshot);
+    }),
+  );
   return {
-    ...actual,
-    environmentThreadShells: {
-      ...actual.environmentThreadShells,
-      pendingSubagentRequestsAtom: (() => noRequestsAtom) as never,
-      get delegatedUnderParentAtom() {
-        return noDelegatedAtom as never;
-      },
-    },
+    environmentThreadShells: createEnvironmentThreadShellAtoms({
+      catalogValueAtom: Atom.make({ isReady: true, entries: new Map() }),
+      hiddenThreadTagsAtom: () => Atom.make(null),
+      snapshotAtom,
+    }),
   };
 });
 vi.mock(import("../hooks/useSettings"), async (original) => ({
@@ -90,8 +95,6 @@ import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 let registry: AtomRegistry.AtomRegistry;
 const shellAtom = Atom.family((_id: string) => Atom.make<unknown>(null));
 const environmentIdsAtom = Atom.make<ReadonlyArray<string>>([]);
-const noRequestsAtom = Atom.make(new Map());
-const noDelegatedAtom = Atom.make<ReadonlySet<string>>(new Set<string>());
 state.shells = { set: (id, value) => registry.set(shellAtom(id), value) };
 
 class TestNotification extends EventTarget {
@@ -113,6 +116,7 @@ class TestNotification extends EventTarget {
 const thread = {
   id: "thread",
   title: "Test thread",
+  parentThreadId: null as string | null,
   archivedAt: null as string | null,
   hasPendingApprovals: false,
   hasPendingUserInput: false,
@@ -140,13 +144,13 @@ function toV2ThreadShell(input: typeof thread) {
     worktreePath: null,
     activeProviderThreadId: null,
     lineage: {
-      rootThreadId: input.id,
-      parentThreadId: null,
-      relationshipToParent: null,
+      rootThreadId: input.parentThreadId ?? input.id,
+      parentThreadId: input.parentThreadId,
+      relationshipToParent: input.parentThreadId !== null ? "subagent" : null,
     },
     forkedFrom: null,
     createdBy: "user",
-    creationSource: "web",
+    creationSource: input.parentThreadId !== null ? "mcp" : "web",
     latestRunId: latestTurn.turnId,
     latestRunQuiet: input.latestRunQuiet,
     activeRunId: null,
@@ -157,7 +161,7 @@ function toV2ThreadShell(input: typeof thread) {
           ? "failed"
           : "running",
     pendingRuntimeRequest: input.hasPendingUserInput
-      ? { id: input.pendingRequestId, kind: "user_input", createdAt: SHELL_NOW }
+      ? { id: input.pendingRequestId, kind: "user_input", createdAt: SHELL_NOW, blocking: true }
       : input.hasPendingApprovals
         ? { id: input.pendingRequestId, kind: "command", createdAt: SHELL_NOW }
         : null,
@@ -476,4 +480,59 @@ it("opening a thread or removing its environment closes only its in-app toasts, 
   state.inApp = false;
   app.changeSettings();
   expect(state.closeToast.mock.calls.slice(3)).toEqual([["one-other"]]);
+});
+
+it.each([
+  { flag: "hasPendingApprovals", title: "Approval needed", alreadyPending: false },
+  { flag: "hasPendingUserInput", title: "Input needed", alreadyPending: true },
+] as const)(
+  "alerts for a delegated child's $title on the open parent, then clears it",
+  async ({ flag, title, alreadyPending }) => {
+    await using app = setup();
+    focused = true;
+    state.mode = "notifications-and-sound";
+    state.inApp = true;
+    state.toast.mockReturnValue("child-wait");
+    const parent = { id: "parent", title: "Parent thread" };
+    const child = { id: "child", title: "Delegated child", parentThreadId: "parent" };
+    const pending = { ...child, [flag]: true };
+    app.openThread("one", "parent");
+    state.shells.set("one", shell(parent, alreadyPending ? pending : child));
+    app.start();
+    if (!alreadyPending) state.shells.set("one", shell(parent, pending));
+
+    expect(state.toast).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ title, description: "Parent thread" }),
+    );
+    expect(state.sound).toHaveBeenCalledExactlyOnceWith("input", expect.any(Function));
+    state.shells.set("one", shell(parent, { ...pending, title: "Updated child" }));
+    expect(state.toast).toHaveBeenCalledTimes(1);
+
+    state.shells.set("one", shell(parent, { ...pending, pendingRequestId: "request-2" }));
+    expect(state.closeToast).toHaveBeenCalledWith("child-wait");
+    expect(state.toast).toHaveBeenCalledTimes(2);
+
+    state.shells.set("one", shell(parent, child));
+    expect(state.closeToast).toHaveBeenCalledTimes(2);
+  },
+);
+
+it("badges the parent for a child approval and clears the desktop alert after resolution", async () => {
+  await using app = setup();
+  focused = true;
+  const parent = { id: "parent", title: "Parent thread" };
+  const child = { id: "child", title: "Delegated child", parentThreadId: "parent" };
+  state.shells.set("one", shell(parent, child));
+  app.openThread("one", "parent");
+  app.start();
+  state.shells.set("one", shell(parent, { ...child, hasPendingApprovals: true }));
+
+  expect(TestNotification.sent.map(({ title, options }) => [title, options.body])).toEqual([
+    ["Approval needed", "Parent thread"],
+  ]);
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+  const notification = TestNotification.sent[0]!;
+  state.shells.set("one", shell(parent, child));
+  expect(notification.close).toHaveBeenCalledOnce();
+  expect(state.badge).toHaveBeenLastCalledWith(0);
 });

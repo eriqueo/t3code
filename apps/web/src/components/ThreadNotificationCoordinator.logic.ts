@@ -10,6 +10,7 @@ export interface ThreadNotificationObservation {
   readonly attention: string | null;
   /** The pending request's id, when it has one; null whenever attention is. */
   readonly requestId: string | null;
+  readonly alertOnFirstObservation?: boolean;
   /** The thread is idle and its latest run completed. */
   readonly settled: boolean;
   /** When the latest run completed, if it did. */
@@ -105,8 +106,8 @@ export function createThreadNotificationGate<Key>(
       // The first sighting, archived or snoozed threads, and stopped or silent runs never notify completion.
       if (!prior || silenced) skip(key, next.completedAt);
       const fresh = attend(key, prior, next);
-      if (!prior || options.archived) return;
-      if (fresh) {
+      if (options.archived) return;
+      if (fresh && (prior || next.alertOnFirstObservation)) {
         notify(key, "input");
         return;
       }
