@@ -124,7 +124,7 @@ const readOutputStyleName = (
       try {
         const parsed = JSON.parse(raw) as { outputStyle?: unknown };
         if (parsed.outputStyle === undefined) {
-          return Effect.succeed(undefined);
+          return Effect.undefined;
         }
         if (
           typeof parsed.outputStyle === "string" &&

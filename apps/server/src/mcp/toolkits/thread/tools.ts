@@ -130,12 +130,20 @@ const question = Schema.Struct({
 const PendingRequestTool = Tool.make("t3_pending_request", {
   ...commandTool,
   description:
-    "Pending user questions in a thread. Omit `threadId` for this thread. list: their ids; approvals are not listed. read: one by `requestId`. respond: answer one with `answers`; this cannot approve a permission request.",
+    'Pending user questions in a thread. Omit `threadId` for this thread. list: their ids; approvals are not listed. read: one by `requestId`. respond: pass `answerEntries` with each question\'s exact id (e.g. questionId: "0") and answer. Use an array of answers for multi-select. This cannot approve a permission request.',
   parameters: Schema.Struct({
     action: Schema.Literals(["list", "read", "respond"]),
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
     requestId: Schema.optional(RuntimeRequestId),
+    answerEntries: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          questionId: Schema.String,
+          answer: Schema.Union([Schema.String, Schema.Array(Schema.String)]),
+        }),
+      ),
+    ),
     answers: Schema.optional(ProviderUserInputAnswers),
   }),
   success: Schema.Union([

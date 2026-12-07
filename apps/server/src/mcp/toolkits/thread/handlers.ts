@@ -279,7 +279,12 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     writesThread((input) =>
       Effect.gen(function* () {
         const requestId = yield* required(input.requestId, "requestId");
-        const answers = yield* required(input.answers, "answers");
+        const answers =
+          input.answerEntries === undefined
+            ? yield* required(input.answers, "answerEntries")
+            : Object.fromEntries(
+                input.answerEntries.map(({ questionId, answer }) => [questionId, answer]),
+              );
         const { threads, projection } = yield* readQuestion({
           threadId: input.threadId,
           requestId,

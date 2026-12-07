@@ -230,27 +230,52 @@ it.effect("an answered question reports already answered instead of not found", 
   );
 });
 
-it.effect("a pending question read keeps option previews", () => {
+it.effect("a pending question keeps option previews and accepts numeric answer IDs", () => {
   const shell = McpToolAccessTestkit.liveThreadShell(threadId);
   const requestId = RuntimeRequestId.make("previewed-question");
   const projection = McpToolAccessTestkit.idleThreadProjection(shell);
   const questions = [
     {
-      id: "post",
+      id: "0",
       header: "Review",
       question: "Post it?",
       options: [{ label: "Post", description: "Publish the draft", preview: "Full proposed text" }],
     },
   ];
+  const dispatched: Array<OrchestrationV2ServerCommand> = [];
   return Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
-    const result = yield* server
-      .callTool({ name: "t3_pending_request", arguments: { action: "read", requestId } })
-      .pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
-        Effect.provideService(McpSchema.McpServerClient, client),
-      );
+    const tool = server.tools.find(({ tool }) => tool.name === "t3_pending_request")?.tool;
+    expect(tool?.inputSchema.properties?.answerEntries).toMatchObject({
+      type: "array",
+      items: {
+        type: "object",
+        properties: { questionId: { type: "string" } },
+        required: ["questionId", "answer"],
+      },
+    });
+    const call = (args: Record<string, unknown>) =>
+      server
+        .callTool({ name: "t3_pending_request", arguments: { requestId, ...args } })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    const result = yield* call({ action: "read" });
     expect(result.structuredContent).toEqual({ requestId, questions });
+    for (const args of [
+      { answerEntries: [{ questionId: "0", answer: "Post" }] },
+      { answers: { "0": "Post" } },
+    ]) {
+      const response = yield* call({ action: "respond", ...args });
+      expect(response.isError).toBe(false);
+      expect(response.structuredContent).toEqual({ sequence: 42 });
+      expect(dispatched.at(-1)).toMatchObject({
+        type: "runtime-request.respond",
+        requestId,
+        answers: { "0": "Post" },
+      });
+    }
   }).pipe(
     Effect.provide(
       layerThreadToolkit.pipe(
@@ -297,6 +322,10 @@ it.effect("a pending question read keeps option previews", () => {
                   },
                 ],
               }),
+            dispatch: (command) => {
+              dispatched.push(command);
+              return Effect.succeed({ sequence: 42 });
+            },
           }),
         ),
       ),
