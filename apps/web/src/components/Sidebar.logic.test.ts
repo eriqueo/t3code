@@ -39,6 +39,7 @@ import {
   type SidebarListItem,
   type SidebarListMarker,
   type SidebarSection,
+  type SidebarTrackerRecord,
   resolveSidebarDropVerb,
   groupSidebarThreadsByDomain,
   groupSidebarThreadsByProject,
@@ -2337,8 +2338,14 @@ describe("trackerSidebarBranches", () => {
       ],
     };
     const records = new Map<string, SidebarTrackerRecord>([
-      ["t-datax", { domain: "datax", subdomain: null, workId: "datax-orchestrator" }],
-      ["t-infra", { domain: "infra", subdomain: null, workId: "infra-orchestrator" }],
+      [
+        "t-datax",
+        { domain: "datax", domainLabel: "DataX", subdomain: null, workId: "datax-orchestrator" },
+      ],
+      [
+        "t-infra",
+        { domain: "infra", domainLabel: "Infra", subdomain: null, workId: "infra-orchestrator" },
+      ],
     ]);
 
     const branches = trackerSidebarBranches(
