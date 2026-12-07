@@ -454,7 +454,7 @@ const layerBase: Layer.Layer<
             turnItemStatuses: ["waiting", "completed"],
             messageRoles: [],
           })
-          .pipe(Effect.catch(() => Effect.succeed(null)));
+          .pipe(Effect.orElseSucceed(() => null));
         if (records === null) continue;
         const currentDigests = records.turnItems
           .filter(
