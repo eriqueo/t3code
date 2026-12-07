@@ -2,6 +2,7 @@ import { vi } from "vite-plus/test";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  MessageId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -42,6 +43,46 @@ const layerTest = Layer.mergeAll(
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
     { databaseLayer: layerDatabase, runEffectWorker: false },
   ),
+);
+
+it.effect("creates one opening note without starting a provider turn", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:support-note");
+    const openingNote = {
+      messageId: MessageId.make("message:support-note"),
+      text: "**Bottom line**\nExport needs a fix.",
+    };
+    const command = {
+      type: "thread.create",
+      commandId: CommandId.make("create:support-note"),
+      threadId,
+      projectId: ProjectId.make("project:receipt-race"),
+      title: "Test customer: Export fails",
+      titleRenamed: true,
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "server",
+      openingNote,
+    } as const;
+    yield* orchestrator.dispatch(command);
+    yield* orchestrator.dispatch(command);
+    const result = yield* projections.getThreadRecords(threadId, ["messages", "turnItems", "runs"]);
+    assert.deepEqual(
+      result.messages.map(({ text, runId }) => ({ text, runId })),
+      [{ text: openingNote.text, runId: null }],
+    );
+    assert.deepEqual(
+      result.turnItems.map((item) => item.type),
+      ["assistant_message"],
+    );
+    assert.deepEqual(result.runs, []);
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("a command id reused concurrently for two threads succeeds for only one", () =>

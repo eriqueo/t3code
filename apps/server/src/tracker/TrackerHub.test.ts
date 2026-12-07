@@ -294,6 +294,13 @@ describe("TrackerHub", () => {
               domain: "infra",
               thread: owner("t2"),
             },
+            support: {
+              id: "sr-customer-export-fails-1234",
+              status: "active",
+              domain: "datax",
+              subdomain: "support",
+              thread: owner("sr-thread"),
+            },
           },
           placements: [
             { host: context.host, threadId: "t3", domain: "datax", subdomain: "support" },

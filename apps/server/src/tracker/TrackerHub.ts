@@ -336,16 +336,20 @@ const subdomainIdFromLabel = (label: string): string | null => {
 };
 
 /**
- * A linked conversation is titled by the id of the record it owns, finished ones included:
- * the name agents, folders and `ws` use (Eric, 2026-12-01). A placement owns no record.
+ * Linked work normally uses its record id as its thread title. SR gauntlet threads
+ * retain the customer and issue title selected when they are filed.
  */
 export const linkedWorkTitles = (
   portfolio: Pick<TrackerPortfolio, "threads">,
 ): ReadonlyMap<string, string> =>
   new Map(
-    portfolio.threads.flatMap((entry) =>
-      entry.workId === null ? [] : [[entry.threadId, entry.workId] as const],
-    ),
+    portfolio.threads.flatMap((entry) => {
+      const supportCase =
+        entry.domain === "datax" &&
+        entry.subdomain === "support" &&
+        entry.workId?.startsWith("sr-");
+      return entry.workId === null || supportCase ? [] : [[entry.threadId, entry.workId] as const];
+    }),
   );
 
 /**

@@ -90,6 +90,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   connectionProbe: Schema.optionalKey(Schema.Boolean),
   /** Provider instances can disable host tools and isolate Codex processes per thread. */
   restrictedInvestigationProviders: Schema.optionalKey(Schema.Boolean),
+  threadOpeningNotes: Schema.optionalKey(Schema.Boolean),
   /** A DPoP session from a pairing link renews at /oauth/token; pair with a bearer where absent. */
   accessTokenRenewal: Schema.optionalKey(Schema.Boolean),
   attachmentUploads: Schema.optionalKey(Schema.Boolean),

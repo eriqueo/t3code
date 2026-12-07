@@ -3587,6 +3587,13 @@ export const OrchestrationV2Command = Schema.Union([
     projectId: ProjectId,
     title: TrimmedNonEmptyString,
     titleRenamed: Schema.optional(Schema.Boolean),
+    /** A transcript entry supplied at creation, with no provider turn. */
+    openingNote: Schema.optional(
+      Schema.Struct({
+        messageId: MessageId,
+        text: TrimmedNonEmptyString.check(Schema.isMaxLength(8192)),
+      }),
+    ),
     modelSelection: ModelSelection,
     runtimeMode: RuntimeMode,
     interactionMode: ProviderInteractionMode,

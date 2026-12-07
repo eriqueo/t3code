@@ -223,6 +223,7 @@ export const make = Effect.gen(function* () {
       repositoryIdentity: true,
       connectionProbe: true,
       restrictedInvestigationProviders: true,
+      threadOpeningNotes: true,
       attachmentUploads: true,
       accessTokenRenewal: true,
       questionAttachments: true,

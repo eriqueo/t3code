@@ -4188,6 +4188,53 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: thread,
     });
+    if (command.openingNote !== undefined) {
+      const { messageId, text } = command.openingNote;
+      yield* emitEvent({
+        type: "message.updated",
+        threadId: thread.id,
+        occurredAt: now,
+        payload: {
+          id: messageId,
+          threadId: thread.id,
+          runId: null,
+          nodeId: null,
+          text,
+          role: "assistant",
+          createdBy: "agent",
+          creationSource: "server",
+          attachments: [],
+          streaming: false,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      yield* emitEvent({
+        type: "turn-item.updated",
+        threadId: thread.id,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make(`opening-note:${messageId}`),
+          type: "assistant_message",
+          threadId: thread.id,
+          messageId,
+          text,
+          streaming: false,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 0,
+          status: "completed",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+        },
+      });
+    }
     if (command.importedNativeThread !== undefined) {
       yield* emitEvent({
         type: "provider-thread.updated",
