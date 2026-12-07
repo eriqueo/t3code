@@ -18,6 +18,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { AntigravityAuth } from "../../provider/AntigravityAuth.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
@@ -38,6 +39,7 @@ import {
   readAntigravityPendingReply,
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
+import { readAntigravitySessionCwd } from "../../provider/acp/AntigravitySessionFiles.ts";
 import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalOptions,
@@ -446,7 +448,7 @@ export const makeAntigravityAdapterV2 = Effect.fn("makeAntigravityAdapterV2")(fu
     path: yield* Path.Path,
     host: yield* ProviderHost.ProviderHost,
   };
-  return yield* makeAcpAdapterV2({
+  const adapter = yield* makeAcpAdapterV2({
     instanceId: options.instanceId,
     flavor: makeAntigravityAcpAdapterFlavor({ ...options, ...services }),
     selfInvocation: options.selfInvocation,
@@ -455,4 +457,64 @@ export const makeAntigravityAdapterV2 = Effect.fn("makeAntigravityAdapterV2")(fu
       ? {}
       : { continuationRequests: options.continuationRequests }),
   });
+  return {
+    ...adapter,
+    openSession: Effect.fn("AntigravityAdapterV2.openSession")(function* (input) {
+      const session = yield* adapter.openSession(input);
+      const { initialNativeThreadId, threadId } = input;
+      const { profileDirectory } = options;
+      if (initialNativeThreadId === undefined || profileDirectory === undefined) return session;
+      const savedCwd = yield* readAntigravitySessionCwd(
+        profileDirectory,
+        initialNativeThreadId,
+      ).pipe(Effect.provideService(FileSystem.FileSystem, services.fileSystem));
+      const cwd = input.runtimePolicy.cwd;
+      if (!savedCwd || cwd === null || savedCwd === cwd) return session;
+      const savedDirectoryMissing = yield* services.fileSystem.stat(savedCwd).pipe(
+        Effect.map((stat) => stat.type !== "Directory"),
+        Effect.catch((cause) => Effect.succeed(cause.reason._tag === "NotFound")),
+      );
+      if (!savedDirectoryMissing) return session;
+
+      return {
+        ...session,
+        get providerSession() {
+          return session.providerSession;
+        },
+        resumeThread: Effect.fn("AntigravityAdapterV2.resumeThread")(function* (resume) {
+          const source = resume.providerThread;
+          if (source.nativeThreadRef?.nativeId !== initialNativeThreadId) {
+            return yield* session.resumeThread(resume);
+          }
+          // agy resumes in the session's saved workspace. Forking carries its history
+          // into the cwd supplied over ACP and leaves the source conversation intact.
+          const forked = yield* session
+            .forkThread({
+              sourceProviderThread: source,
+              targetThreadId: resume.threadId ?? threadId,
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderAdapter.ProviderAdapterResumeThreadError({
+                    driver: session.driver,
+                    providerSessionId: session.providerSessionId,
+                    providerThreadId: source.id,
+                    cause,
+                  }),
+              ),
+            );
+          return {
+            ...source,
+            nativeThreadRef: forked.nativeThreadRef,
+            nativeConversationHeadRef: forked.nativeConversationHeadRef,
+            nativeMetadata: forked.nativeMetadata,
+            providerSessionId: forked.providerSessionId,
+            status: forked.status,
+            updatedAt: forked.updatedAt,
+          };
+        }),
+      } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
+    }),
+  } satisfies ProviderAdapter.ProviderAdapterV2["Service"];
 });

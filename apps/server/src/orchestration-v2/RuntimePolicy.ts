@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -134,12 +135,14 @@ export const layerFromProjectStore: Layer.Layer<
   | ProjectStore.ProjectStoreV2
   | ProviderInstanceRegistry.ProviderInstanceRegistry
   | ServerSettings.ServerSettingsService
+  | FileSystem.FileSystem
   | WorkspaceFolders.WorkspaceFolders
 > = Layer.effect(
   RuntimePolicyV2,
   Effect.gen(function* () {
     const projects = yield* ProjectStore.ProjectStoreV2;
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+    const fileSystem = yield* FileSystem.FileSystem;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     // The same ceiling the orchestrator enforces, fixed for the server's life.
     const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
@@ -190,10 +193,25 @@ export const layerFromProjectStore: Layer.Layer<
               ),
             ),
           );
+        const folders = workspace?.folders ?? [];
+        const runtimeCwd =
+          instance?.driverKind === "antigravity" &&
+          input.thread.worktreePath === null &&
+          folders.length > 0
+            ? Option.getOrElse(
+                yield* Effect.findFirst([cwd, ...folders.map((folder) => folder.path)], (path) =>
+                  fileSystem.stat(path).pipe(
+                    Effect.map((stat) => stat.type === "Directory"),
+                    Effect.catch((cause) => Effect.succeed(cause.reason._tag !== "NotFound")),
+                  ),
+                ),
+                () => cwd,
+              )
+            : cwd;
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
-          cwd,
+          cwd: runtimeCwd,
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
         });

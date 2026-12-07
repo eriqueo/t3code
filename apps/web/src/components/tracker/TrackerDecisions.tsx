@@ -3,7 +3,13 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, TrackerCard, TrackerWorkDetail } from "@t3tools/contracts";
+import {
+  trackerCardSeen,
+  type EnvironmentId,
+  type TrackerAnswerCardInput,
+  type TrackerCard,
+  type TrackerWorkDetail,
+} from "@t3tools/contracts";
 import { ArrowUpRightIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
@@ -15,15 +21,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
-import {
-  cardStatusLabel,
-  decisionCards,
-  doneDecidingText,
-  trackerCardSeen,
-  trackerWhen,
-} from "./tracker.logic";
-
-type CardStatus = "open" | "approved" | "rejected" | null;
+import { cardStatusLabel, decisionCards, doneDecidingText, trackerWhen } from "./tracker.logic";
 
 function CardField(props: { label: string; text: string }) {
   if (props.text === "") return null;
@@ -48,14 +46,21 @@ function DecisionCard(props: {
   const resolve = useMessages();
   const [comment, setComment] = useState("");
   const [pending, setPending] = useState(false);
-  const question = card.kind === "question";
+  const options = card.options;
+  const question = card.kind === "question" && options === undefined;
   const decided = card.status !== "open";
+  const canComment = options === undefined || !decided;
 
-  const submit = async (status: CardStatus) => {
+  const submit = async (decision: Pick<TrackerAnswerCardInput, "status" | "option">) => {
     setPending(true);
     const result = await answer({
       environmentId: props.environmentId,
-      input: { workId: props.work.id, card: trackerCardSeen(card), status, comment },
+      input: {
+        workId: props.work.id,
+        card: trackerCardSeen(card),
+        comment: canComment ? comment : "",
+        ...decision,
+      },
     });
     setPending(false);
     if (result._tag === "Success") {
@@ -83,6 +88,7 @@ function DecisionCard(props: {
         {card.phase ? <span className="text-muted-foreground">{card.phase}</span> : null}
         <span className={decided ? "text-success-foreground" : "text-warning-foreground"}>
           {cardStatusLabel(card, resolve)}
+          {card.selectedLabel ? ` · ${card.selectedLabel}` : ""}
           {card.decidedAt ? ` · ${trackerWhen(card.decidedAt)}` : ""}
         </span>
       </div>
@@ -94,7 +100,7 @@ function DecisionCard(props: {
         <>
           <CardField label={gt("Background")} text={card.context} />
           <CardField
-            label={question ? gt("What your answer changes") : gt("If you approve")}
+            label={question || options ? gt("What your answer changes") : gt("If you approve")}
             text={card.plan}
           />
           <CardField label={gt("Risk", { $context: "decision card field" })} text={card.risk} />
@@ -124,25 +130,31 @@ function DecisionCard(props: {
       ) : null}
       {card.answerable ? (
         <>
-          <Textarea
-            size="sm"
-            value={comment}
-            maxLength={4000}
-            onChange={(event) => setComment(event.target.value)}
-            placeholder={
-              question
-                ? gt("Your answer. It goes into the next prompt.")
-                : gt("Comment or instruction (optional). It goes into the next prompt.")
-            }
-            aria-label={
-              question
-                ? gt("Answer {title}", { title: card.title })
-                : gt("Comment on {title}", { title: card.title })
-            }
-          />
+          {canComment ? (
+            <Textarea
+              size="sm"
+              value={comment}
+              maxLength={4000}
+              onChange={(event) => setComment(event.target.value)}
+              placeholder={
+                question
+                  ? gt("Your answer. It goes into the next prompt.")
+                  : gt("Comment or instruction (optional). It goes into the next prompt.")
+              }
+              aria-label={
+                question
+                  ? gt("Answer {title}", { title: card.title })
+                  : gt("Comment on {title}", { title: card.title })
+              }
+            />
+          ) : null}
           <div className="flex flex-wrap items-center gap-2">
             {question ? (
-              <Button size="sm" disabled={busy || !hasText} onClick={() => void submit(null)}>
+              <Button
+                size="sm"
+                disabled={busy || !hasText}
+                onClick={() => void submit({ status: null })}
+              >
                 {decided ? (
                   <T>Add to the Answer</T>
                 ) : (
@@ -155,29 +167,50 @@ function DecisionCard(props: {
                   size="sm"
                   variant="outline"
                   disabled={busy}
-                  onClick={() => void submit("open")}
+                  onClick={() => void submit({ status: "open" })}
                 >
                   <T>Reopen</T>
                 </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy || !hasText}
-                  onClick={() => void submit(null)}
-                >
-                  <T>Save Comment</T>
-                </Button>
+                {options === undefined ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy || !hasText}
+                    onClick={() => void submit({ status: null })}
+                  >
+                    <T>Save Comment</T>
+                  </Button>
+                ) : null}
               </>
+            ) : options !== undefined ? (
+              options.map((option) => (
+                <Button
+                  key={option.value}
+                  size="xl"
+                  variant={option.tone === "danger" ? "destructive-outline" : "outline"}
+                  disabled={busy}
+                  aria-description={option.consequence}
+                  onClick={() => void submit({ option: option.value })}
+                >
+                  <span className={option.recommended ? "font-semibold italic" : undefined}>
+                    {option.label}
+                  </span>
+                </Button>
+              ))
             ) : (
               <>
-                <Button size="sm" disabled={busy} onClick={() => void submit("approved")}>
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => void submit({ status: "approved" })}
+                >
                   <T>Approve</T>
                 </Button>
                 <Button
                   size="sm"
                   variant="destructive-outline"
                   disabled={busy}
-                  onClick={() => void submit("rejected")}
+                  onClick={() => void submit({ status: "rejected" })}
                 >
                   <T>Reject</T>
                 </Button>
@@ -185,7 +218,7 @@ function DecisionCard(props: {
                   size="sm"
                   variant="ghost"
                   disabled={busy || !hasText}
-                  onClick={() => void submit(null)}
+                  onClick={() => void submit({ status: null })}
                 >
                   <T>Comment Only</T>
                 </Button>

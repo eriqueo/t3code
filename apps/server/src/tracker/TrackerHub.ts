@@ -1,7 +1,8 @@
 import {
+  TrackerCardOption,
   TrackerHubError,
+  trackerCardSeen,
   type TrackerAnswerCardInput,
-  type TrackerCard,
   type TrackerCardSeen,
   type TrackerDoneDecidingInput,
   type TrackerAgentStart,
@@ -29,6 +30,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 const HUB_TIMEOUT = "8 seconds";
@@ -87,6 +89,8 @@ export class TrackerHub extends Context.Service<
 >()("t3/tracker/TrackerHub") {}
 
 type Json = Readonly<Record<string, unknown>>;
+
+const isCardOption = Schema.is(TrackerCardOption);
 
 const record = (value: unknown): Json =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Json) : {};
@@ -417,6 +421,9 @@ export const workFromHub = (value: unknown, context: HubReadContext): TrackerWor
       comments: list(card.comments)
         .map(record)
         .map((comment) => ({ at: textOrNull(comment.at), text: text(comment.text) })),
+      ...(Array.isArray(card.options) ? { options: card.options.filter(isCardOption) } : {}),
+      ...(typeof card.optionsHash === "string" ? { optionsHash: card.optionsHash } : {}),
+      ...(typeof card.selectedLabel === "string" ? { selectedLabel: card.selectedLabel } : {}),
       answerable: !card.bulk && !card.review,
     })),
     briefs: list(work.briefs)
@@ -498,21 +505,13 @@ const handoffFromHub = (value: unknown): TrackerWorkDetail["handoff"] => {
   };
 };
 
-/** The card as Eric last read it, compared on what an answer depends on. */
-const cardSeen = (card: TrackerCard): TrackerCardSeen => ({
-  id: card.id,
-  status: card.status,
-  title: card.title,
-  ask: card.ask,
-  comments: card.comments.length,
-});
-
 const sameSeen = (left: TrackerCardSeen, right: TrackerCardSeen) =>
   left.id === right.id &&
   left.status === right.status &&
   left.title === right.title &&
   left.ask === right.ask &&
-  left.comments === right.comments;
+  left.comments === right.comments &&
+  left.optionsHash === right.optionsHash;
 
 /** The hub's refusal, in its own words when it gave them. Legacy routes send `{"error": code}`. */
 const hubRefusal = (body: unknown): { code: string; detail: string } => {
@@ -717,7 +716,7 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
       }
       for (const card of seen) {
         const now = fresh.cards.find((entry) => entry.id === card.id);
-        if (now === undefined || !sameSeen(cardSeen(now), card)) {
+        if (now === undefined || !sameSeen(trackerCardSeen(now), card)) {
           return yield* new TrackerHubError({
             reason: "cardChanged",
             detail: `${card.title || card.id} changed while you read it. Read it again; your text is kept.`,
@@ -892,7 +891,8 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
         false,
         `/api/v1/projects/${encodeURIComponent(input.workId)}/cards/${encodeURIComponent(input.card.id)}/answer`,
         {
-          ...(input.status === null ? {} : { status: input.status }),
+          ...(input.status == null ? {} : { status: input.status }),
+          ...(input.option === undefined ? {} : { option: input.option }),
           ...(input.comment.trim() === "" ? {} : { comment: input.comment }),
         },
       ),

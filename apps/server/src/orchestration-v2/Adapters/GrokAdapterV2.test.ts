@@ -369,6 +369,7 @@ describe("Grok launch permission mode", () => {
         Effect.provide(
           RuntimePolicy.layerFromProjectStore.pipe(
             Layer.provide(ServerSettings.layerTest()),
+            Layer.provide(NodeServices.layer),
             Layer.provide(
               Layer.mock(WorkspaceFolders.WorkspaceFolders)({
                 forThread: () => Effect.succeed({ folders: [], extraRoots: [] }),

@@ -1,6 +1,5 @@
 import type {
   TrackerCard,
-  TrackerCardSeen,
   TrackerPhase,
   TrackerPortfolio,
   TrackerProgress,
@@ -233,17 +232,6 @@ export function phaseStatusLabel(
         ? resolve(msg("Planned", { $context: "roadmap phase status" }))
         : phase.status;
   }
-}
-
-/** What Eric read on a card; the server refuses an answer once the card moves on. */
-export function trackerCardSeen(card: TrackerCard): TrackerCardSeen {
-  return {
-    id: card.id,
-    status: card.status,
-    title: card.title,
-    ask: card.ask,
-    comments: card.comments.length,
-  };
 }
 
 const DECIDED = new Set(["approved", "rejected", "answered"]);

@@ -75,6 +75,7 @@ const supportedRuntimeModesByInstance = new Map<ProviderInstanceId, ReadonlyArra
 ]);
 const providerInstanceFor = (instanceId: ProviderInstanceId) =>
   ({
+    driverKind: instanceId === antigravityInstanceId ? "antigravity" : instanceId,
     snapshot: {
       getSnapshot: Effect.succeed({
         supportedRuntimeModes: supportedRuntimeModesByInstance.get(instanceId),
@@ -103,6 +104,7 @@ const layerWithPolicy = (
   RuntimePolicy.layerFromProjectStore.pipe(
     Layer.provide(ServerSettings.layerTest({}, policy)),
     Layer.provide(layerWorkspaceFolders),
+    Layer.provide(NodeServices.layer),
     Layer.provide(
       Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
         getInstance: (instanceId) => Effect.succeed(providerInstanceFor(instanceId)),
@@ -138,6 +140,38 @@ const layerWithPolicy = (
   );
 
 const layerTest = layerWithPolicy();
+
+it.effect(
+  "uses the first existing tracked folder for Antigravity when the project root is gone",
+  () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const now = yield* DateTime.now;
+      const thread = makeThread({ now, worktreePath: null });
+      const resolved = yield* policy.resolve({
+        thread,
+        modelSelection: { instanceId: antigravityInstanceId, model: "test-model" },
+      });
+      assert.equal(resolved.cwd, process.cwd());
+      assert.equal((yield* policy.resolve({ thread, modelSelection })).cwd, "/project-root");
+    }).pipe(
+      Effect.provide(
+        layerWithPolicy(
+          undefined,
+          Layer.mock(WorkspaceFolders.WorkspaceFolders)({
+            forThread: () =>
+              Effect.succeed({
+                folders: [
+                  ...trackedWorkspace.folders,
+                  { name: "current", path: process.cwd(), isGitRepository: false },
+                ],
+                extraRoots: [],
+              }),
+          }),
+        ),
+      ),
+    ),
+);
 
 // The real folder resolution over a recorded task folder, for a project that tracks `/tracked/api`.
 const layerTaskFolderStore = TaskFolderStore.layer.pipe(

@@ -156,6 +156,14 @@ export const TrackerCardComment = Schema.Struct({
 });
 export type TrackerCardComment = typeof TrackerCardComment.Type;
 
+export const TrackerCardOption = Schema.Struct({
+  value: Schema.String,
+  label: Schema.String,
+  consequence: Schema.optionalKey(Schema.String),
+  recommended: Schema.optionalKey(Schema.Boolean),
+  tone: Schema.optionalKey(Schema.Literals(["primary", "neutral", "danger"])),
+});
+
 export const TrackerCard = Schema.Struct({
   id: Schema.String,
   kind: Schema.String,
@@ -169,6 +177,9 @@ export const TrackerCard = Schema.Struct({
   recommend: Schema.String,
   decidedAt: Schema.NullOr(Schema.String),
   comments: Schema.Array(TrackerCardComment),
+  options: Schema.optionalKey(Schema.Array(TrackerCardOption)),
+  optionsHash: Schema.optionalKey(Schema.String),
+  selectedLabel: Schema.optionalKey(Schema.String),
   /** False for bulk and review cards: their forms live on the hub's own page. */
   answerable: Schema.Boolean,
 });
@@ -375,14 +386,27 @@ export const TrackerCardSeen = Schema.Struct({
   title: Schema.String,
   ask: Schema.String,
   comments: Schema.Number,
+  optionsHash: Schema.optionalKey(Schema.String),
 });
 export type TrackerCardSeen = typeof TrackerCardSeen.Type;
+
+export function trackerCardSeen(card: TrackerCard): TrackerCardSeen {
+  return {
+    id: card.id,
+    status: card.status,
+    title: card.title,
+    ask: card.ask,
+    comments: card.comments.length,
+    ...(card.optionsHash === undefined ? {} : { optionsHash: card.optionsHash }),
+  };
+}
 
 export const TrackerAnswerCardInput = Schema.Struct({
   workId: TrackerWorkId,
   card: TrackerCardSeen,
-  /** null keeps the status (a comment only); a question ignores it. */
-  status: Schema.NullOr(Schema.Literals(["open", "approved", "rejected"])),
+  /** Omitted or null for a comment, question answer, or named choice. */
+  status: Schema.optionalKey(Schema.NullOr(Schema.Literals(["open", "approved", "rejected"]))),
+  option: Schema.optionalKey(Schema.String),
   comment: Schema.String,
 });
 export type TrackerAnswerCardInput = typeof TrackerAnswerCardInput.Type;

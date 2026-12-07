@@ -1,4 +1,8 @@
-import type { TrackerPortfolio, TrackerWorkSummary } from "@t3tools/contracts";
+import {
+  trackerCardSeen,
+  type TrackerPortfolio,
+  type TrackerWorkSummary,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -13,7 +17,6 @@ import {
   resumableThreadId,
   trackerActionRefusal,
   trackerDocUrl,
-  trackerCardSeen,
   trackerSummary,
   trackerWhen,
   workMatchesQuery,

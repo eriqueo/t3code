@@ -527,6 +527,119 @@ describe("AntigravityAdapterV2 client file system", () => {
 });
 
 describe("AntigravityAdapterV2 workspace changes", () => {
+  it.live.each([false, true])(
+    "preserves a saved directory if it still exists (exists: %s)",
+    (exists) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const crypto = yield* SecureRandom.SecureRandom;
+        const profileDirectory = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-ag-resume-",
+        });
+        const restoredRoot = path.join(profileDirectory, "current-root");
+        const savedCwd = path.join(profileDirectory, "old-root");
+        const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+        const nativeId = "047c62f6-607b-44db-bfbe-f83b67e9e8b1";
+        const requestLog = path.join(profileDirectory, "requests.ndjson");
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        yield* fileSystem.makeDirectory(restoredRoot);
+        if (exists) yield* fileSystem.makeDirectory(savedCwd);
+        yield* fileSystem.makeDirectory(conversations, { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(conversations, `${nativeId}.meta`),
+          JSON.stringify({ cwd: savedCwd }),
+        );
+        const instanceId = ProviderInstanceId.make("antigravity-resume-test");
+        const threadId = ThreadId.make("thread-antigravity-resume");
+        const modelSelection = { instanceId, model: "gemini-test-low" };
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: restoredRoot,
+        });
+        const adapter = yield* makeAntigravityAdapterV2({
+          instanceId,
+          profileDirectory,
+          selfInvocation: yield* resolveSelfInvocation(),
+          makeRuntime: (input) =>
+            makeAntigravityAcpRuntime({
+              ...input,
+              childProcessSpawner,
+              spawn: {
+                command: process.execPath,
+                args: [mockAgentPath],
+                cwd: input.cwd,
+                env: {
+                  T3_ACP_ANTIGRAVITY: "1",
+                  T3_ACP_SESSION_LIFECYCLE: "1",
+                  T3_ACP_REQUEST_LOG_PATH: requestLog,
+                },
+              },
+            }).pipe(Effect.provideService(SecureRandom.SecureRandom, crypto)),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+        });
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-resume"),
+          modelSelection,
+          runtimePolicy,
+          initialNativeThreadId: nativeId,
+        });
+        const original = yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+        const resumed = yield* session.resumeThread({
+          providerThread: original,
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.equal(resumed.id, original.id);
+        const expectedSession = exists ? nativeId : `${nativeId}-fork`;
+        assert.equal(resumed.nativeThreadRef?.nativeId, expectedSession);
+        yield* session.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread: resumed,
+            instanceId,
+            modelSelection,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            messageText: "Continue.",
+          }),
+        );
+        yield* session.events.pipe(
+          Stream.filter((event) => event.type === "turn.terminal"),
+          Stream.runHead,
+        );
+        const requests = (yield* fileSystem.readFileString(requestLog))
+          .trim()
+          .split("\n")
+          .map(
+            (line) =>
+              JSON.parse(line) as {
+                method?: string;
+                params?: { sessionId?: string; cwd?: string };
+              },
+          );
+        assert.deepEqual(
+          requests
+            .filter((request) => request.method === "session/fork")
+            .map((request) => [request.params?.sessionId, request.params?.cwd]),
+          exists ? [] : [[nativeId, restoredRoot]],
+        );
+        assert.deepEqual(
+          requests
+            .filter((request) => request.method === "session/prompt")
+            .map((request) => request.params?.sessionId),
+          [expectedSession],
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("confines file requests to the workspace of the turn in progress", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;

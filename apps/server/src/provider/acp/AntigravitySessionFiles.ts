@@ -102,6 +102,32 @@ async function readDatabaseWorkspacePaths(
   }
 }
 
+export const readAntigravitySessionCwd = Effect.fn("readAntigravitySessionCwd")(function* (
+  profileDirectory: string,
+  sessionId: string,
+) {
+  if (!isNativeSessionId(sessionId)) return undefined;
+  const fs = yield* FileSystem.FileSystem;
+  const profileRoot = yield* Effect.promise(() => antigravityProfileRoot(profileDirectory));
+  if (profileRoot === undefined) return undefined;
+  const sidecar = yield* Effect.promise(() =>
+    antigravityManagedPath(
+      profileRoot,
+      ["antigravity-acp", "conversations", `${sessionId}.meta`],
+      "file",
+    ),
+  );
+  if (sidecar !== undefined && sidecar.info.size <= MAX_METADATA_BLOB_BYTES) {
+    const metadata = yield* fs.readFileString(sidecar.path).pipe(
+      Effect.flatMap(decodeSessionMetadata),
+      Effect.orElseSucceed(() => undefined),
+    );
+    if (metadata !== undefined) return metadata.cwd;
+  }
+  const paths = yield* Effect.promise(() => readDatabaseWorkspacePaths(profileRoot, sessionId));
+  return paths?.[0];
+});
+
 // The runtime may store the resolved path (macOS `/var` -> `/private/var`) or another drive-letter case.
 const pathKey = Effect.fnUntraced(function* (
   fs: FileSystem.FileSystem,

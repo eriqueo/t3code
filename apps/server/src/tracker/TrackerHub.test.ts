@@ -711,6 +711,52 @@ describe("TrackerHub", () => {
     }).pipe(Effect.provide(hub.layer));
   });
 
+  it.effect("posts the selected value and stops retrying when the choices change", () => {
+    let moved = false;
+    const options = [
+      { value: "sidebar", label: "Use a sidebar" },
+      { value: "drawer", label: "Use a drawer" },
+    ];
+    const hub = hubWith({
+      "GET /api/v1/projects/t3-tracker": () =>
+        Response.json({ revision: moved ? "rev-2" : "rev-1" }),
+      "GET /api/projects/t3-tracker": () =>
+        Response.json({
+          ...project(null),
+          cards: [
+            {
+              ...seenLayout,
+              kind: "decision",
+              options: moved ? [options[0], { value: "inline", label: "Show inline" }] : options,
+              optionsHash: moved ? "choices-v2" : "choices-v1",
+            },
+          ],
+        }),
+      "POST /api/v1/projects/t3-tracker/cards/1/answer": () => {
+        moved = true;
+        return Response.json({ error: { code: "stale-revision" } }, { status: 409 });
+      },
+    });
+    return Effect.gen(function* () {
+      const tracker = yield* TrackerHub.TrackerHub;
+      const current = yield* tracker.work({ workId: "t3-tracker" });
+      assert.deepStrictEqual(current.cards[0]?.options, options);
+      const error = yield* Effect.flip(
+        tracker.answerCard({
+          workId: "t3-tracker",
+          card: { ...seenLayout, optionsHash: "choices-v1" },
+          option: "drawer",
+          comment: "",
+        }),
+      );
+      assert.strictEqual(error.reason, "cardChanged");
+      assert.deepStrictEqual(
+        hub.sent.filter((request) => request.method === "POST").map((request) => request.body),
+        [{ schemaVersion: 1, expectedRevision: "rev-1", option: "drawer" }],
+      );
+    }).pipe(Effect.provide(hub.layer));
+  });
+
   it.effect("refuses Done deciding while a card Eric never saw is waiting", () => {
     const hub = hubWith({
       "GET /api/v1/projects/t3-tracker": () => Response.json({ revision: "rev-1" }),

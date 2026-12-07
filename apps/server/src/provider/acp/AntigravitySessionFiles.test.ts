@@ -11,6 +11,7 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 
 import {
+  readAntigravitySessionCwd,
   removeAntigravitySessionFiles,
   retireAntigravityRuntimeTempDirs,
 } from "./AntigravitySessionFiles.ts";
@@ -106,6 +107,9 @@ it.layer(NodeServices.layer)("removeAntigravitySessionFiles", (it) => {
         const fixture = yield* makeNativeSessionFixture({
           workspacePaths: [realCwd, cwd],
         });
+        expect(yield* readAntigravitySessionCwd(fixture.profileDirectory, fixture.sessionId)).toBe(
+          realCwd,
+        );
 
         yield* removeAntigravitySessionFiles({
           profileDirectory: fixture.profileDirectory,

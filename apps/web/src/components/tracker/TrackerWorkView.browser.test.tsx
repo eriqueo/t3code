@@ -311,3 +311,61 @@ it("answers a decision in T3, naming the card as Eric read it", async () => {
     },
   });
 });
+
+it("submits the named option and the choices Eric saw", async () => {
+  command.mockClear();
+  await using screen = await render(
+    <TrackerWorkView
+      environmentId={EnvironmentId.make("local")}
+      work={{
+        ...baseWork,
+        cards: [
+          {
+            id: "layout",
+            kind: "decision",
+            title: "Choose a layout",
+            ask: "How should we display the details?",
+            status: "open",
+            phase: "",
+            context: "",
+            plan: "",
+            risk: "",
+            recommend: "",
+            decidedAt: null,
+            comments: [],
+            answerable: true,
+            options: [
+              { label: "Use a sidebar", value: "sidebar" },
+              { label: "Use a drawer", value: "drawer" },
+            ],
+            optionsHash: "layout-v1",
+          },
+        ],
+      }}
+      density="page"
+      domainColour={null}
+      domainLabel={null}
+    />,
+  );
+
+  await screen.getByRole("textbox", { name: "Comment on Choose a layout" }).fill("Keep it compact");
+  await screen.getByRole("button", { name: "Use a drawer" }).click();
+  await expect.element(screen.getByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Reject" })).not.toBeInTheDocument();
+  expect(command).toHaveBeenCalledExactlyOnceWith({
+    environmentId: "local",
+    input: {
+      workId: "work-1",
+      card: {
+        id: "layout",
+        status: "open",
+        title: "Choose a layout",
+        ask: "How should we display the details?",
+        comments: 0,
+        optionsHash: "layout-v1",
+      },
+      option: "drawer",
+      comment: "Keep it compact",
+    },
+  });
+});
