@@ -253,6 +253,7 @@ it.layer(layerTest)("ProjectService", (it) => {
         projectId,
         title: "Project",
         workspaceRoot: "/work/project/",
+        projectIcon: { kind: "lucide", name: "server", color: "violet" },
         defaultModelSelection: modelSelection,
         scripts: [
           {
@@ -265,6 +266,7 @@ it.layer(layerTest)("ProjectService", (it) => {
         ],
       });
       assert.equal(created.workspaceRoot, "/work/project");
+      assert.deepEqual(created.projectIcon, { kind: "lucide", name: "server", color: "violet" });
       assert.isNull(created.repositoryIdentity);
       assert.isNull(created.faviconPath);
 

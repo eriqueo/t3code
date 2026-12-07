@@ -55,7 +55,7 @@ export function isAutomatedTrackerWakeMessage(message: {
   );
 }
 
-/** True when a decision digest carries no decisions, no Eric waits, no shelf waits, and no receipts. */
+/** Acknowledged waits live in the sidebar and do not make an ambient digest visible. */
 export function isEmptyAmbientDecisionDigest(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "decision_digest" }>,
 ): boolean {
@@ -64,7 +64,6 @@ export function isEmptyAmbientDecisionDigest(
   return (
     digest.decisions.length === 0 &&
     !hasEricWait &&
-    (digest.acknowledgedWaits?.length ?? 0) === 0 &&
     item.answers.length === 0 &&
     item.waitActions.length === 0 &&
     item.projectActions.length === 0
@@ -121,7 +120,9 @@ export function deriveSuppressedQuietRunIds(
       item.type === "secret_request" ||
       item.type === "link_request" ||
       item.type === "feedback_request" ||
-      (item.type === "decision_digest" && item.digestStatus !== "superseded") ||
+      (item.type === "decision_digest" &&
+        item.digestStatus !== "superseded" &&
+        !isEmptyAmbientDecisionDigest(item)) ||
       (item.type === "user_message" &&
         (item.creationSource === "web" || item.creationSource === "mobile")) ||
       (item.type === "dynamic_tool" &&

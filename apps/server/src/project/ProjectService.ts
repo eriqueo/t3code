@@ -5,6 +5,7 @@ import {
   ProjectId,
   type Project,
   type ProjectCreatePayload,
+  type ProjectIconOverride,
   type ProjectTrackedFolder,
   type ProjectUpdatePayload,
   type ProjectSnapshot,
@@ -55,6 +56,7 @@ import {
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 
 export interface ProjectCreateInput extends ProjectCreatePayload {
+  readonly projectIcon?: ProjectIconOverride;
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
 }
@@ -604,6 +606,7 @@ export const make = Effect.gen(function* () {
           projectId: input.projectId,
           title: input.title,
           workspaceRoot,
+          ...(input.projectIcon === undefined ? {} : { projectIcon: input.projectIcon }),
           ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
           trackedFolders,
         },

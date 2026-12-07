@@ -23,6 +23,7 @@ export interface ProjectCreateCommand {
   readonly projectId: ProjectId;
   readonly title: string;
   readonly workspaceRoot: string;
+  readonly projectIcon?: ProjectIconOverride;
   readonly scripts?: ReadonlyArray<ProjectScript>;
   readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
 }
@@ -108,6 +109,8 @@ export interface ProjectCommandState {
 
 const monogramSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const isScriptRunCommand = Schema.is(SCRIPT_RUN_COMMAND_PATTERN);
+const monogramTooLong = (icon: ProjectIconOverride | null | undefined) =>
+  icon?.kind === "monogram" && Array.from(monogramSegmenter.segment(icon.text)).length > 2;
 
 /** Read state and commit the planned event under the project lock. */
 export function planProjectCommand(input: {
@@ -155,6 +158,9 @@ export function planProjectCommand(input: {
       }
       const conflict = requireWorkspaceAvailable(command.workspaceRoot);
       if (conflict !== undefined) return Result.fail(conflict);
+      if (monogramTooLong(command.projectIcon)) {
+        return invariant("Project monograms must contain at most two characters.");
+      }
       return Result.succeed({
         ...base,
         type: "project.created",
@@ -164,7 +170,7 @@ export function planProjectCommand(input: {
           workspaceRoot: command.workspaceRoot,
           defaultModelSelection: null,
           faviconPath: null,
-          projectIcon: null,
+          projectIcon: command.projectIcon ?? null,
           scripts: command.scripts ?? [],
           ...(command.trackedFolders === undefined || command.trackedFolders.length === 0
             ? {}
@@ -178,10 +184,7 @@ export function planProjectCommand(input: {
     case "project.meta.update": {
       const project = activeProject;
       if (project === undefined) return missingProject();
-      if (
-        command.projectIcon?.kind === "monogram" &&
-        Array.from(monogramSegmenter.segment(command.projectIcon.text)).length > 2
-      ) {
+      if (monogramTooLong(command.projectIcon)) {
         return invariant("Project monograms must contain at most two characters.");
       }
       if (command.scripts !== undefined) {

@@ -94,6 +94,7 @@ import { msg } from "gt-react-native";
 import { m, type MessageResolver } from "../i18n/messages";
 import {
   deriveSuppressedQuietRunIds,
+  isEmptyAmbientDecisionDigest,
   IDLE_COMPACTION_TITLES,
   IDLE_COMPACTING_LABELS,
   isAutomatedTrackerWakeMessage,
@@ -2636,7 +2637,11 @@ export function buildThreadFeed(
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
     if (item.type === "todo_list" || item.type === "checkpoint") continue;
     if (item.runId !== null && suppressedQuietRunIds.has(item.runId)) continue;
-    if (item.type === "decision_digest" && item.digestStatus === "superseded") continue;
+    if (
+      item.type === "decision_digest" &&
+      (item.digestStatus === "superseded" || isEmptyAmbientDecisionDigest(item))
+    )
+      continue;
     if (
       item.type === "user_message" &&
       (isAutomatedTrackerWakeMessage(item) ||

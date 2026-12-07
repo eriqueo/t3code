@@ -4,5 +4,37 @@
     "test": "apps/server/src/orchestration-v2/DecisionDigest.contract.test.ts"
   },
   "digestSha256": "bb7cb85701df8d35ed26a29328c165e489008b8c0cf820c3e56cfe2b9078fcfd",
-  "message": "[Decision digest submitted] Infra pulse\n```json\n{\"groupKey\":\"domain-pulse:infra\",\"digestId\":\"infra-1796324400000\",\"generation\":1796324400000,\"answers\":[{\"project\":\"alpha\",\"cardId\":\"choose\",\"optionId\":\"ship\",\"label\":\"Ship Parser\",\"comment\":\"Go.\",\"version\":\"5ff597b5a77eed7f0bb56692efae51b37af361b4199473d7b385002b7b5492a3\",\"answerId\":\"dd-7e014a19325eed51ad5478409b813511\"},{\"project\":\"alpha\",\"cardId\":\"plain\",\"optionId\":\"approved\",\"label\":\"Approve\",\"comment\":null,\"version\":\"\",\"answerId\":\"dd-64183315abcf88dfde21a550c3cfce21\"},{\"project\":\"alpha\",\"cardId\":\"name\",\"optionId\":null,\"label\":null,\"comment\":\"Quill\",\"version\":\"\",\"answerId\":\"dd-91b09844e4071e8e5ea19cd2deb56b10\"}],\"remaining\":1}\n```"
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/answers/batch",
+    "body": {
+      "answers": [
+        {
+          "project": "alpha",
+          "cardId": "choose",
+          "optionId": "ship",
+          "comment": "Go.",
+          "version": "5ff597b5a77eed7f0bb56692efae51b37af361b4199473d7b385002b7b5492a3",
+          "answerId": "dd-7e014a19325eed51ad5478409b813511"
+        },
+        {
+          "project": "alpha",
+          "cardId": "plain",
+          "optionId": "approved",
+          "comment": null,
+          "version": "",
+          "answerId": "dd-64183315abcf88dfde21a550c3cfce21"
+        },
+        {
+          "project": "alpha",
+          "cardId": "name",
+          "optionId": null,
+          "comment": "Quill",
+          "version": "",
+          "answerId": "dd-91b09844e4071e8e5ea19cd2deb56b10"
+        }
+      ],
+      "waitActions": []
+    }
+  }
 }

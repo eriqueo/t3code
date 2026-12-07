@@ -232,6 +232,23 @@ it("renders four collapsible tiers with live counts and answers decisions in pla
     },
   });
 
+  await screen.getByRole("button", { name: "Reply", exact: true }).click();
+  await screen.getByRole("textbox", { name: "Your reply" }).fill("Restart after lunch");
+  await screen.getByRole("button", { name: "Send Reply" }).click();
+  await expect.element(screen.getByText("Sent: Reply")).toBeVisible();
+  expect(state.commands[2]).toMatchObject({
+    environmentId,
+    input: {
+      domain: "infra",
+      project: "alpha",
+      key: "wait:alpha/P2",
+      action: "reply",
+      text: "Approve restart",
+      comment: "Restart after lunch",
+    },
+  });
+  expect(state.sentMessages).toHaveLength(0);
+
   // Sending a project Steer shows a receipt while keeping controls available for follow-up actions.
   state.ownerWorkId = "infra-orchestrator";
   await screen.getByRole("button", { name: "Actions for Alpha" }).click();

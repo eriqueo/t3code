@@ -1,8 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off processEnvInEffect:off - goldens are hashed byte for byte as Tracker reads them.
 
 // Tracker -> T3 -> Tracker contract on real producers: decodes Tracker's golden digest
-// (contracts/tracker, copied from eriqueo/tracker contracts/t3) and checks the message T3
-// posts, which Tracker feeds to answer-batch. UPDATE_GOLDENS=1 rewrites digest-submit.json.
+// (contracts/tracker, copied from eriqueo/tracker contracts/t3) and captures T3's direct
+// answer-batch request. UPDATE_GOLDENS=1 rewrites digest-submit.json.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 
@@ -19,9 +19,11 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as TrackerHub from "../tracker/TrackerHub.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -39,6 +41,28 @@ const adapter = {
   openSession: () => Effect.die("A digest never opens a provider session"),
 } as ProviderAdapter.ProviderAdapterV2["Service"];
 const layerDatabase = SqlitePersistence.layerMemory;
+const requests: Array<{ method: string; path: string; body: unknown }> = [];
+const hubUrl = "http://tracker.test";
+const trackerHubLayer = TrackerHub.layerWithHubUrl(hubUrl).pipe(
+  Layer.provide(
+    Layer.succeed(
+      HttpClient.HttpClient,
+      HttpClient.make((request) => {
+        if (request.body._tag !== "Uint8Array") return Effect.die("Expected JSON body");
+        const body = JSON.parse(new TextDecoder().decode(request.body.body));
+        requests.push({ method: request.method, path: request.url.slice(hubUrl.length), body });
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            Response.json({
+              results: body.answers.map(() => ({ ok: true })),
+            }),
+          ),
+        );
+      }),
+    ),
+  ),
+);
 const layerTest = Layer.mergeAll(
   layerDatabase,
   ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
@@ -46,12 +70,12 @@ const layerTest = Layer.mergeAll(
   ProviderReplayHarness.layerWithRegistry(
     { name: "decision-digest-contract" },
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
-    { databaseLayer: layerDatabase, runEffectWorker: false },
+    { databaseLayer: layerDatabase, runEffectWorker: false, trackerHubLayer },
   ),
 );
 const decodeCommand = Schema.decodeUnknownSync(OrchestrationV2Command);
 
-it.effect("decodes Tracker's real digest and posts the answers Tracker's answer-batch takes", () =>
+it.effect("sends the real digest's answers to Tracker without a chat message or run", () =>
   Effect.gen(function* () {
     const digestBytes = NodeFS.readFileSync(new URL("decision-digest.json", goldens));
     const envelope = JSON.parse(digestBytes.toString("utf8"));
@@ -108,17 +132,19 @@ it.effect("decodes Tracker's real digest and posts the answers Tracker's answer-
         projectActions: [],
       }),
     );
-    const messages = (yield* projections.getThreadProjection(threadId)).messages.filter(
-      (message) => message.role === "user",
-    );
-    assert.lengthOf(messages, 1);
+    const projection = yield* projections.getThreadProjection(threadId);
+    assert.lengthOf(projection.messages, 0);
+    assert.lengthOf(projection.runs, 0);
+    assert.lengthOf(requests, 1);
+    assert.equal(requests[0]!.method, "POST");
+    assert.equal(requests[0]!.path, "/api/v1/answers/batch");
     const produced = {
       producer: {
         repo: "t3code",
         test: "apps/server/src/orchestration-v2/DecisionDigest.contract.test.ts",
       },
       digestSha256: NodeCrypto.createHash("sha256").update(digestBytes).digest("hex"),
-      message: messages[0]!.text,
+      request: requests[0],
     };
     const text = `${JSON.stringify(produced, null, 2)}\n`;
     const golden = new URL("digest-submit.json", goldens);
@@ -129,7 +155,7 @@ it.effect("decodes Tracker's real digest and posts the answers Tracker's answer-
     assert.equal(
       NodeFS.readFileSync(golden, "utf8"),
       text,
-      "the message T3 posts changed; regenerate with UPDATE_GOLDENS=1 and copy it to Tracker's contracts/t3/",
+      "T3's batch changed; regenerate with UPDATE_GOLDENS=1 and copy it to Tracker's contracts/t3/",
     );
   }).pipe(Effect.provide(layerTest)),
 );

@@ -20,6 +20,7 @@ import * as Layer from "effect/Layer";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { TrackerHub, type TrackerAnswerBatch } from "../tracker/TrackerHub.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import {
   decisionDigestAnswerId,
@@ -49,6 +50,13 @@ const adapter = {
   openSession: () => Effect.die("A digest never opens a provider session"),
 } as ProviderAdapter.ProviderAdapterV2["Service"];
 const layerDatabase = SqlitePersistence.layerMemory;
+const batches: TrackerAnswerBatch[] = [];
+const trackerHubLayer = Layer.mock(TrackerHub)({
+  answerBatch: (batch) =>
+    Effect.sync(() => {
+      batches.push(batch);
+    }),
+});
 const layerTest = Layer.mergeAll(
   layerDatabase,
   ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
@@ -56,7 +64,7 @@ const layerTest = Layer.mergeAll(
   ProviderReplayHarness.layerWithRegistry(
     { name: "decision-digest" },
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
-    { databaseLayer: layerDatabase, runEffectWorker: false },
+    { databaseLayer: layerDatabase, runEffectWorker: false, trackerHubLayer },
   ),
 );
 
@@ -286,89 +294,72 @@ it.effect("ignores a stale or repeated generation and supersedes only its own gr
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("records partial then full answers and sends them as one user message each", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* createThread;
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    yield* upsert(orchestrator, "digest", digest(1));
-    const itemId = decisionDigestItemId("digest");
+it.effect(
+  "records partial then full answers through Tracker without creating messages or runs",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* createThread;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      yield* upsert(orchestrator, "digest", digest(1));
+      const itemId = decisionDigestItemId("digest");
 
-    const refused = (commandId: string, answers: Parameters<typeof submit>[3]) =>
-      Effect.exit(submit(orchestrator, commandId, itemId, answers)).pipe(
-        Effect.map((exit) => assert.isTrue(Exit.isFailure(exit), commandId)),
-      );
-    yield* refused("bad-option", [{ key: "alpha/c1", optionId: "mysql" }]);
-    yield* refused("blank-choice", [{ key: "alpha/c1", comment: "   " }]);
-    yield* refused("hub", [{ key: "gamma/c3", comment: "Done" }]);
-    yield* refused("blank-question", [{ key: "beta/c2", comment: "  " }]);
-    yield* refused("unknown-key", [{ key: "delta/c9", comment: "Hi" }]);
-    yield* refused("same-key-twice", [
-      { key: "alpha/c1", optionId: "pg" },
-      { key: "alpha/c1", optionId: "sqlite" },
-    ]);
-    assert.lengthOf((yield* projections.getThreadProjection(threadId)).messages, 0);
+      const refused = (commandId: string, answers: Parameters<typeof submit>[3]) =>
+        Effect.exit(submit(orchestrator, commandId, itemId, answers)).pipe(
+          Effect.map((exit) => assert.isTrue(Exit.isFailure(exit), commandId)),
+        );
+      yield* refused("bad-option", [{ key: "alpha/c1", optionId: "mysql" }]);
+      yield* refused("blank-choice", [{ key: "alpha/c1", comment: "   " }]);
+      yield* refused("hub", [{ key: "gamma/c3", comment: "Done" }]);
+      yield* refused("blank-question", [{ key: "beta/c2", comment: "  " }]);
+      yield* refused("unknown-key", [{ key: "delta/c9", comment: "Hi" }]);
+      yield* refused("same-key-twice", [
+        { key: "alpha/c1", optionId: "pg" },
+        { key: "alpha/c1", optionId: "sqlite" },
+      ]);
+      assert.lengthOf((yield* projections.getThreadProjection(threadId)).messages, 0);
 
-    yield* submit(orchestrator, "partial", itemId, [
-      { key: "alpha/c1", optionId: "sqlite", comment: " Keep it small " },
-    ]);
-    assert.equal(yield* pendingDecisionCount, 2);
-    yield* refused("repeat-key", [{ key: "alpha/c1", optionId: "pg" }]);
+      yield* submit(orchestrator, "partial", itemId, [
+        { key: "alpha/c1", optionId: "sqlite", comment: " Keep it small " },
+      ]);
+      assert.equal(yield* pendingDecisionCount, 2);
+      yield* refused("repeat-key", [{ key: "alpha/c1", optionId: "pg" }]);
 
-    yield* submit(orchestrator, "rest", itemId, [{ key: "beta/c2", comment: "Aurora" }]);
-    // Hub-kind decision gamma/c3 remains open until superseded by a new digest.
-    assert.equal(yield* pendingDecisionCount, 1);
+      yield* submit(orchestrator, "rest", itemId, [{ key: "beta/c2", comment: "Aurora" }]);
+      // Hub-kind decision gamma/c3 remains open until superseded by a new digest.
+      assert.equal(yield* pendingDecisionCount, 1);
 
-    const projection = yield* projections.getThreadProjection(threadId);
-    const card = projection.turnItems.find((item) => item.id === itemId);
-    assert.equal(card?.type === "decision_digest" ? card.answers.length : 0, 2);
-    assert.equal(card?.status, "waiting");
-    const messages = projection.messages.filter((message) => message.role === "user");
-    assert.deepEqual(
-      messages.map((message) => message.createdBy),
-      ["user", "user"],
-    );
-    const [first, second] = messages.map((message) => message.text);
-    const alphaAnswerId = decisionDigestAnswerId("domain:build", "alpha/c1", "v1");
-    assert.match(alphaAnswerId, /^dd-[0-9a-f]{32}$/);
-    assert.equal(
-      first,
-      [
-        "[Decision digest submitted] Build — morning",
-        "```json",
-        JSON.stringify({
-          groupKey: "domain:build",
-          digestId: "digest-1",
-          generation: 1,
-          answers: [
+      const projection = yield* projections.getThreadProjection(threadId);
+      const card = projection.turnItems.find((item) => item.id === itemId);
+      assert.equal(card?.type === "decision_digest" ? card.answers.length : 0, 2);
+      assert.equal(card?.status, "waiting");
+      assert.lengthOf(projection.messages, 0);
+      assert.lengthOf(projection.runs, 0);
+      assert.deepEqual(
+        batches.slice(-2).map((batch) => batch.answers),
+        [
+          [
             {
               project: "alpha",
               cardId: "c1",
               optionId: "sqlite",
-              label: "SQLite",
               comment: "Keep it small",
               version: "v1",
-              answerId: alphaAnswerId,
+              answerId: decisionDigestAnswerId("domain:build", "alpha/c1", "v1"),
             },
           ],
-          remaining: 1,
-        }),
-        "```",
-      ].join("\n"),
-    );
-    const secondJson = JSON.parse(second!.split("\n").slice(2, -1).join("\n"));
-    assert.deepEqual(secondJson.answers, [
-      {
-        project: "beta",
-        cardId: "c2",
-        optionId: null,
-        label: null,
-        comment: "Aurora",
-        version: "",
-        answerId: decisionDigestAnswerId("domain:build", "beta/c2", ""),
-      },
-    ]);
-    assert.equal(secondJson.remaining, 0);
-  }).pipe(Effect.provide(layerTest)),
+          [
+            {
+              project: "beta",
+              cardId: "c2",
+              optionId: null,
+              comment: "Aurora",
+              version: "",
+              answerId: decisionDigestAnswerId("domain:build", "beta/c2", ""),
+            },
+          ],
+        ],
+      );
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("accepts a free-text override answer on a choice decision without an option", () =>
@@ -381,15 +372,12 @@ it.effect("accepts a free-text override answer on a choice decision without an o
     yield* submit(orchestrator, "override", itemId, [{ key: "alpha/c1", comment: " all " }]);
 
     const projection = yield* projections.getThreadProjection(threadId);
-    const messages = projection.messages.filter((message) => message.role === "user");
-    assert.lengthOf(messages, 1);
-    const parsed = JSON.parse(messages[0]!.text.split("\n").slice(2, -1).join("\n"));
-    assert.deepEqual(parsed.answers, [
+    assert.lengthOf(projection.messages, 0);
+    assert.deepEqual(batches.at(-1)?.answers, [
       {
         project: "alpha",
         cardId: "c1",
         optionId: null,
-        label: null,
         comment: "all",
         version: "v1",
         answerId: decisionDigestAnswerId("domain:build", "alpha/c1", "v1"),
@@ -398,7 +386,7 @@ it.effect("accepts a free-text override answer on a choice decision without an o
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("records wait and project actions with no answers and sends them to the thread", () =>
+it.effect("sends waits to Tracker and keeps project actions in the thread", () =>
   Effect.gen(function* () {
     const orchestrator = yield* createThread;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -499,6 +487,32 @@ it.effect("records wait and project actions with no answers and sends them to th
       digestId: "digest-1",
       generation: 1,
       answers: [],
+      projectActions: [
+        {
+          project: "alpha",
+          title: "Alpha",
+          action: "steer",
+          comment: "Ship the parser first",
+          actionId: decisionDigestProjectActionId(
+            "domain:build",
+            "alpha",
+            "steer",
+            "Ship the parser first",
+          ),
+        },
+        {
+          project: "beta",
+          title: "Beta",
+          action: "close",
+          comment: null,
+          actionId: closeBetaId,
+        },
+      ],
+      remaining: 2,
+    });
+
+    assert.deepEqual(batches.at(-1), {
+      answers: [],
       waitActions: [
         {
           key: "wait:alpha/p2",
@@ -525,28 +539,6 @@ it.effect("records wait and project actions with no answers and sends them to th
           ),
         },
       ],
-      projectActions: [
-        {
-          project: "alpha",
-          title: "Alpha",
-          action: "steer",
-          comment: "Ship the parser first",
-          actionId: decisionDigestProjectActionId(
-            "domain:build",
-            "alpha",
-            "steer",
-            "Ship the parser first",
-          ),
-        },
-        {
-          project: "beta",
-          title: "Beta",
-          action: "close",
-          comment: null,
-          actionId: closeBetaId,
-        },
-      ],
-      remaining: 2,
     });
 
     // A newer card can replace this one while the submit still waits in the queue. The same
@@ -561,10 +553,10 @@ it.effect("records wait and project actions with no answers and sends them to th
       .filter((candidate) => candidate.role === "user")
       .at(-1)!.text;
     const againJson = JSON.parse(again.split("\n").slice(2, -1).join("\n"));
-    assert.equal(againJson.waitActions[0].actionId, deckActionId);
+    assert.equal(batches.at(-1)?.waitActions[0]?.actionId, deckActionId);
     assert.equal(againJson.projectActions[0].actionId, closeBetaId);
     assert.equal(
-      againJson.answers[0].answerId,
+      batches.at(-1)?.answers[0]?.answerId,
       decisionDigestAnswerId("domain:build", "beta/c2", ""),
     );
   }).pipe(Effect.provide(layerTest)),
@@ -785,16 +777,14 @@ it.effect(
       });
       assert.equal(yield* pendingDecisionCount, 0);
 
-      const messages = (yield* projections.getThreadProjection(threadId)).messages.filter(
-        (message) => message.role === "user",
-      );
-      assert.lengthOf(messages, 1);
-      const block = messages[0]!.text.split("```json\n")[1]!.split("\n```")[0]!;
-      const payload = JSON.parse(block);
-      assert.deepEqual(payload.answers, []);
-      assert.lengthOf(payload.waitActions, 2);
-      assert.equal(payload.waitActions[0].action, "acknowledge");
-      assert.equal(payload.waitActions[1].action, "unacknowledge");
-      assert.equal(payload.waitActions[1].acknowledgedUntil, "2026-12-09T05:30:00-07:00");
+      const projection = yield* projections.getThreadProjection(threadId);
+      assert.lengthOf(projection.messages, 0);
+      assert.lengthOf(projection.runs, 0);
+      const payload = batches.at(-1);
+      assert.deepEqual(payload?.answers, []);
+      assert.lengthOf(payload?.waitActions ?? [], 2);
+      assert.equal(payload?.waitActions[0]?.action, "acknowledge");
+      assert.equal(payload?.waitActions[1]?.action, "unacknowledge");
+      assert.equal(payload?.waitActions[1]?.acknowledgedUntil, "2026-12-09T05:30:00-07:00");
     }).pipe(Effect.provide(layerTest)),
 );

@@ -1475,10 +1475,17 @@ describe("TrackerHub", () => {
       },
       cursor: null,
     };
+    let refused = false;
     const hub = hubWith({
-      "POST /api/v1/waits/acknowledge": () => Response.json({ ok: true }),
-      "POST /api/v1/waits/unacknowledge": () =>
-        Response.json({ error: { code: "ack-changed", detail: "changed" } }, { status: 409 }),
+      "POST /api/v1/answers/batch": () =>
+        Response.json({
+          results: [],
+          waitResults: [
+            refused
+              ? { ok: false, error: { code: "refused", detail: { code: "ack-changed" } } }
+              : { ok: true },
+          ],
+        }),
       "GET /api/v1/domains/infra/pulse": () => Response.json(pulseBody),
     });
 
@@ -1493,6 +1500,7 @@ describe("TrackerHub", () => {
       });
 
       assert.strictEqual(result.hash, "h-3");
+      refused = true;
       const staleError = yield* Effect.flip(
         tracker.ackDomainWait({
           domain: "infra",
@@ -1509,19 +1517,35 @@ describe("TrackerHub", () => {
         posts.map((request) => [request.url, request.body]),
         [
           [
-            "/api/v1/waits/acknowledge",
+            "/api/v1/answers/batch",
             {
-              project: "alpha",
-              key: "wait:alpha/P2",
-              text: "Review preview",
+              answers: [],
+              waitActions: [
+                {
+                  project: "alpha",
+                  key: "wait:alpha/P2",
+                  action: "acknowledge",
+                  text: "Review preview",
+                  comment: null,
+                  actionId: "ddw-81d3a43bf92be5b9609bc0932fa8fb5f",
+                },
+              ],
             },
           ],
           [
-            "/api/v1/waits/unacknowledge",
+            "/api/v1/answers/batch",
             {
-              project: "alpha",
-              key: "wait:alpha/P2",
-              acknowledgedUntil: "2026-12-08T05:30:00Z",
+              answers: [],
+              waitActions: [
+                {
+                  project: "alpha",
+                  key: "wait:alpha/P2",
+                  action: "unacknowledge",
+                  acknowledgedUntil: "2026-12-08T05:30:00Z",
+                  comment: null,
+                  actionId: "ddw-3a744f02fb53798ad718909a00b4a732",
+                },
+              ],
             },
           ],
         ],

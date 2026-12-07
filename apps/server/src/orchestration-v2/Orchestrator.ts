@@ -233,6 +233,7 @@ import {
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import { TrackerHub } from "../tracker/TrackerHub.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -1702,6 +1703,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimePolicy = yield* RuntimePolicyV2;
   const threadForkService = yield* ThreadForkServiceV2;
+  const trackerHub = yield* TrackerHub;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const messageIntake = yield* KeyedLock.make<ThreadId>();
   // Read once: the policy is fixed for the server's life, and dispatch takes it as an input.
@@ -11662,10 +11664,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
-  /**
-   * Records answers on the current digest card and sends them as one user message, in the
-   * same commit, queued behind any active run.
-   */
+  /** Tracker owns the human answer. The local receipt follows Tracker's confirmation. */
   const dispatchDecisionDigestSubmit = Effect.fn("orchestrationV2.dispatch.decisionDigestSubmit")(
     function* (
       command: Extract<OrchestrationV2Command, { readonly type: "thread.decisionDigest.submit" }>,
@@ -11689,6 +11688,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: decided.failure,
         });
       }
+      const { batch, card, projectActionMessage } = decided.success;
+      if (batch.answers.length > 0 || batch.waitActions.length > 0) {
+        yield* trackerHub.answerBatch(batch).pipe(
+          Effect.mapError(
+            (error) =>
+              new OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause: error.detail,
+              }),
+          ),
+        );
+      }
       yield* emit(
         events,
         command,
@@ -11696,15 +11708,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         type: "turn-item.updated",
         threadId: command.threadId,
         occurredAt: now,
-        payload: decided.success.card,
+        payload: card,
       });
+      if (projectActionMessage === undefined) return;
       yield* dispatchMessage(
         {
           type: "message.dispatch",
           commandId: command.commandId,
           threadId: command.threadId,
           messageId: MessageId.make(`decision-digest-submit:${command.commandId}`),
-          text: decided.success.text,
+          text: projectActionMessage,
           attachments: [],
           dispatchMode: { type: "queue_after_active" },
           createdBy: "user",
@@ -17867,6 +17880,7 @@ export const layer: Layer.Layer<
   | ServerSettings.ServerSettingsService
   | TaskFolderStore.TaskFolderStore
   | ThreadForkServiceV2
+  | TrackerHub
 > = Layer.effect(OrchestratorV2, makeOrchestrator()).pipe(
   Layer.provide(ThreadCommandExecutor.layer),
 );

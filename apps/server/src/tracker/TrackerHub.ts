@@ -37,6 +37,8 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
+import { decisionDigestWaitActionId } from "../orchestration-v2/DecisionDigestDecider.ts";
+
 const HUB_TIMEOUT = "8 seconds";
 // A start waits about 30 s for the relay to name the new thread, then reports it as still starting.
 const START_POLLS = 30;
@@ -44,6 +46,27 @@ const START_POLL = "1 second";
 const DEFAULT_HUB_URL = "http://hwc-work:8765";
 // Records the hub will not change again; the Tracker shows work that can still move.
 const TERMINAL_STATUSES = TRACKER_TERMINAL_STATUSES;
+
+export interface TrackerAnswerBatch {
+  readonly answers: ReadonlyArray<{
+    readonly project: string;
+    readonly cardId: string;
+    readonly optionId: string | null;
+    readonly comment: string | null;
+    readonly version: string;
+    readonly answerId: string;
+  }>;
+  readonly waitActions: ReadonlyArray<{
+    readonly project: string;
+    readonly key: string;
+    readonly action: TrackerAckDomainWaitInput["action"];
+    readonly phase?: string | null;
+    readonly text?: string;
+    readonly comment?: string | null;
+    readonly actionId?: string;
+    readonly acknowledgedUntil?: string;
+  }>;
+}
 
 export class TrackerHub extends Context.Service<
   TrackerHub,
@@ -79,7 +102,8 @@ export class TrackerHub extends Context.Service<
     readonly answerDomainCard: (
       input: TrackerAnswerDomainCardInput,
     ) => Effect.Effect<TrackerDomainPulse, TrackerHubError>;
-    /** Acknowledges or unacknowledges an Eric wait on a domain pulse and returns the refreshed pulse. */
+    readonly answerBatch: (input: TrackerAnswerBatch) => Effect.Effect<void, TrackerHubError>;
+    /** Acts on an Eric wait and returns the refreshed domain pulse. */
     readonly ackDomainWait: (
       input: TrackerAckDomainWaitInput,
     ) => Effect.Effect<TrackerDomainPulse, TrackerHubError>;
@@ -913,6 +937,32 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
         Effect.scoped,
       );
 
+  const answerBatch = Effect.fn("TrackerHub.answerBatch")(function* (input: TrackerAnswerBatch) {
+    const reply = yield* post("/api/v1/answers/batch", input);
+    const result = record(reply.json);
+    const answers = list(result.results).map(record);
+    const waits = list(result.waitResults).map(record);
+    const failed = [...answers, ...waits].find((row) => row.ok !== true);
+    if (!reply.ok || failed !== undefined) {
+      const error = record(failed?.error);
+      const refusal =
+        typeof error.detail === "object"
+          ? hubRefusal({ error: error.detail })
+          : hubRefusal(failed ?? result);
+      const partial = [...answers, ...waits].some((row) => row.ok === true);
+      return yield* new TrackerHubError({
+        reason: /^(?:card|wait|ack)-changed$/.test(refusal.code) ? "cardChanged" : "refused",
+        detail: `Tracker refused ${partial ? "part of the submission" : "the submission"}: ${refusal.detail || refusal.code || "no reason given"}. Refresh to see what was saved.`,
+      });
+    }
+    if (answers.length !== input.answers.length || waits.length !== input.waitActions.length) {
+      return yield* new TrackerHubError({
+        reason: "invalidResponse",
+        detail: "Tracker did not confirm every submitted item. Refresh to see what was saved.",
+      });
+    }
+  });
+
   /**
    * One human write guarded twice, as the Herdr pane does: the cards must still read as Eric
    * saw them, and the hub refuses a revision that moved. A move that leaves his cards alone
@@ -1242,37 +1292,22 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
         });
       }
     }),
-    ackDomainWait: Effect.fn("TrackerHub.ackDomainWait")(function* (input) {
-      const path =
-        input.action === "acknowledge"
-          ? "/api/v1/waits/acknowledge"
-          : "/api/v1/waits/unacknowledge";
-      const body =
-        input.action === "acknowledge"
-          ? {
-              project: input.project,
-              key: input.key,
-              ...(input.text === undefined ? {} : { text: input.text }),
-            }
-          : {
-              project: input.project,
-              key: input.key,
-              ...(input.acknowledgedUntil === undefined
-                ? {}
-                : { acknowledgedUntil: input.acknowledgedUntil }),
-            };
-      const reply = yield* post(path, body);
-      if (!reply.ok) {
-        const refusal = hubRefusal(reply.json);
-        const changed = refusal.code === "wait-changed" || refusal.code === "ack-changed";
-        return yield* new TrackerHubError({
-          reason: changed ? "cardChanged" : "refused",
-          detail: changed
-            ? "That wait changed while you read it. Refresh to see its current state."
-            : `The tracker hub did not save it: ${refusal.detail || "no reason given"}.`,
-        });
-      }
-      return yield* domainPulse({ domain: input.domain });
+    answerBatch,
+    ackDomainWait: Effect.fn("TrackerHub.ackDomainWait")(function* ({ domain, ...waitAction }) {
+      const comment = waitAction.comment?.trim() || undefined;
+      const actionId = decisionDigestWaitActionId(
+        `domain-pulse:${domain}`,
+        waitAction.key,
+        waitAction.text ?? "",
+        waitAction.action,
+        comment,
+        waitAction.acknowledgedUntil,
+      );
+      yield* answerBatch({
+        answers: [],
+        waitActions: [{ ...waitAction, comment: comment ?? null, actionId }],
+      });
+      return yield* domainPulse({ domain });
     }),
     doneDeciding: Effect.fn("TrackerHub.doneDeciding")((input) =>
       humanWrite(

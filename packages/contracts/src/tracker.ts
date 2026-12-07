@@ -556,7 +556,9 @@ export const TrackerAckDomainWaitInput = Schema.Struct({
   domain: TrimmedNonEmptyString.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,63}$/)),
   project: TrackerWorkId,
   key: TrimmedNonEmptyString,
-  action: Schema.Literals(["acknowledge", "unacknowledge"]),
+  action: Schema.Literals(["acknowledge", "unacknowledge", "done", "reply"]),
+  phase: Schema.optionalKey(TrimmedNonEmptyString),
+  comment: Schema.optionalKey(Schema.String),
   /** Required stale-check guard for `acknowledge` (matches displayed wait text). */
   text: Schema.optionalKey(Schema.String),
   /** Stale-check guard for `unacknowledge` (matches displayed snooze expiry). */

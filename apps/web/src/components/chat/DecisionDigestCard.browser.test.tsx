@@ -393,7 +393,7 @@ it("replaces no-op Later with real Acknowledge and drops agent/external waits fr
   ]);
 });
 
-it("gates Needs you strictly and allows Unacknowledge on a shelf-only card", async () => {
+it("hides the full digest when its only Eric wait is already acknowledged", async () => {
   state.submitted = [];
   await using screen = await render(
     <DecisionDigestCard
@@ -411,24 +411,8 @@ it("gates Needs you strictly and allows Unacknowledge on a shelf-only card", asy
       })}
     />,
   );
-  await expect.element(screen.getByText("Nothing waiting on you")).toBeVisible();
+  await expect.element(screen.getByText("Nothing waiting on you")).not.toBeInTheDocument();
   await expect.element(screen.getByText("Agent merge conflict")).not.toBeInTheDocument();
-  await expect.element(screen.getByRole("button", { name: /^Submit/ })).not.toBeInTheDocument();
-
-  await screen.getByRole("button", { name: /1 acknowledged until due or worse/ }).click();
-  await expect.element(screen.getByText("Review the deck")).toBeVisible();
-  await screen.getByRole("button", { name: "Unacknowledge" }).click();
-  await screen.getByRole("button", { name: "Submit 1 item" }).click();
-  expect(state.submitted).toEqual([
-    {
-      environmentId,
-      input: {
-        threadId: "thread:orchestrator",
-        itemId: "turn-item:decision-digest:one",
-        answers: [],
-        waitActions: [{ key: "wait:alpha/p2", action: "unacknowledge" }],
-        projectActions: [],
-      },
-    },
-  ]);
+  await expect.element(screen.getByText("Review the deck")).not.toBeInTheDocument();
+  expect(state.submitted).toEqual([]);
 });

@@ -341,7 +341,7 @@ describe("deriveSuppressedQuietRunIds", () => {
     expect(failed.suppressedQuietRunIds.has(run1)).toBe(false);
   });
 
-  it("distinguishes empty ambient digests from shelf-only digests", () => {
+  it("hides ambient digests even when waits are on the shelf", () => {
     const base = {
       id: TurnItemId.make("d1"),
       threadId,
@@ -385,6 +385,6 @@ describe("deriveSuppressedQuietRunIds", () => {
           acknowledgedWaits: [{ text: "Shelved wait", key: "wait:a/p1", project: "a", on: "eric" }],
         },
       }),
-    ).toBe(false);
+    ).toBe(true);
   });
 });

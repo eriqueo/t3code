@@ -14,6 +14,8 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Result from "effect/Result";
 
+import type { TrackerAnswerBatch } from "../tracker/TrackerHub.ts";
+
 export type DecisionDigestItem = Extract<
   OrchestrationV2TurnItem,
   { readonly type: "decision_digest" }
@@ -127,14 +129,20 @@ export const decisionDigestItemId = (commandId: string) =>
   `turn-item:decision-digest:${commandId}` as DecisionDigestItem["id"];
 
 /**
- * The card with the answers, wait actions and project actions recorded, and the message that
- * tells the thread.
+ * Builds the Tracker batch and the card receipts. Project actions still go to the orchestrator.
  */
 export function decideDecisionDigestSubmit(input: {
   readonly command: SubmitCommand;
   readonly card: DecisionDigestItem | null;
   readonly now: DateTime.Utc;
-}): Result.Result<{ readonly card: DecisionDigestItem; readonly text: string }, string> {
+}): Result.Result<
+  {
+    readonly card: DecisionDigestItem;
+    readonly batch: TrackerAnswerBatch;
+    readonly projectActionMessage: string | undefined;
+  },
+  string
+> {
   const { command, card, now } = input;
   if (card === null) return Result.fail(`Decision digest ${command.itemId} was not found.`);
   if (card.digestStatus !== "current") {
@@ -146,7 +154,7 @@ export function decideDecisionDigestSubmit(input: {
   const answered = new Set(card.answers.map((answer) => answer.key));
   const submittedAt = DateTime.formatIso(now);
   const recorded: Array<OrchestrationV2DecisionDigestAnswer> = [];
-  const sent: Array<Record<string, string | null>> = [];
+  const sent: Array<TrackerAnswerBatch["answers"][number]> = [];
   for (const answer of command.answers) {
     const decision = card.digest.decisions.find((candidate) => candidate.key === answer.key);
     if (decision === undefined) return Result.fail(`Decision ${answer.key} is not on this card.`);
@@ -182,7 +190,6 @@ export function decideDecisionDigestSubmit(input: {
       project: decision.project,
       cardId: decision.cardId,
       optionId: option?.id ?? null,
-      label: option?.label ?? null,
       comment: comment ?? null,
       version: decision.version,
       answerId,
@@ -191,7 +198,7 @@ export function decideDecisionDigestSubmit(input: {
 
   const actedWaits = new Set(card.waitActions.map((action) => action.key));
   const recordedWaits: Array<OrchestrationV2DecisionDigestWaitAction> = [];
-  const sentWaits: Array<Record<string, string | null>> = [];
+  const sentWaits: Array<TrackerAnswerBatch["waitActions"][number]> = [];
   for (const waitAction of command.waitActions) {
     const pool =
       waitAction.action === "unacknowledge"
@@ -232,8 +239,6 @@ export function decideDecisionDigestSubmit(input: {
       action: waitAction.action,
       comment: comment ?? null,
       actionId,
-      ...(wait.due !== undefined ? { due: wait.due } : {}),
-      ...(wait.severity !== undefined ? { severity: wait.severity } : {}),
       ...(waitAction.action === "unacknowledge" && wait.acknowledgedUntil !== undefined
         ? { acknowledgedUntil: wait.acknowledgedUntil }
         : {}),
@@ -286,9 +291,8 @@ export function decideDecisionDigestSubmit(input: {
     groupKey: card.digest.groupKey,
     digestId: card.digest.digestId,
     generation: card.digest.generation,
-    answers: sent,
-    ...(sentWaits.length === 0 ? {} : { waitActions: sentWaits }),
-    ...(sentProjects.length === 0 ? {} : { projectActions: sentProjects }),
+    answers: [],
+    projectActions: sentProjects,
     remaining,
   });
   const next: DecisionDigestItem = {
@@ -305,6 +309,10 @@ export function decideDecisionDigestSubmit(input: {
       status,
       completedAt: status === "completed" ? (card.completedAt ?? now) : card.completedAt,
     },
-    text: `[Decision digest submitted] ${card.digest.title}\n\`\`\`json\n${json}\n\`\`\``,
+    batch: { answers: sent, waitActions: sentWaits },
+    projectActionMessage:
+      sentProjects.length === 0
+        ? undefined
+        : `[Decision digest submitted] ${card.digest.title}\n\`\`\`json\n${json}\n\`\`\``,
   });
 }

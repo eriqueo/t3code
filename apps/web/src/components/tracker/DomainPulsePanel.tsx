@@ -166,7 +166,6 @@ function keyedByText<A>(
 function buildSidebarDigestMessage(
   pulse: TrackerDomainPulse,
   payload: {
-    readonly waitActions?: ReadonlyArray<Record<string, unknown>>;
     readonly projectActions?: ReadonlyArray<Record<string, unknown>>;
   },
 ): string {
@@ -175,9 +174,6 @@ function buildSidebarDigestMessage(
     digestId: pulse.cursor?.lastDigestId ?? `${pulse.domain}-sidebar`,
     generation: pulse.cursor?.generation ?? 0,
     answers: [],
-    ...(payload.waitActions && payload.waitActions.length > 0
-      ? { waitActions: payload.waitActions }
-      : {}),
     ...(payload.projectActions && payload.projectActions.length > 0
       ? { projectActions: payload.projectActions }
       : {}),
@@ -194,7 +190,7 @@ function PulseWaitRow(props: {
   readonly canSendToConversation: boolean;
   readonly sentLabel: string | null;
   readonly onAcknowledge: () => Promise<void>;
-  readonly onSendWaitAction: (action: WaitConverseKind, comment: string) => Promise<void>;
+  readonly onSendWaitAction: (action: WaitConverseKind, comment: string) => Promise<boolean>;
 }) {
   const { wait } = props;
   const gt = useGT();
@@ -206,12 +202,12 @@ function PulseWaitRow(props: {
     if (mode === null) return;
     if (mode === "reply" && comment.trim() === "") return;
     setSending(true);
-    try {
-      await props.onSendWaitAction(mode, comment.trim());
+    const sent = await props
+      .onSendWaitAction(mode, comment.trim())
+      .finally(() => setSending(false));
+    if (sent) {
       setMode(null);
       setComment("");
-    } finally {
-      setSending(false);
     }
   };
 
@@ -345,14 +341,10 @@ function PulseActiveProjectRow(props: {
     if (action === null) return;
     if (action === "steer" && comment.trim() === "") return;
     setSending(true);
-    try {
-      await props.onSendProjectAction(action, comment.trim());
-      setExpanded(false);
-      setAction(null);
-      setComment("");
-    } finally {
-      setSending(false);
-    }
+    await props.onSendProjectAction(action, comment.trim()).finally(() => setSending(false));
+    setExpanded(false);
+    setAction(null);
+    setComment("");
   };
 
   return (
@@ -660,40 +652,39 @@ export function DomainPulsePanel(props: {
     action: WaitConverseKind,
     comment: string,
   ) => {
-    if (!props.onSendToConversation || !(await verifyLiveOrchestratorOwner())) {
+    if (!(await verifyLiveOrchestratorOwner())) {
       toastManager.add({
         type: "error",
         title: gt("Orchestrator moved to another conversation"),
       });
-      return;
+      return false;
     }
-    const message = buildSidebarDigestMessage(pulse, {
-      waitActions: [
-        {
-          key: wait.key,
-          project: wait.project,
-          phase: wait.phase ?? null,
-          text: wait.text,
-          action,
-          comment: comment || null,
-          actionId: `wa-${randomUUID()}`,
-          ...(wait.due !== undefined ? { due: wait.due } : {}),
-          ...(wait.severity !== undefined ? { severity: wait.severity } : {}),
-        },
-      ],
+    const result = await ackWait({
+      environmentId: props.environmentId,
+      input: {
+        domain: props.domainId,
+        key: wait.key,
+        project: wait.project,
+        ...(wait.phase ? { phase: wait.phase } : {}),
+        text: wait.text,
+        action,
+        ...(comment ? { comment } : {}),
+      },
     });
-    try {
-      await props.onSendToConversation(message);
+    if (result._tag === "Success") {
+      setFreshPulse(result.value);
       const label = action === "done" ? gt("Sent: Accept") : gt("Sent: Reply");
       setSentWaits((current) => ({ ...current, [waitReceiptKey(wait)]: label }));
       toastManager.add({ type: "success", title: label });
-    } catch (error) {
+      return true;
+    } else if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
         title: gt("Could not send wait response"),
-        description: errorText(error),
+        description: errorText(squashAtomCommandFailure(result)),
       });
     }
+    return false;
   };
 
   const handleSendProjectAction = async (
@@ -853,7 +844,7 @@ export function DomainPulsePanel(props: {
                     wait={wait}
                     busy={busyKey !== null}
                     canAck={canAckWait}
-                    canSendToConversation={canSendToConversation}
+                    canSendToConversation={canAckWait && targetMatchesThisThread}
                     sentLabel={sentWaits[waitReceiptKey(wait)] ?? null}
                     onAcknowledge={() => handleAckWait(wait, "acknowledge")}
                     onSendWaitAction={(action, comment) =>

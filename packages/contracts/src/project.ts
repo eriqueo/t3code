@@ -245,6 +245,7 @@ export const ProjectMutation = Schema.Union([
     commandId: CommandId,
     projectId: ProjectId,
     ...ProjectCreatePayload.fields,
+    projectIcon: Schema.optional(ProjectIconOverride),
   }),
   Schema.Struct({
     type: Schema.Literal("project.update"),
