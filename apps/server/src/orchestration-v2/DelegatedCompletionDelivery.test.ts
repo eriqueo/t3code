@@ -182,6 +182,7 @@ const seedParentWithTerminalTask = (input: {
   readonly completionWake?: "always" | "settled_only";
   readonly deliveryTaskIds?: ReadonlyArray<NodeId>;
   readonly parentRunStatus?: "running" | "completed";
+  readonly quiet?: boolean;
   readonly siblingTasks?: ReadonlyArray<{
     readonly id: NodeId;
     readonly deliveryState: "delivered" | "claimed";
@@ -274,6 +275,7 @@ const seedParentWithTerminalTask = (input: {
             completedAt: input.parentRunStatus === "completed" ? input.now : null,
             checkpointId: null,
             contextHandoffId: null,
+            ...(input.quiet === true ? { quiet: true } : {}),
             delegatedCompletion: {
               disposition: "open",
               nextGeneration: 2,
@@ -1666,10 +1668,10 @@ const queueCompletionWakeBesideRunningSibling = (key: string) =>
 
 it.layer(layerContinuationWorkerTest)("interrupted completion wakes", (it) => {
   it.effect.each([
-    { name: "an interrupt keeps", holdQueue: false, siblingFinishesFirst: false },
-    { name: "Stop disposes", holdQueue: true, siblingFinishesFirst: false },
-    { name: "an interrupt reserves", holdQueue: false, siblingFinishesFirst: true },
-  ])("$name a completion wake's other siblings", ({ holdQueue, siblingFinishesFirst }) =>
+    { name: "an interrupt keeps", holdQueue: false, siblingFinishesFirst: false, quiet: false },
+    { name: "Stop disposes", holdQueue: true, siblingFinishesFirst: false, quiet: false },
+    { name: "an interrupt reserves", holdQueue: false, siblingFinishesFirst: true, quiet: true },
+  ])("$name a completion wake's other siblings", ({ holdQueue, siblingFinishesFirst, quiet }) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const sink = yield* EventSink.EventSinkV2;
@@ -1691,6 +1693,7 @@ it.layer(layerContinuationWorkerTest)("interrupted completion wakes", (it) => {
         deliveryState: "claimed",
         deliveryTaskIds: [incomingTaskId],
         completionWake: "always",
+        quiet,
         now,
       });
       const originRootId = NodeId.make(`${key}-origin-root`);
@@ -1770,6 +1773,7 @@ it.layer(layerContinuationWorkerTest)("interrupted completion wakes", (it) => {
       const wake = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
         (run) => run.userMessageId === delivery.messageId,
       )!;
+      assert.equal(wake.quiet, quiet ? true : undefined);
       const childRun = (yield* orchestrator.getThreadProjection(sibling.childThreadId!)).runs[0]!;
       const completeSibling = Effect.gen(function* () {
         const afterSequence = yield* sink.latestSequence();
@@ -1901,6 +1905,7 @@ it.layer(layerContinuationWorkerTest)("interrupted completion wakes", (it) => {
       );
       assert.equal(successorRuns.length, 1);
       assert.equal(successorRuns[0]?.status, "starting");
+      assert.equal(successorRuns[0]?.quiet, quiet ? true : undefined);
       assert.equal(
         delivered.subagents.find((task) => task.id === sibling.id)?.completionDelivery?.state,
         "claimed",

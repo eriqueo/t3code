@@ -117,6 +117,7 @@ const thread = {
   hasPendingApprovals: false,
   hasPendingUserInput: false,
   pendingRequestId: "request-1",
+  latestRunQuiet: false,
   session: null as { status: string } | null,
   latestTurn: { turnId: "turn", state: "running", completedAt: null as string | null },
 };
@@ -147,6 +148,7 @@ function toV2ThreadShell(input: typeof thread) {
     createdBy: "user",
     creationSource: "web",
     latestRunId: latestTurn.turnId,
+    latestRunQuiet: input.latestRunQuiet,
     activeRunId: null,
     status:
       latestTurn.state === "completed"
@@ -280,19 +282,27 @@ it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
   },
 );
 
-it("presents completion notifications and sound as soon as the shell completes", async () => {
-  await using app = setup();
-  state.mode = "notifications-and-sound";
-  app.start();
-  state.shells.set(
-    "one",
-    shell({
-      latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" },
-    }),
-  );
-  expect(TestNotification.sent.map((sent) => sent.title)).toEqual(["Thread completed"]);
-  expect(state.sound).toHaveBeenCalledWith("completion", expect.any(Function));
-});
+it.each([false, true])(
+  "presents only normal completion notifications and sound (quiet: %s)",
+  async (quiet) => {
+    await using app = setup();
+    state.mode = "notifications-and-sound";
+    state.shells.set("one", shell({ latestRunQuiet: quiet }));
+    app.start();
+    state.shells.set(
+      "one",
+      shell({
+        latestRunQuiet: quiet,
+        latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" },
+      }),
+    );
+    expect(TestNotification.sent.map((sent) => sent.title)).toEqual(
+      quiet ? [] : ["Thread completed"],
+    );
+    expect(state.badge).toHaveBeenLastCalledWith(quiet ? 0 : 1);
+    expect(state.sound).toHaveBeenCalledTimes(quiet ? 0 : 1);
+  },
+);
 
 it.each([
   { client: "desktop app", when: "at startup", bridge: {}, beforeGesture: 1 },

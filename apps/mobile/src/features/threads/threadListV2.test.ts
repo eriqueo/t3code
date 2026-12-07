@@ -227,6 +227,29 @@ describe("resolveThreadListV2Status", () => {
     },
   );
 
+  it.each([
+    { earlierCompletion: null, unread: false },
+    { earlierCompletion: "2026-06-01T23:59:30.000Z", unread: true },
+  ])(
+    "derives unread from the earlier completion during a quiet completion ($unread)",
+    ({ earlierCompletion, unread }) => {
+      const thread = presentThreadShell(
+        environmentId,
+        makeRawThreadShell({
+          latestRunId: RunId.make("run-quiet-completion"),
+          status: "completed",
+          latestRunQuiet: true,
+          latestRunCompletedAt: DateTime.makeUnsafe(NOW),
+          lastVisitedAt: DateTime.makeUnsafe("2026-06-01T23:59:00.000Z"),
+          latestAlertingRunCompletedAt:
+            earlierCompletion === null ? null : DateTime.makeUnsafe(earlierCompletion),
+        }),
+      );
+
+      expect(threadHasUnseenCompletion(thread)).toBe(unread);
+    },
+  );
+
   it.each(["interrupted", "cancelled"] as const)(
     "does not present a %s run as an unseen completion",
     (status) => {
