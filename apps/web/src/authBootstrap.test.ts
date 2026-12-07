@@ -224,6 +224,27 @@ describe("resolveInitialServerAuthGateState", () => {
   });
 
   it.each([
+    "  https://example.com/pair?token=pairing-token  ",
+    "https://example.com/pair#token=%20pairing-token%20",
+    "  pairing-token\n",
+  ])("exchanges the credential pasted into /pair (%s)", async (input) => {
+    const testApi = await installAuthApi({
+      session: sequence(unauthenticatedSession(LOOPBACK_AUTH), authenticatedSession(LOOPBACK_AUTH)),
+      browserSession: () => Effect.succeed(browserSession(["orchestration:read"])),
+    });
+    installTestBrowser("http://localhost/pair");
+    const { resolveInitialServerAuthGateState, submitServerAuthCredential } =
+      await import("./environments/primary");
+
+    await expect(resolveInitialServerAuthGateState()).resolves.toMatchObject({
+      status: "requires-auth",
+    });
+    await submitServerAuthCredential(input);
+
+    expect(testApi.calls.browserSession).toEqual([{ credential: "pairing-token" }]);
+  });
+
+  it.each([
     { suffix: "#token=replacement-token", cached: false },
     { suffix: "#token=replacement-token", cached: true },
     { suffix: "?token=replacement-token", cached: true },

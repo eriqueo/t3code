@@ -33,7 +33,9 @@ export function RightPanelSheet(props: {
             <T>Workspace panel</T>
           </SheetTitle>
         </SheetHeader>
-        {props.children}
+        <div className="flex min-h-0 flex-1 flex-col pt-safe pr-safe pb-safe pl-safe">
+          {props.children}
+        </div>
       </SheetPopup>
     </Sheet>
   );

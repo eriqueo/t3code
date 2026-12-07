@@ -18,6 +18,7 @@ import {
   getPairingTokenFromUrl,
   stripPairingTokenFromUrl as stripPairingTokenUrl,
 } from "@t3tools/shared/remote";
+import { parseUrl } from "@t3tools/shared/url";
 
 import { PrimaryEnvironmentHttpClient } from "./httpClient";
 import { runPrimaryHttp } from "../../lib/runtime";
@@ -351,8 +352,10 @@ export async function submitServerAuthCredential(credential: string): Promise<vo
     });
   }
 
+  const pairingUrl = parseUrl(trimmedCredential);
+  const pairingToken = pairingUrl ? getPairingTokenFromUrl(pairingUrl) : null;
   resolvedAuthenticatedGateState = null;
-  await exchangeBootstrapCredential(trimmedCredential);
+  await exchangeBootstrapCredential(pairingToken ?? trimmedCredential);
   await waitForAuthenticatedSessionAfterBootstrap();
   resolvedAuthenticatedGateState = { status: "authenticated" };
   bootstrapPromise = null;
