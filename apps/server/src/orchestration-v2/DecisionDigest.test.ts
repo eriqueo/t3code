@@ -115,6 +115,7 @@ const digest = (
     },
   ],
   waits: [{ text: "Waiting on the supplier quote", on: "external" }],
+  acknowledgedWaits: [],
   moved: ["Alpha merged the schema"],
   activeProjects: [
     { project: "alpha", title: "Alpha", state: "running", summary: "Building", watches: 1 },

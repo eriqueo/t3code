@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import type { SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -239,7 +240,9 @@ export function makeAntigravityAcpAdapterFlavor(
       const scope = yield* Scope.fork(yield* Effect.scope);
       const threadId = input.threadId ?? input.processEnvironment?.T3CODE_THREAD_ID;
       const isDelegated = threadId?.startsWith("thread:delegated-task:") === true;
-      const homeDir = input.processEnvironment?.HOME ?? process.env.HOME;
+      const homeDir =
+        input.processEnvironment?.HOME ??
+        (yield* Config.String("HOME").pipe(Effect.orElseSucceed(() => undefined)));
       if (!isDelegated && !homeDir) {
         yield* Effect.logWarning(
           "AntigravityAdapterV2: HOME is unset; skipping configured output style append",

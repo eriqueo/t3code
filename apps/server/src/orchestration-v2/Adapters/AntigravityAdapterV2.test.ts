@@ -20,6 +20,7 @@ import {
   sentMessageFromToolItem,
 } from "@t3tools/shared/toolOutput";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
@@ -3406,20 +3407,16 @@ describe("AntigravityAdapterV2 Stop-hook rewrite", () => {
               cwd: process.cwd(),
             });
             const modelSelection = { instanceId, model: "gemini-test-low" } as const;
-            const prevHome = process.env.HOME;
-            process.env.HOME = tempHome;
-            try {
-              const session = yield* adapter.openSession({
-                threadId,
-                providerSessionId: ProviderSessionId.make(`session-${threadIdValue}`),
-                modelSelection,
-                runtimePolicy,
-              });
-              yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
-            } finally {
-              process.env.HOME = prevHome;
-            }
-          });
+            const session = yield* adapter.openSession({
+              threadId,
+              providerSessionId: ProviderSessionId.make(`session-${threadIdValue}`),
+              modelSelection,
+              runtimePolicy,
+            });
+            yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+          }).pipe(
+            Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ HOME: tempHome }))),
+          );
 
         yield* runWithThread("thread-top-level", "top");
         yield* runWithThread("thread:delegated-task:child-1", "child");

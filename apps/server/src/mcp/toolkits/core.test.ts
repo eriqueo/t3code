@@ -324,7 +324,7 @@ it.effect("a pending question keeps option previews and accepts numeric answer I
               }),
             dispatch: (command) => {
               dispatched.push(command);
-              return Effect.succeed({ sequence: 42 });
+              return Effect.succeed({ sequence: 42, storedEvents: [] });
             },
           }),
         ),
