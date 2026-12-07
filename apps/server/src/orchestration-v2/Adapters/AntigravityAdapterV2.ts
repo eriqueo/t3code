@@ -149,7 +149,7 @@ const readOutputStyleName = (
           ? (error as { readonly reason?: { readonly _tag?: string } }).reason?._tag
           : undefined;
       if (reason === "NotFound") {
-        return Effect.succeed(undefined);
+        return Effect.undefined;
       }
       return Effect.logWarning(
         "AntigravityAdapterV2: failed to read Claude settings for outputStyle",
