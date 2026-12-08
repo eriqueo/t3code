@@ -1196,6 +1196,74 @@ describe("TrackerHub", () => {
     }).pipe(Effect.provide(hub.layer));
   });
 
+  it.effect("attaches pending release approvals from GET /api/v1/releases to domainPulse", () => {
+    const hub = hubWith({
+      "GET /api/v1/domains/infra/pulse": () =>
+        Response.json({
+          domain: "infra",
+          decisionSurface: "t3",
+          orchestrator: "infra-orchestrator",
+          target: null,
+          hash: "h-rel",
+          held: [],
+          digest: {
+            groupKey: "domain-pulse:infra",
+            title: "Infra pulse",
+            decisions: [],
+            waits: [],
+            acknowledgedWaits: [],
+            activeProjects: [],
+            moved: [],
+            watching: [],
+          },
+          cursor: null,
+        }),
+      "GET /api/v1/releases": () =>
+        Response.json({
+          schemaVersion: 1,
+          pending: [
+            {
+              id: "rel-nixos-5283fa04-5504b5cd",
+              repo: "nixos",
+              commitSha: "5283fa040ff6dfaf1616f92c3903d7971671008f",
+              checksHash: "5504b5cd",
+              riskyPaths: ["domains/agents/isolation/index.nix", "flake.nix"],
+              summary: "Isolate hwc-work agents",
+              status: "pending",
+              requestedAt: "2026-12-08T10:57:06-07:00",
+            },
+            {
+              id: "rel-nixos-old",
+              repo: "nixos",
+              commitSha: "1111111111111111",
+              checksHash: "22222222",
+              riskyPaths: [],
+              summary: "Already decided",
+              status: "approved",
+              requestedAt: "2026-12-08T09:00:00-07:00",
+            },
+          ],
+          recent: [],
+        }),
+    });
+    return Effect.gen(function* () {
+      const tracker = yield* TrackerHub.TrackerHub;
+      const pulse = yield* tracker.domainPulse({ domain: "infra" });
+      assert.deepStrictEqual(pulse.pendingReleases, [
+        {
+          id: "rel-nixos-5283fa04-5504b5cd",
+          repo: "nixos",
+          commitSha: "5283fa040ff6dfaf1616f92c3903d7971671008f",
+          checksHash: "5504b5cd",
+          riskyPaths: ["domains/agents/isolation/index.nix", "flake.nix"],
+          summary: "Isolate hwc-work agents",
+          status: "pending",
+          requestedAt: "2026-12-08T10:57:06-07:00",
+        },
+      ]);
+    }).pipe(Effect.provide(hub.layer));
+  });
+
   it("maps loop fields and prefers hub wait.ask over legacy wait.what", () => {
     const work = TrackerHub.workFromHub(
       {

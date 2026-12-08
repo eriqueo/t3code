@@ -484,6 +484,18 @@ export const TrackerDomainPulseHeld = Schema.Struct({
 });
 export type TrackerDomainPulseHeld = typeof TrackerDomainPulseHeld.Type;
 
+export const TrackerPendingRelease = Schema.Struct({
+  id: Schema.String,
+  repo: Schema.String,
+  commitSha: Schema.String,
+  checksHash: Schema.String,
+  riskyPaths: Schema.Array(Schema.String),
+  summary: Schema.String,
+  status: Schema.String,
+  requestedAt: Schema.String,
+});
+export type TrackerPendingRelease = typeof TrackerPendingRelease.Type;
+
 /**
  * Live read of a domain's pulse from `GET /api/v1/domains/{domain}/pulse`.
  * Unlike queued chat deliveries, this read digest omits delivery-only `digestId`/`generation`/`generatedAt`
@@ -508,6 +520,8 @@ export const TrackerDomainPulse = Schema.Struct({
    * predates the switch, where the sidebar shows it disabled.
    */
   trainAutoStart: Schema.optionalKey(Schema.Boolean),
+  /** Pending risky-release approvals from `GET /api/v1/releases` (`status === "pending"`). */
+  pendingReleases: Schema.optionalKey(Schema.Array(TrackerPendingRelease)),
   digest: Schema.Struct({
     groupKey: Schema.String,
     title: Schema.String,

@@ -12,6 +12,7 @@ import {
   type TrackerDomainPulseCounts,
   type TrackerDomainPulseDecision,
   type TrackerDomainPulseWait,
+  type TrackerPendingRelease,
 } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import {
@@ -43,6 +44,214 @@ import { TRACKER_PUBLIC_URL } from "./tracker.logic";
 type ActiveProjectState = TrackerDomainPulseActiveProject["state"];
 type ProjectActionKind = "steer" | "close" | "park";
 type WaitConverseKind = "done" | "reply";
+type ReleaseDecisionKind = "approve" | "reject";
+
+interface ReleaseDecisionOutcome {
+  readonly kind: ReleaseDecisionKind;
+  readonly label: string;
+}
+
+function PendingReleaseApprovalList(props: {
+  readonly releases: ReadonlyArray<TrackerPendingRelease>;
+  readonly decided: Readonly<Record<string, ReleaseDecisionOutcome>>;
+  readonly onDecided: (releaseId: string, outcome: ReleaseDecisionOutcome) => void;
+}) {
+  const gt = useGT();
+  const [busy, setBusy] = useState<{
+    readonly id: string;
+    readonly kind: ReleaseDecisionKind;
+  } | null>(null);
+  const [errors, setErrors] = useState<Readonly<Record<string, string>>>({});
+
+  if (props.releases.length === 0) return null;
+
+  const decide = async (release: TrackerPendingRelease, kind: ReleaseDecisionKind) => {
+    setBusy({ id: release.id, kind });
+    setErrors((current) => {
+      if (!(release.id in current)) return current;
+      const next = { ...current };
+      delete next[release.id];
+      return next;
+    });
+    const url = `/api/tracker-eric/v1/releases/${encodeURIComponent(release.id)}/${kind}`;
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { Accept: "application/json" },
+      });
+      if (response.ok) {
+        const label = kind === "approve" ? gt("Release approved") : gt("Release rejected");
+        props.onDecided(release.id, { kind, label });
+        toastManager.add({ type: "success", title: label });
+        return;
+      }
+      let reason = "";
+      try {
+        const payload = (await response.json()) as { readonly reason?: unknown };
+        if (typeof payload.reason === "string" && payload.reason.trim() !== "") {
+          reason = payload.reason.trim();
+        }
+      } catch {
+        // Non-JSON error body (e.g. Caddy 403/404 or direct t3-serve 404).
+      }
+      const message =
+        response.status === 404 || response.status === 405
+          ? gt(
+              "Direct release approval requires T3 Code over HTTPS via Caddy. Approve in the Projects hub instead.",
+            )
+          : reason !== ""
+            ? gt("Release {action} refused ({status}): {reason}", {
+                action: kind,
+                status: response.status,
+                reason,
+              })
+            : gt(
+                "Release {action} refused ({status}). Use T3 Code over HTTPS via Caddy or open the Projects hub.",
+                { action: kind, status: response.status },
+              );
+      setErrors((current) => ({ ...current, [release.id]: message }));
+      toastManager.add({
+        type: "error",
+        title:
+          kind === "approve" ? gt("Could not approve release") : gt("Could not reject release"),
+        description: message,
+      });
+    } catch (error) {
+      const message = gt(
+        "Could not reach the release approval endpoint ({detail}). Approve in the Projects hub instead.",
+        { detail: errorText(error) },
+      );
+      setErrors((current) => ({ ...current, [release.id]: message }));
+      toastManager.add({
+        type: "error",
+        title:
+          kind === "approve" ? gt("Could not approve release") : gt("Could not reject release"),
+        description: message,
+      });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <section
+      aria-label={gt("Pending release approvals")}
+      data-pending-releases="true"
+      className="flex min-w-0 flex-col gap-2"
+    >
+      <ol className="flex min-w-0 flex-col gap-2">
+        {props.releases.map((release) => {
+          const shortSha = release.commitSha.slice(0, 8);
+          const isBusy = busy !== null;
+          const isThisBusy = busy?.id === release.id;
+          const outcome = props.decided[release.id] ?? null;
+          const error = errors[release.id] ?? null;
+          return (
+            <li
+              key={release.id}
+              data-pending-release-id={release.id}
+              className="flex min-w-0 flex-col gap-2 border border-border bg-card p-3"
+            >
+              <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                  <Badge variant="warning" size="sm">
+                    {release.repo}
+                  </Badge>
+                  <span className="font-mono text-xs text-foreground">{shortSha}</span>
+                  <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                    {gt("{count, plural, one {# risky path} other {# risky paths}}", {
+                      count: release.riskyPaths.length,
+                    })}
+                  </span>
+                </div>
+                <a
+                  href={TRACKER_PUBLIC_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex shrink-0 items-center gap-1 text-xs text-foreground underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring"
+                >
+                  <T>Projects hub</T>
+                  <ArrowUpRightIcon className="size-3" aria-hidden />
+                </a>
+              </div>
+
+              {release.summary ? (
+                <p className="text-sm leading-relaxed wrap-anywhere text-foreground">
+                  {release.summary}
+                </p>
+              ) : null}
+
+              {release.riskyPaths.length > 0 ? (
+                <details className="text-xs text-muted-foreground">
+                  <summary className="cursor-pointer select-none text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+                    <T>Risky paths</T>
+                  </summary>
+                  <ul className="mt-1.5 flex flex-col gap-0.5 pl-4 font-mono text-xs">
+                    {release.riskyPaths.map((path) => (
+                      <li key={path} className="list-disc wrap-anywhere">
+                        {path}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              ) : null}
+
+              {outcome !== null ? (
+                <p className="flex items-center gap-1.5 text-xs text-success-foreground">
+                  <CheckIcon className="size-3.5 shrink-0" aria-hidden />
+                  <span>{outcome.label}</span>
+                </p>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="default"
+                    disabled={isBusy}
+                    onClick={() => void decide(release, "approve")}
+                  >
+                    {isThisBusy && busy.kind === "approve" ? (
+                      <T>Approving…</T>
+                    ) : (
+                      <T>Approve release</T>
+                    )}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={isBusy}
+                    onClick={() => void decide(release, "reject")}
+                  >
+                    {isThisBusy && busy.kind === "reject" ? <T>Rejecting…</T> : <T>Reject</T>}
+                  </Button>
+                </div>
+              )}
+
+              {error !== null ? (
+                <p
+                  role="alert"
+                  className="text-xs leading-relaxed wrap-anywhere text-destructive-foreground"
+                >
+                  {error}{" "}
+                  <a
+                    href={TRACKER_PUBLIC_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="underline underline-offset-4"
+                  >
+                    <T>Open Projects hub</T>
+                  </a>
+                </p>
+              ) : null}
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  );
+}
 
 const MOVED_CAP = 8;
 const PULSE_TAB_CLASS =
@@ -512,6 +721,9 @@ export function DomainPulsePanel(props: {
   const [showAllMoved, setShowAllMoved] = useState(false);
   const [sentWaits, setSentWaits] = useState<Readonly<Record<string, string>>>({});
   const [sentProjects, setSentProjects] = useState<Readonly<Record<string, string>>>({});
+  const [decidedReleases, setDecidedReleases] = useState<
+    Readonly<Record<string, ReleaseDecisionOutcome>>
+  >({});
 
   const pulse =
     freshPulse !== null &&
@@ -561,9 +773,18 @@ export function DomainPulsePanel(props: {
   const canSendToConversation = props.onSendToConversation !== undefined && targetMatchesThisThread;
   const domainHubUrl = `${TRACKER_PUBLIC_URL}/?domain=${encodeURIComponent(props.domainId)}`;
 
-  const pulseCount = digest.decisions.length + ericWaits.length;
+  const pendingReleases = (pulse.pendingReleases ?? []).filter(
+    (release) => release.status === "pending",
+  );
+  const pulseCount = pendingReleases.length + digest.decisions.length + ericWaits.length;
   const tier3Count = externalWaits.length + digest.watching.length + pulse.held.length;
   const tier4Count = digest.moved.length + acknowledgedWaits.length;
+
+  const handleReleaseDecided = (releaseId: string, outcome: ReleaseDecisionOutcome) => {
+    setDecidedReleases((current) => ({ ...current, [releaseId]: outcome }));
+    setFreshPulse(null);
+    polled.refresh();
+  };
 
   const handleAnswerDecision = async (
     decision: TrackerDomainPulseDecision,
@@ -837,6 +1058,9 @@ export function DomainPulsePanel(props: {
           </Tabs.Tab>
           <Tabs.Tab value="trains" className={PULSE_TAB_CLASS}>
             <T>Trains</T>
+            {pendingReleases.length > 0 ? (
+              <span className="font-mono text-sm tabular-nums">{pendingReleases.length}</span>
+            ) : null}
           </Tabs.Tab>
         </Tabs.List>
 
@@ -847,6 +1071,12 @@ export function DomainPulsePanel(props: {
             </p>
           ) : (
             <div className="flex min-w-0 flex-col gap-3">
+              <PendingReleaseApprovalList
+                releases={pendingReleases}
+                decided={decidedReleases}
+                onDecided={handleReleaseDecided}
+              />
+
               {digest.decisions.length > 0 ? (
                 <ol className="flex min-w-0 flex-col gap-3">
                   {digest.decisions.map((decision) => (
@@ -1121,7 +1351,12 @@ export function DomainPulsePanel(props: {
           ) : null}
         </Tabs.Panel>
 
-        <Tabs.Panel value="trains" keepMounted className="min-w-0 pt-3">
+        <Tabs.Panel value="trains" keepMounted className="min-w-0 space-y-3 pt-3">
+          <PendingReleaseApprovalList
+            releases={pendingReleases}
+            decided={decidedReleases}
+            onDecided={handleReleaseDecided}
+          />
           <TrainAutoStartRow
             value={pendingTrainAutoStart ?? pulse.trainAutoStart}
             pending={pendingTrainAutoStart !== null}

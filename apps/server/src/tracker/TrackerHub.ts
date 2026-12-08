@@ -20,6 +20,7 @@ import {
   type TrackerTrainRun,
   type TrackerLinkedThread,
   type TrackerLinkThreadInput,
+  type TrackerPendingRelease,
   type TrackerUnlinkThreadInput,
   type TrackerPortfolio,
   TRACKER_TERMINAL_STATUSES,
@@ -583,6 +584,23 @@ const pulseWaitFromHub = (raw: Json): TrackerDomainPulse["digest"]["waits"][numb
   };
 };
 
+const pendingReleasesFromHub = (value: unknown): ReadonlyArray<TrackerPendingRelease> =>
+  list(record(value).pending)
+    .map(record)
+    .filter((entry) => text(entry.status) === "pending" && text(entry.id) !== "")
+    .map((entry) => ({
+      id: text(entry.id),
+      repo: text(entry.repo),
+      commitSha: text(entry.commitSha),
+      checksHash: text(entry.checksHash),
+      riskyPaths: list(entry.riskyPaths)
+        .map(text)
+        .filter((path) => path !== ""),
+      summary: text(entry.summary),
+      status: text(entry.status),
+      requestedAt: text(entry.requestedAt),
+    }));
+
 /** The hub's live domain pulse read (`GET /api/v1/domains/{domain}/pulse`), or `null` if malformed. */
 export const domainPulseFromHub = (
   value: unknown,
@@ -893,7 +911,13 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
   const domainPulse = Effect.fn("TrackerHub.domainPulse")(function* ({
     domain,
   }: TrackerGetDomainPulseInput) {
-    const body = yield* json(`/api/v1/domains/${encodeURIComponent(domain)}/pulse`);
+    const [body, releasesBody] = yield* Effect.all(
+      [
+        json(`/api/v1/domains/${encodeURIComponent(domain)}/pulse`),
+        json("/api/v1/releases").pipe(Effect.orElseSucceed(() => null)),
+      ],
+      { concurrency: "unbounded" },
+    );
     const pulse = domainPulseFromHub(body, yield* context);
     if (pulse === null) {
       return yield* new TrackerHubError({
@@ -901,7 +925,13 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
         detail: `The tracker hub answered ${domain} pulse with an unexpected payload.`,
       });
     }
-    return pulse;
+    if (releasesBody === null) {
+      return pulse;
+    }
+    return {
+      ...pulse,
+      pendingReleases: pendingReleasesFromHub(releasesBody),
+    };
   });
 
   // A write that may have reached the hub is never retried blindly: the caller reloads.

@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   ownerWorkId: "infra-orchestrator" as string | null,
   commands: [] as Array<unknown>,
   sentMessages: [] as Array<string>,
+  refresh: vi.fn(),
   answerCmd: { tag: "answer" },
   ackCmd: { tag: "ack" },
   ownerCmd: { tag: "owner" },
@@ -24,7 +25,7 @@ vi.mock("~/state/tracker", () => ({
     value: state.pulse,
     error: state.error,
     loading: state.pulse === null,
-    refresh: vi.fn(),
+    refresh: state.refresh,
     refreshing: false,
   }),
   errorText: String,
@@ -424,4 +425,93 @@ it("keeps Pulse readable at desktop sidebar and phone widths in dark mode", asyn
       ).toBeGreaterThanOrEqual(44);
     }
   }
+});
+
+it("renders pending release approvals in Pulse and Trains, approves via Caddy proxy, and handles fallback outside Caddy", async () => {
+  const originalFetch = window.fetch;
+  const fetchCalls: Array<{ readonly url: string; readonly method: string }> = [];
+  let nextStatus = 200;
+  let nextBody: unknown = { status: "approved" };
+  window.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    fetchCalls.push({ url, method: init?.method ?? "GET" });
+    return new Response(JSON.stringify(nextBody), {
+      status: nextStatus,
+      headers: { "Content-Type": "application/json" },
+    });
+  }) as typeof window.fetch;
+  onTestFinished(() => {
+    window.fetch = originalFetch;
+  });
+
+  state.refresh.mockClear();
+  state.pulse = {
+    ...samplePulse(),
+    pendingReleases: [
+      {
+        id: "rel-nixos-5283fa04-5504b5cd",
+        repo: "nixos",
+        commitSha: "5283fa040ff6dfaf1616f92c3903d7971671008f",
+        checksHash: "5504b5cd",
+        riskyPaths: ["domains/agents/isolation/index.nix", "flake.nix"],
+        summary: "Isolate hwc-work agents, Fix T3 updater",
+        status: "pending",
+        requestedAt: "2026-12-08T10:57:06-07:00",
+      },
+    ],
+  };
+
+  await using screen = await render(
+    <DomainPulsePanel
+      environmentId={environmentId}
+      threadId="t-orch"
+      domainId="infra"
+      domainLabel="Infra"
+      domainColour={null}
+      onSendToConversation={undefined}
+    />,
+  );
+
+  // Pulse tab count includes the pending release (1 release + 1 decision + 1 wait = 3).
+  const pulseTab = screen.getByRole("tab", { name: /^Pulse/ });
+  const trainsTab = screen.getByRole("tab", { name: /^Trains/ });
+  expect(pulseTab.element().textContent).toBe("Pulse3");
+  expect(trainsTab.element().textContent).toBe("Trains1");
+
+  // Pending release card shows repo, short SHA, risky paths count, and summary at top of Pulse.
+  await expect.element(screen.getByText("5283fa04").first()).toBeVisible();
+  await expect.element(screen.getByText("2 risky paths").first()).toBeVisible();
+  await expect
+    .element(screen.getByText("Isolate hwc-work agents, Fix T3 updater").first())
+    .toBeVisible();
+
+  // Outside Caddy (404): shows honest fallback message and link to Projects hub.
+  nextStatus = 404;
+  nextBody = { error: "not found" };
+  await screen.getByRole("button", { name: "Approve release" }).first().click();
+  expect(fetchCalls[0]).toEqual({
+    url: "/api/tracker-eric/v1/releases/rel-nixos-5283fa04-5504b5cd/approve",
+    method: "POST",
+  });
+  await expect
+    .element(
+      screen.getByText(/Direct release approval requires T3 Code over HTTPS via Caddy/).first(),
+    )
+    .toBeVisible();
+  expect(state.refresh).not.toHaveBeenCalled();
+
+  // Over Caddy (200): succeeds, shows receipt, and immediately refreshes the pulse.
+  nextStatus = 200;
+  nextBody = { status: "approved" };
+  await screen.getByRole("button", { name: "Approve release" }).first().click();
+  expect(fetchCalls[1]).toEqual({
+    url: "/api/tracker-eric/v1/releases/rel-nixos-5283fa04-5504b5cd/approve",
+    method: "POST",
+  });
+  await expect.element(screen.getByText("Release approved").first()).toBeVisible();
+  expect(state.refresh).toHaveBeenCalledTimes(1);
+
+  // Trains tab also reflects the approved receipt for the same release.
+  await trainsTab.click();
+  await expect.element(screen.getByText("Release approved").nth(1)).toBeVisible();
 });
