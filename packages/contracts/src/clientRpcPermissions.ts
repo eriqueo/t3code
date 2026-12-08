@@ -64,6 +64,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.trackerCreateSubdomain]: AuthOrchestrationOperateScope,
   // A train merges, gates and deploys every waiting item on every host it names.
   [WS_METHODS.trackerRunTrain]: AuthOrchestrationOperateScope,
+  // Turning automatic trains off or on changes when every domain's work ships.
+  [WS_METHODS.trackerSetTrainAutoStart]: AuthOrchestrationOperateScope,
   // Starting an agent moves ownership too, and runs a provider on a host.
   [WS_METHODS.trackerStartAgent]: AuthOrchestrationOperateScope,
   [WS_METHODS.trackerAnswerCard]: AuthOrchestrationOperateScope,

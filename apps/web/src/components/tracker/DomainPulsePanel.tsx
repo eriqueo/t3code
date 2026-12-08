@@ -20,7 +20,7 @@ import {
   ClockIcon,
   SlidersHorizontalIcon,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 
 import { cn, randomUUID } from "~/lib/utils";
 import { serverEnvironment } from "~/state/server";
@@ -31,6 +31,7 @@ import { formatMonthDayTime } from "../../timestampFormat";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
+import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { TrackerHubNotice } from "./TrackerPanel";
@@ -511,6 +512,14 @@ export function DomainPulsePanel(props: {
   const checkThreadOwner = useAtomCommand(serverEnvironment.trackerThreadOwner, {
     reportFailure: false,
   });
+  const setTrainAutoStart = useAtomCommand(serverEnvironment.trackerSetTrainAutoStart, {
+    reportFailure: false,
+  });
+  const canSetTrainAutoStart = useAtomValue(
+    serverEnvironment.trackerSetTrainAutoStart.permissionAtom(props.environmentId),
+  );
+  // The value being saved; null once the hub answered, so a failure shows the prior state.
+  const [pendingTrainAutoStart, setPendingTrainAutoStart] = useState<boolean | null>(null);
 
   // Hold the freshest write response until the 5-second poll catches up.
   const [freshPulse, setFreshPulse] = useState<TrackerDomainPulse | null>(null);
@@ -632,6 +641,28 @@ export function DomainPulsePanel(props: {
           action === "acknowledge"
             ? gt("Could not acknowledge wait")
             : gt("Could not unacknowledge wait"),
+        description: errorText(squashAtomCommandFailure(result)),
+      });
+    }
+  };
+
+  const handleTrainAutoStart = async (autoStart: boolean) => {
+    setPendingTrainAutoStart(autoStart);
+    const result = await setTrainAutoStart({
+      environmentId: props.environmentId,
+      input: { domain: props.domainId, autoStart },
+    });
+    setPendingTrainAutoStart(null);
+    if (result._tag === "Success") {
+      setFreshPulse(result.value);
+      toastManager.add({
+        type: "success",
+        title: autoStart ? gt("Automatic trains on") : gt("Automatic trains off"),
+      });
+    } else if (!isAtomCommandInterrupted(result)) {
+      toastManager.add({
+        type: "error",
+        title: gt("Could not change automatic trains"),
         description: errorText(squashAtomCommandFailure(result)),
       });
     }
@@ -788,6 +819,13 @@ export function DomainPulsePanel(props: {
             </span>
           ) : null}
         </div>
+
+        <TrainAutoStartRow
+          value={pendingTrainAutoStart ?? pulse.trainAutoStart}
+          pending={pendingTrainAutoStart !== null}
+          canChange={canSetTrainAutoStart}
+          onChange={handleTrainAutoStart}
+        />
       </header>
 
       <CollapsibleTier
@@ -1077,6 +1115,52 @@ export function DomainPulsePanel(props: {
       {props.agentActions}
 
       {props.actions ? <div className="flex flex-wrap gap-2">{props.actions}</div> : null}
+    </div>
+  );
+}
+
+/**
+ * The hub-wide "Auto-run trains" switch. It is the same setting in every domain's sidebar;
+ * a hub that predates it sends no value, so the switch stays disabled with a hint.
+ */
+function TrainAutoStartRow(props: {
+  readonly value: boolean | undefined;
+  readonly pending: boolean;
+  readonly canChange: boolean;
+  readonly onChange: (autoStart: boolean) => void;
+}) {
+  const gt = useGT();
+  const switchId = useId();
+  const hintId = useId();
+  const supported = props.value !== undefined;
+  const hint = !supported
+    ? gt("This tracker hub has no switch yet. Update the hub to use it.")
+    : props.pending
+      ? gt("Saving…")
+      : props.value
+        ? gt("On for every domain: ready work ships by itself.")
+        : gt("Off for every domain: only Run train starts a train.");
+  return (
+    <div
+      className="flex min-w-0 items-center justify-between gap-3 border-border border-t pt-2"
+      data-train-auto-start={supported ? String(props.value) : "unsupported"}
+    >
+      <div className="flex min-w-0 flex-col">
+        <label htmlFor={switchId} className="font-medium text-foreground text-xs">
+          <T>Auto-run trains</T>
+        </label>
+        <span id={hintId} className="text-muted-foreground text-xs" aria-live="polite">
+          {hint}
+        </span>
+      </div>
+      <Switch
+        id={switchId}
+        size="sm"
+        checked={props.value === true}
+        disabled={!supported || props.pending || !props.canChange}
+        aria-describedby={hintId}
+        onCheckedChange={(checked) => props.onChange(Boolean(checked))}
+      />
     </div>
   );
 }

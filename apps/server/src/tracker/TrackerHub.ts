@@ -16,6 +16,7 @@ import {
   type TrackerGetWorkInput,
   type TrackerPlaceThreadInput,
   type TrackerRunTrainInput,
+  type TrackerSetTrainAutoStartInput,
   type TrackerTrainRun,
   type TrackerLinkedThread,
   type TrackerLinkThreadInput,
@@ -121,6 +122,10 @@ export class TrackerHub extends Context.Service<
     readonly runTrain: (
       input: TrackerRunTrainInput,
     ) => Effect.Effect<TrackerTrainRun, TrackerHubError>;
+    /** Turns the hub-wide automatic train starts on or off; returns the refreshed domain pulse. */
+    readonly setTrainAutoStart: (
+      input: TrackerSetTrainAutoStartInput,
+    ) => Effect.Effect<TrackerDomainPulse, TrackerHubError>;
     /** Adds a subdomain to the hub's structure; one already listed is reused. */
     readonly createSubdomain: (
       input: TrackerCreateSubdomainInput,
@@ -615,6 +620,7 @@ export const domainPulseFromHub = (
     target,
     hash: text(raw.hash),
     ...(typeof raw.attentionHash === "string" ? { attentionHash: raw.attentionHash } : {}),
+    ...(typeof raw.trainAutoStart === "boolean" ? { trainAutoStart: raw.trainAutoStart } : {}),
     ...(raw.cardHashes !== null &&
     typeof raw.cardHashes === "object" &&
     !Array.isArray(raw.cardHashes)
@@ -1386,6 +1392,21 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
         reason: "refused",
         detail: `The tracker hub did not start the ${input.repo} train: ${refusal.detail || "no reason given"}.`,
       });
+    }),
+    setTrainAutoStart: Effect.fn("TrackerHub.setTrainAutoStart")(function* (input) {
+      const reply = yield* post("/api/v1/trains/auto", { autoStart: input.autoStart });
+      if (!reply.ok) {
+        const refusal = hubRefusal(reply.json);
+        return yield* new TrackerHubError({
+          reason: "refused",
+          // A hub before the switch reads `auto` as a repository (422) or has no route (404).
+          detail:
+            reply.status === 404 || reply.status === 422
+              ? "This tracker hub does not have the automatic trains switch yet. Update the hub, then try again."
+              : `The tracker hub did not change automatic trains: ${refusal.detail || refusal.code || "no reason given"}.`,
+        });
+      }
+      return yield* domainPulse({ domain: input.domain });
     }),
     createSubdomain: Effect.fn("TrackerHub.createSubdomain")(function* (input) {
       const id = subdomainIdFromLabel(input.label);

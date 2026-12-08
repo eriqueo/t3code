@@ -1130,6 +1130,72 @@ describe("TrackerHub", () => {
     }).pipe(Effect.provide(hub.layer));
   });
 
+  it.effect("switches automatic trains and explains a hub that predates the switch", () => {
+    const pulseBody = (trainAutoStart: boolean | undefined) => ({
+      domain: "infra",
+      decisionSurface: "t3",
+      orchestrator: "infra-orchestrator",
+      target: null,
+      hash: "h-1",
+      held: [],
+      ...(trainAutoStart === undefined ? {} : { trainAutoStart }),
+      digest: {
+        groupKey: "domain-pulse:infra",
+        title: "Infra pulse",
+        decisions: [],
+        waits: [],
+        acknowledgedWaits: [],
+        activeProjects: [],
+        moved: [],
+        watching: [],
+      },
+      cursor: null,
+    });
+    let stored: boolean | undefined = true;
+    let upgraded = true;
+    const hub = hubWith({
+      "POST /api/v1/trains/auto": () => {
+        if (upgraded) {
+          const body = hub.sent.at(-1)?.body as { autoStart?: boolean } | undefined;
+          stored = body?.autoStart === true;
+          return Response.json({ schemaVersion: 1, autoStart: stored, changed: true });
+        }
+        return Response.json(
+          {
+            schemaVersion: 1,
+            error: { code: "invalid-command", detail: "ready: trains run for nixos and harness" },
+          },
+          { status: 422 },
+        );
+      },
+      "GET /api/v1/domains/infra/pulse": () => Response.json(pulseBody(stored)),
+    });
+    return Effect.gen(function* () {
+      const tracker = yield* TrackerHub.TrackerHub;
+      const off = yield* tracker.setTrainAutoStart({ domain: "infra", autoStart: false });
+      assert.strictEqual(off.trainAutoStart, false);
+      const on = yield* tracker.setTrainAutoStart({ domain: "infra", autoStart: true });
+      assert.strictEqual(on.trainAutoStart, true);
+      assert.deepStrictEqual(
+        hub.sent.filter((s) => s.method === "POST").map((s) => [s.url, s.body]),
+        [
+          ["/api/v1/trains/auto", { autoStart: false }],
+          ["/api/v1/trains/auto", { autoStart: true }],
+        ],
+      );
+
+      upgraded = false;
+      stored = undefined;
+      const old = yield* tracker.domainPulse({ domain: "infra" });
+      assert.strictEqual(old.trainAutoStart, undefined);
+      const refused = yield* Effect.flip(
+        tracker.setTrainAutoStart({ domain: "infra", autoStart: false }),
+      );
+      assert.strictEqual(refused.reason, "refused");
+      assert.match(refused.detail, /does not have the automatic trains switch/);
+    }).pipe(Effect.provide(hub.layer));
+  });
+
   it("maps loop fields and prefers hub wait.ask over legacy wait.what", () => {
     const work = TrackerHub.workFromHub(
       {

@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   answerCmd: { tag: "answer" },
   ackCmd: { tag: "ack" },
   ownerCmd: { tag: "owner" },
+  trainCmd: { tag: "train" },
 }));
 
 vi.mock("./UnifiedProjectTitle", () => ({
@@ -37,6 +38,7 @@ vi.mock("~/state/server", () => ({
     trackerAnswerDomainCard: { ...state.answerCmd, permissionAtom: () => null },
     trackerAckDomainWait: { ...state.ackCmd, permissionAtom: () => null },
     trackerThreadOwner: state.ownerCmd,
+    trackerSetTrainAutoStart: { ...state.trainCmd, permissionAtom: () => null },
   },
 }));
 
@@ -46,6 +48,15 @@ vi.mock("~/state/use-atom-command", () => ({
       return { _tag: "Success", value: { workId: state.ownerWorkId } };
     }
     state.commands.push(payload);
+    if ((cmd as { tag?: string }).tag === "train") {
+      const autoStart = (payload as { input: { autoStart: boolean } }).input.autoStart;
+      state.pulse = {
+        ...state.pulse!,
+        trainAutoStart: autoStart,
+        fetchedAt: "2026-12-07T12:06:00Z",
+      };
+      return { _tag: "Success", value: state.pulse };
+    }
     return {
       _tag: "Success",
       value: {
@@ -293,4 +304,61 @@ it("hides conversation-sending controls when browsing an unlinked or moved orche
   await expect
     .element(screen.getByRole("button", { name: "Actions for Alpha" }))
     .not.toBeInTheDocument();
+});
+
+it("switches automatic trains for every domain from the sidebar header", async () => {
+  state.pulse = { ...samplePulse(), trainAutoStart: true };
+  state.commands = [];
+
+  await using screen = await render(
+    <DomainPulsePanel
+      environmentId={environmentId}
+      threadId="t-orch"
+      domainId="infra"
+      domainLabel="Infra"
+      domainColour={null}
+      hubUrl="http://hwc-work:8765"
+      onSendToConversation={undefined}
+    />,
+  );
+
+  const toggle = screen.getByRole("switch", { name: "Auto-run trains" });
+  await expect.element(toggle).toBeChecked();
+  await expect.element(toggle).toBeEnabled();
+  await expect
+    .element(screen.getByText("On for every domain: ready work ships by itself."))
+    .toBeVisible();
+
+  await toggle.click();
+  expect(state.commands).toEqual([{ environmentId, input: { domain: "infra", autoStart: false } }]);
+  await expect.element(toggle).not.toBeChecked();
+  await expect
+    .element(screen.getByText("Off for every domain: only Run train starts a train."))
+    .toBeVisible();
+  // The sidebar offers no Run train of its own; the hub page and work view keep that.
+  await expect.element(screen.getByRole("button", { name: /Run train/ })).not.toBeInTheDocument();
+});
+
+it("disables the automatic trains switch on a hub that predates it", async () => {
+  state.pulse = samplePulse();
+  state.commands = [];
+
+  await using screen = await render(
+    <DomainPulsePanel
+      environmentId={environmentId}
+      threadId="t-orch"
+      domainId="infra"
+      domainLabel="Infra"
+      domainColour={null}
+      hubUrl="http://hwc-work:8765"
+      onSendToConversation={undefined}
+    />,
+  );
+
+  const toggle = screen.getByRole("switch", { name: "Auto-run trains" });
+  await expect.element(toggle).toBeDisabled();
+  await expect
+    .element(screen.getByText("This tracker hub has no switch yet. Update the hub to use it."))
+    .toBeVisible();
+  expect(state.commands).toEqual([]);
 });

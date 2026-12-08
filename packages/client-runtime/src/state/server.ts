@@ -2103,6 +2103,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:tracker-run-train",
       tag: WS_METHODS.trackerRunTrain,
     }),
+    trackerSetTrainAutoStart: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:tracker-set-train-auto-start",
+      tag: WS_METHODS.trackerSetTrainAutoStart,
+    }),
     trackerAnswerCard: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:tracker-answer-card",
       tag: WS_METHODS.trackerAnswerCard,

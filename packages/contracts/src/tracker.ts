@@ -503,6 +503,11 @@ export const TrackerDomainPulse = Schema.Struct({
   /** Full unclipped content fingerprints keyed by `<project>/<cardId>` for exact stale-card checks. */
   cardHashes: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   held: Schema.Array(TrackerDomainPulseHeld),
+  /**
+   * The hub-wide "Auto-run trains" switch (`trains.json` `autoStart`). Absent on a hub that
+   * predates the switch, where the sidebar shows it disabled.
+   */
+  trainAutoStart: Schema.optionalKey(Schema.Boolean),
   digest: Schema.Struct({
     groupKey: Schema.String,
     title: Schema.String,
@@ -529,6 +534,17 @@ export const TrackerGetDomainPulseInput = Schema.Struct({
   domain: TrimmedNonEmptyString.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,63}$/)),
 });
 export type TrackerGetDomainPulseInput = typeof TrackerGetDomainPulseInput.Type;
+
+/**
+ * Turns the hub's automatic release-train starts on or off for every domain, and returns
+ * the refreshed pulse of the domain the sidebar shows. Run train and release approvals
+ * are unaffected.
+ */
+export const TrackerSetTrainAutoStartInput = Schema.Struct({
+  domain: TrimmedNonEmptyString.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,63}$/)),
+  autoStart: Schema.Boolean,
+});
+export type TrackerSetTrainAutoStartInput = typeof TrackerSetTrainAutoStartInput.Type;
 
 export const TrackerAnswerDomainCardInput = Schema.Struct({
   domain: TrimmedNonEmptyString.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,63}$/)),
