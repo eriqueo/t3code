@@ -1,3 +1,4 @@
+import interLatinFont from "@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url";
 import { describe, expect, it } from "vite-plus/test";
 
 import "~/index.css";
@@ -53,9 +54,15 @@ describe("applyAppearanceFontVariables", () => {
     }
   });
 
-  it("widens the numbered-list gutter only when the interface font's marker would clip", () => {
+  it("widens the numbered-list gutter only when the interface font's marker would clip", async () => {
     const root = document.documentElement;
     const style = root.getAttribute("style");
+    const fontFixtures = document.createElement("style");
+    fontFixtures.textContent = `
+      @font-face { font-family: GutterNarrow; src: url("${interLatinFont}"); }
+      @font-face { font-family: GutterWide; src: url("${interLatinFont}"); size-adjust: 200%; }
+    `;
+    document.head.append(fontFixtures);
     const gutter = (sans: string) => {
       applyAppearanceFontVariables(root, {
         sans,
@@ -80,10 +87,14 @@ describe("applyAppearanceFontVariables", () => {
       }
     };
     try {
-      // `0. ` in a 14px monospace font is about 25px, past the 20px default.
-      expect(gutter("monospace")).toBeGreaterThan(24);
-      expect(gutter("sans-serif")).toBe(20);
+      await Promise.all([
+        document.fonts.load("16px GutterNarrow"),
+        document.fonts.load("16px GutterWide"),
+      ]);
+      expect(gutter("GutterWide")).toBeGreaterThan(24);
+      expect(gutter("GutterNarrow")).toBe(20);
     } finally {
+      fontFixtures.remove();
       if (style === null) root.removeAttribute("style");
       else root.setAttribute("style", style);
     }
