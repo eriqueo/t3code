@@ -878,6 +878,37 @@ const layerBase: Layer.Layer<
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
 
+          if (input.commandType === "thread.note.append") {
+            const note = input.events.find((event) => event.type === "message.updated");
+            if (note !== undefined) {
+              // Message ids are global. Check in the commit transaction so simultaneous requests
+              // for different threads cannot move an existing message or its turn item.
+              const existing = (yield* sql<{ readonly thread_id: ThreadId }>`
+                SELECT thread_id FROM orchestration_v2_projection_messages
+                WHERE message_id = ${note.payload.id}
+              `)[0];
+              if (existing !== undefined) {
+                const sameThread = existing.thread_id === input.threadId;
+                const receipt: CommandReceiptStore.CommandReceiptV2 = {
+                  commandId: input.commandId,
+                  threadId: input.threadId,
+                  commandType: input.commandType,
+                  acceptedAt: input.acceptedAt,
+                  resultSequence: yield* eventStore.latestSequence({ threadId: input.threadId }),
+                  status: sameThread ? "accepted" : "rejected",
+                  error: sameThread ? null : "This message id is already in use on another thread.",
+                };
+                yield* commandReceipts.upsert(receipt);
+                return {
+                  receipt,
+                  storedEvents: [],
+                  committed: false as const,
+                  cancelledEffectIds: [],
+                };
+              }
+            }
+          }
+
           // Planning does not lock the source. Once deletion commits, maintenance
           // can remove its checkpoints, so a new fork must not revive that history.
           if (input.commandType === "thread.fork") {

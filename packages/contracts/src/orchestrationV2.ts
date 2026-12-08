@@ -3575,6 +3575,11 @@ export const OrchestrationV2StoredEventJson = Schema.Struct({
 });
 export type OrchestrationV2StoredEventJson = typeof OrchestrationV2StoredEventJson.Type;
 
+const PassiveNote = Schema.Struct({
+  messageId: MessageId,
+  text: TrimmedNonEmptyString.check(Schema.isMaxLength(8192)),
+});
+
 export const OrchestrationV2Command = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("thread.stop"),
@@ -3596,12 +3601,7 @@ export const OrchestrationV2Command = Schema.Union([
     title: TrimmedNonEmptyString,
     titleRenamed: Schema.optional(Schema.Boolean),
     /** A transcript entry supplied at creation, with no provider turn. */
-    openingNote: Schema.optional(
-      Schema.Struct({
-        messageId: MessageId,
-        text: TrimmedNonEmptyString.check(Schema.isMaxLength(8192)),
-      }),
-    ),
+    openingNote: Schema.optional(PassiveNote),
     modelSelection: ModelSelection,
     runtimeMode: RuntimeMode,
     interactionMode: ProviderInteractionMode,
@@ -3640,6 +3640,13 @@ export const OrchestrationV2Command = Schema.Union([
         workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
       }),
     ),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.note.append"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    // Retries use the same message id. Each revision uses a new id.
+    ...PassiveNote.fields,
   }),
   Schema.Struct({
     type: Schema.Literal("thread.archive"),

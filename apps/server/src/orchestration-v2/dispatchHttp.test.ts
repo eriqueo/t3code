@@ -107,7 +107,7 @@ const services = Layer.mergeAll(
 const routes = DispatchHttp.layer.pipe(Layer.provideMerge(services), Layer.provideMerge(auth));
 
 it.effect(
-  "authorizes HTTP dispatch and deduplicates a deferred message through real command receipts",
+  "authorizes HTTP dispatch, deduplicates a deferred message, and appends a passive note",
   () =>
     Effect.gen(function* () {
       const client = yield* HttpApiTest.groups(EnvironmentHttpApi, ["orchestrationDispatch"]).pipe(
@@ -164,5 +164,66 @@ it.effect(
       assert.lengthOf(projection.messages, 1);
       assert.lengthOf(projection.runs, 1);
       assert.equal(projection.runs[0]?.status, "preparing");
+
+      const note = {
+        type: "thread.note.append",
+        commandId: CommandId.make("http-note"),
+        threadId,
+        messageId: MessageId.make("http-dispatch-thread:brief-v2"),
+        text: "Revised brief.",
+      } as const;
+      const missing = yield* client.orchestrationDispatch
+        .dispatch({
+          headers,
+          payload: { ...note, threadId: ThreadId.make("missing-thread") },
+        })
+        .pipe(Effect.flip);
+      assert.include(missing, {
+        _tag: "EnvironmentResourceNotFoundError",
+        reason: "thread_not_found",
+      });
+
+      const appended = yield* client.orchestrationDispatch.dispatch({ headers, payload: note });
+      const retried = yield* client.orchestrationDispatch.dispatch({
+        headers,
+        payload: { ...note, commandId: CommandId.make("http-note:retry") },
+      });
+      assert.equal(retried.sequence, appended.sequence);
+
+      const otherThreadId = ThreadId.make("another-dispatch-thread");
+      yield* client.orchestrationDispatch.dispatch({
+        headers,
+        payload: {
+          ...create,
+          threadId: otherThreadId,
+          commandId: CommandId.make("create:another"),
+        },
+      });
+      yield* client.orchestrationDispatch
+        .dispatch({
+          headers,
+          payload: {
+            ...note,
+            threadId: otherThreadId,
+            commandId: CommandId.make("append:another"),
+          },
+        })
+        .pipe(Effect.flip);
+      const after = yield* management.getThreadProjection(threadId);
+      assert.deepEqual(after.runs, projection.runs);
+      assert.deepEqual(
+        after.messages
+          .filter((message) => message.runId === null)
+          .map(({ id, text }) => ({ id, text })),
+        [{ id: note.messageId, text: note.text }],
+      );
+      assert.deepEqual(
+        after.visibleTurnItems.flatMap(({ item }) =>
+          item.type === "assistant_message"
+            ? [{ messageId: item.messageId, runId: item.runId }]
+            : [],
+        ),
+        [{ messageId: note.messageId, runId: null }],
+      );
     }).pipe(Effect.provide(Layer.mergeAll(routes, HttpServer.layerServices))),
 );

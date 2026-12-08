@@ -15,6 +15,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import {
   annotateEnvironmentRequest,
   failEnvironmentInternal,
+  failEnvironmentNotFound,
   failEnvironmentScopeRequired,
   requireEnvironmentScope,
 } from "../auth/http.ts";
@@ -73,6 +74,9 @@ export const layer = HttpApiBuilder.group(
               Effect.fnUntraced(function* (cause) {
                 if (cause._tag === "EnvironmentAuthorizationError") {
                   return yield* failEnvironmentScopeRequired(cause.requiredScope);
+                }
+                if (cause._tag === "OrchestratorThreadNotFoundError") {
+                  return yield* failEnvironmentNotFound("thread_not_found");
                 }
                 return yield* failEnvironmentInternal("orchestration_dispatch_failed", cause);
               }),

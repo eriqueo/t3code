@@ -751,6 +751,24 @@ describe("withMessageSenderNote", () => {
   });
 });
 
+describe("passive notes", () => {
+  const decodeCommand = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2Command));
+
+  it("accepts a caller-supplied message id and validates the note text", () => {
+    const command = {
+      type: "thread.note.append",
+      commandId: "append-brief-v2",
+      threadId: "thread-support",
+      messageId: "thread-support:brief-v2",
+      text: "**Revised brief**",
+    };
+    expect(decodeCommand(command)).toEqual(command);
+    expect(() => decodeCommand({ ...command, messageId: undefined })).toThrow();
+    expect(() => decodeCommand({ ...command, text: "" })).toThrow();
+    expect(() => decodeCommand({ ...command, text: "x".repeat(8193) })).toThrow();
+  });
+});
+
 describe("decision digests", () => {
   const decodeCommand = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2Command));
   // The shape the Tracker relay sends, as plain JSON.

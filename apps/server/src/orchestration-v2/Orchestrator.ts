@@ -252,6 +252,15 @@ export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDi
   }
 }
 
+export class OrchestratorThreadNotFoundError extends Schema.TaggedError<OrchestratorThreadNotFoundError>()(
+  "OrchestratorThreadNotFoundError",
+  { threadId: ThreadId },
+) {
+  override get message(): string {
+    return `Thread ${this.threadId} does not exist.`;
+  }
+}
+
 export class OrchestratorThreadAlreadyExistsError extends Schema.TaggedError<OrchestratorThreadAlreadyExistsError>()(
   "OrchestratorThreadAlreadyExistsError",
   { commandId: CommandId, threadId: ThreadId },
@@ -397,6 +406,7 @@ export class OrchestratorCommandIdConflictError extends Schema.TaggedError<Orche
 export const OrchestratorV2Error = Schema.Union([
   OrchestratorDispatchError,
   OrchestratorThreadAlreadyExistsError,
+  OrchestratorThreadNotFoundError,
   OrchestratorCommandRejectedError,
   OrchestratorProjectionError,
   OrchestratorDomainEventStreamError,
@@ -651,6 +661,7 @@ export function threadHasUnfinishedWork(records: {
 function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
   switch (command.type) {
     case "thread.create":
+    case "thread.note.append":
     case "thread.archive":
     case "thread.unarchive":
     case "thread.delete":
@@ -4124,6 +4135,66 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       { concurrency: 1, discard: true },
     );
 
+  const emitPassiveNote = Effect.fn("orchestrationV2.emitPassiveNote")(function* (
+    command: Extract<
+      OrchestrationV2Command,
+      { readonly type: "thread.create" | "thread.note.append" }
+    >,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    { messageId, text }: { readonly messageId: MessageId; readonly text: string },
+    now: DateTime.Utc,
+    ordinal: number,
+  ) {
+    const { threadId } = command;
+    const emitEvent = emit(events, command);
+    yield* emitEvent({
+      type: "message.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: messageId,
+        threadId,
+        runId: null,
+        nodeId: null,
+        text,
+        role: "assistant",
+        createdBy: "agent",
+        creationSource: "server",
+        attachments: [],
+        streaming: false,
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    yield* emitEvent({
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make(
+          `${command.type === "thread.create" ? "opening-note" : "thread-note"}:${messageId}`,
+        ),
+        type: "assistant_message",
+        threadId,
+        messageId,
+        text,
+        streaming: false,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal,
+        status: "completed",
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      },
+    });
+  });
+
   const dispatchThreadCreate = Effect.fn("orchestrationV2.dispatch.threadCreate")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "thread.create" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -4193,51 +4264,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       payload: thread,
     });
     if (command.openingNote !== undefined) {
-      const { messageId, text } = command.openingNote;
-      yield* emitEvent({
-        type: "message.updated",
-        threadId: thread.id,
-        occurredAt: now,
-        payload: {
-          id: messageId,
-          threadId: thread.id,
-          runId: null,
-          nodeId: null,
-          text,
-          role: "assistant",
-          createdBy: "agent",
-          creationSource: "server",
-          attachments: [],
-          streaming: false,
-          createdAt: now,
-          updatedAt: now,
-        },
-      });
-      yield* emitEvent({
-        type: "turn-item.updated",
-        threadId: thread.id,
-        occurredAt: now,
-        payload: {
-          id: TurnItemId.make(`opening-note:${messageId}`),
-          type: "assistant_message",
-          threadId: thread.id,
-          messageId,
-          text,
-          streaming: false,
-          runId: null,
-          nodeId: null,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: 0,
-          status: "completed",
-          title: null,
-          startedAt: now,
-          completedAt: now,
-          updatedAt: now,
-        },
-      });
+      yield* emitPassiveNote(command, events, command.openingNote, now, 0);
     }
     if (command.importedNativeThread !== undefined) {
       yield* emitEvent({
@@ -16243,6 +16270,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         break;
       }
+      case "thread.note.append": {
+        const thread = yield* findThread(command.threadId);
+        if (thread === null || thread.deletedAt !== null) {
+          return yield* new OrchestratorThreadNotFoundError({ threadId: command.threadId });
+        }
+        const ordinal = yield* nextTurnItemOrdinal({ thread });
+        const now = yield* DateTime.now;
+        yield* emitPassiveNote(command, events, command, now, ordinal);
+        break;
+      }
       case "thread.visit":
         yield* dispatchThreadVisit(command, events);
         break;
@@ -16833,8 +16870,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       Effect.catch((cause) =>
         Effect.gen(function* () {
-          // Refusals depend on modes the user can change; a recorded rejection would block the retry.
+          // These preconditions may change before a retry.
           if (
+            cause._tag === "OrchestratorThreadNotFoundError" ||
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError"
           ) {

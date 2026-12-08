@@ -855,6 +855,7 @@ class EnvironmentOrchestrationDispatchHttpApi extends HttpApiGroup.make(
     error: [
       EnvironmentRequestInvalidError,
       EnvironmentScopeRequiredError,
+      EnvironmentResourceNotFoundError,
       EnvironmentInternalError,
     ],
   }).middleware(EnvironmentAuthenticatedAuth),
