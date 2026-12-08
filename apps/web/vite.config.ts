@@ -145,7 +145,10 @@ const browserTestProject = {
               launchOptions: {
                 executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
                 // Full Chromium can throttle headless compositor frames and stall scroll tests.
-                args: ["--disable-frame-rate-limit"],
+                // It also moves sandboxed iframes into their own process, where Playwright's
+                // pointer never sets the parent's iframe:hover. Not --disable-features: Chromium
+                // keeps only the last one, which would drop Playwright's own list.
+                args: ["--disable-frame-rate-limit", "--disable-site-isolation-trials"],
               },
             }
           : {},
