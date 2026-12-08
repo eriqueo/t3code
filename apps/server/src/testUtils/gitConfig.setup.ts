@@ -1,4 +1,10 @@
-// Override inherited autocrlf, signing and init-branch settings through env so every git child gets stable fixtures.
+import * as NodeOS from "node:os";
+
+// Keep host settings such as url.*.insteadOf from changing fixture remotes.
+process.env.GIT_CONFIG_GLOBAL = NodeOS.devNull;
+process.env.GIT_CONFIG_NOSYSTEM = "1";
+
+// Pin autocrlf, signing and init-branch settings so every git child gets stable fixtures.
 const entries: ReadonlyArray<readonly [key: string, value: string]> = [
   ["core.autocrlf", "false"],
   ["core.filemode", "false"],
