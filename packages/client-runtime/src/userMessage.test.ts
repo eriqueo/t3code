@@ -15,6 +15,7 @@ import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContex
 import {
   deriveSuppressedQuietRunIds,
   isAutomatedTrackerWakeMessage,
+  isDomainPulseDecisionDigest,
   isEmptyAmbientDecisionDigest,
   resolveUserMessageFileCards,
   resolveUserMessageGrouping,
@@ -339,6 +340,90 @@ describe("deriveSuppressedQuietRunIds", () => {
       [routineWake],
     );
     expect(failed.suppressedQuietRunIds.has(run1)).toBe(false);
+  });
+
+  it("keeps domain-pulse digests suppressed in quiet runs even with open decisions and Eric waits", () => {
+    const routineWake = projected(
+      {
+        id: TurnItemId.make("u-pulse"),
+        threadId,
+        runId: run1,
+        nodeId: null,
+        type: "user_message",
+        messageId: MessageId.make("m-pulse"),
+        text: "Sweep infra. Read protocol.md",
+        inputIntent: "turn_start",
+        createdBy: "user",
+        creationSource: "server",
+        status: "completed",
+        startedAt: now,
+        updatedAt: now,
+        completedAt: now,
+      },
+      0,
+    );
+    const makePulseDigest = (id: string, runId: RunId, groupKey: string) => ({
+      id: TurnItemId.make(id),
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      title: "Infra pulse",
+      type: "decision_digest" as const,
+      status: "waiting" as const,
+      digestStatus: "current" as const,
+      digest: {
+        groupKey,
+        digestId: id,
+        generation: 1,
+        title: "Infra pulse",
+        generatedAt: "2026-12-07T12:00:00Z",
+        decisions: [
+          {
+            key: "alpha/c1",
+            project: "alpha",
+            projectTitle: "Alpha",
+            cardId: "c1",
+            title: "Pick",
+            question: "Which?",
+            kind: "choice" as const,
+            options: [{ id: "a", label: "A" }],
+            urgency: "normal" as const,
+            version: "v1",
+          },
+        ],
+        waits: [{ text: "Run wizard", on: "eric", key: "wait:infra/wiz" }],
+        acknowledgedWaits: [],
+        activeProjects: [],
+        moved: [],
+        watching: [],
+      },
+      answers: [],
+      waitActions: [],
+      projectActions: [],
+      startedAt: now,
+      updatedAt: now,
+      completedAt: null,
+    });
+
+    const pulseDigest = makePulseDigest("d-pulse", run1, "domain-pulse:infra");
+    const genericDigest = makePulseDigest("d-generic", run2, "domain:build");
+    expect(isDomainPulseDecisionDigest(pulseDigest)).toBe(true);
+    expect(isDomainPulseDecisionDigest(genericDigest)).toBe(false);
+
+    const visibility = deriveSuppressedQuietRunIds(
+      [
+        { id: run1, quiet: true, status: "completed" },
+        { id: run2, quiet: true, status: "completed" },
+      ],
+      [routineWake, projected(pulseDigest, 1), projected(genericDigest, 2)],
+    );
+    expect(visibility.suppressedQuietRunIds.has(run1)).toBe(true);
+    expect(visibility.suppressedQuietRunIds.has(run2)).toBe(false);
   });
 
   it("hides ambient digests even when waits are on the shelf", () => {

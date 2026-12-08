@@ -70,6 +70,13 @@ export function isEmptyAmbientDecisionDigest(
   );
 }
 
+/** Domain pulse digests live in the sidebar panel, never inline in chat timelines. */
+export function isDomainPulseDecisionDigest(
+  item: Extract<OrchestrationV2TurnItem, { readonly type: "decision_digest" }>,
+): boolean {
+  return item.digest.groupKey.startsWith("domain-pulse:");
+}
+
 export interface QuietRunVisibility {
   readonly quietRunIds: ReadonlySet<RunId>;
   readonly suppressedQuietRunIds: ReadonlySet<RunId>;
@@ -122,6 +129,7 @@ export function deriveSuppressedQuietRunIds(
       item.type === "feedback_request" ||
       (item.type === "decision_digest" &&
         item.digestStatus !== "superseded" &&
+        !isDomainPulseDecisionDigest(item) &&
         !isEmptyAmbientDecisionDigest(item)) ||
       (item.type === "user_message" &&
         (item.creationSource === "web" || item.creationSource === "mobile")) ||

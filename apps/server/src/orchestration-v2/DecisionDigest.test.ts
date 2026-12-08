@@ -788,3 +788,122 @@ it.effect(
       assert.equal(payload?.waitActions[1]?.acknowledgedUntil, "2026-12-09T05:30:00-07:00");
     }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect(
+  "excludes historical domain-pulse digests from pending counts and post-run reseating",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* createThread;
+      const eventSink = yield* EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const pulseItemId = TurnItemId.make("item:historical-domain-pulse");
+      const historicalDigest = digest(1, {
+        groupKey: "domain-pulse:infra",
+        waits: [{ text: "Run the wizard", on: "eric", key: "wait:infra/wiz" }],
+      });
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("event:historical-pulse"),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: pulseItemId,
+              threadId,
+              runId: null,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 0,
+              status: "waiting",
+              title: "Infra pulse",
+              startedAt: now,
+              completedAt: null,
+              updatedAt: now,
+              type: "decision_digest",
+              digestStatus: "current",
+              digest: historicalDigest,
+              answers: [],
+              waitActions: [],
+              projectActions: [],
+            },
+          },
+        ],
+      });
+
+      assert.equal(yield* pendingDecisionCount, 0);
+
+      const laterRunId = RunId.make("run:after-historical-pulse");
+      const laterNodeId = NodeId.make("node:after-historical-pulse");
+      const laterMessageId = MessageId.make("message:after-historical-pulse");
+      const laterUserItemId = TurnItemId.make("item:after-historical-pulse");
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("event:after-historical-pulse:run"),
+            type: "run.created",
+            threadId,
+            runId: laterRunId,
+            occurredAt: now,
+            payload: {
+              id: laterRunId,
+              threadId,
+              ordinal: 1,
+              providerInstanceId: instanceId,
+              modelSelection,
+              providerThreadId: null,
+              userMessageId: laterMessageId,
+              rootNodeId: laterNodeId,
+              activeAttemptId: null,
+              status: "completed",
+              requestedAt: now,
+              startedAt: now,
+              completedAt: now,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
+          {
+            id: EventId.make("event:after-historical-pulse:item"),
+            type: "turn-item.updated",
+            threadId,
+            runId: laterRunId,
+            occurredAt: now,
+            payload: {
+              id: laterUserItemId,
+              threadId,
+              runId: laterRunId,
+              nodeId: laterNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 0,
+              status: "completed",
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "user_message",
+              createdBy: "user",
+              creationSource: "web",
+              messageId: laterMessageId,
+              inputIntent: "turn_start",
+              text: "Check status",
+              attachments: [],
+            },
+          },
+        ],
+      });
+
+      const projection = yield* projections.getThreadProjection(threadId);
+      assert.equal(projection.turnItems.at(-1)?.id, laterUserItemId);
+      assert.equal((yield* digestCards).length, 1);
+      assert.equal(yield* pendingDecisionCount, 0);
+      void orchestrator;
+    }).pipe(Effect.provide(layerTest)),
+);

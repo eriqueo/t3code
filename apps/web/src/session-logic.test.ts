@@ -2108,7 +2108,7 @@ describe("tracker digest and automated sweep suppression", () => {
     waitActions: [],
     projectActions: [],
     digest: {
-      groupKey: "domain-pulse:infra",
+      groupKey: "domain:build",
       digestId: id,
       generation: 1,
       title: "Infra pulse",
@@ -2171,9 +2171,27 @@ describe("tracker digest and automated sweep suppression", () => {
       3,
     );
 
+    const actionablePulse = baseRow(
+      {
+        ...digestItem("d5"),
+        digest: {
+          ...digestItem("d5").digest,
+          groupKey: "domain-pulse:infra",
+          waits: [{ text: "Run wizard", on: "eric", key: "wait:infra/wizard" }],
+        },
+      },
+      4,
+    );
+
     const first = deriveTimelineEntriesFromVisibleTurnItemsWithState({
       optimisticMessages: [],
-      visibleTurnItems: [openDecision, emptyAmbient, shelfOnly, unacknowledgedWait],
+      visibleTurnItems: [
+        openDecision,
+        emptyAmbient,
+        shelfOnly,
+        unacknowledgedWait,
+        actionablePulse,
+      ],
     });
     expect(first.entries.map((entry) => entry.id)).toEqual(["d1", "d4"]);
 
@@ -2184,7 +2202,7 @@ describe("tracker digest and automated sweep suppression", () => {
     );
     const secondInput = {
       optimisticMessages: [],
-      visibleTurnItems: [superseded, emptyAmbient, shelfOnly, unacknowledgedWait],
+      visibleTurnItems: [superseded, emptyAmbient, shelfOnly, unacknowledgedWait, actionablePulse],
     };
     const second = deriveTimelineEntriesFromVisibleTurnItemsWithState(secondInput, first);
     expect(second.entries).toEqual(deriveTimelineEntriesFromVisibleTurnItems(secondInput));

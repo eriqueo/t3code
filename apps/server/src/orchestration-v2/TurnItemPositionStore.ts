@@ -164,10 +164,12 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           turnItemId: item.id,
           runId: item.runId,
           // Queued steers keep their submission order until their run starts (see Orchestrator).
-          // Superseded digest cards stay where they were when replaced; current ones re-seat to thread_end.
+          // Superseded and domain-pulse digest cards stay where they were; other current digests re-seat to thread_end.
           keepExisting:
             item.status === "pending" ||
-            (item.type === "decision_digest" && item.digestStatus !== "current"),
+            (item.type === "decision_digest" &&
+              (item.digestStatus !== "current" ||
+                item.digest.groupKey.startsWith("domain-pulse:"))),
           // A digest has no run but must land where it was posted, at the end of the timeline.
           ...(item.type === "decision_digest" && item.runId === null
             ? { placement: "thread_end" as const }

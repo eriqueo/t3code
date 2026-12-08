@@ -3,6 +3,10 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  isDomainPulseDecisionDigest,
+  isEmptyAmbientDecisionDigest,
+} from "@t3tools/client-runtime/user-message";
+import {
   isActionableDecisionDigestWait,
   AuthOrchestrationOperateScope,
   type EnvironmentId,
@@ -43,7 +47,9 @@ export function renderDecisionDigestFeedRow(
   if (
     entry.activities.length !== 1 ||
     item?.type !== "decision_digest" ||
-    item.digestStatus !== "current"
+    item.digestStatus !== "current" ||
+    isDomainPulseDecisionDigest(item) ||
+    isEmptyAmbientDecisionDigest(item)
   ) {
     return null;
   }

@@ -2,7 +2,10 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { isEmptyAmbientDecisionDigest } from "@t3tools/client-runtime/user-message";
+import {
+  isDomainPulseDecisionDigest,
+  isEmptyAmbientDecisionDigest,
+} from "@t3tools/client-runtime/user-message";
 import {
   AuthOrchestrationOperateScope,
   decisionDigestUnansweredCount,
@@ -120,7 +123,11 @@ export function DecisionDigestCard(props: {
   readonly item: DecisionDigestItem;
 }) {
   const { item } = props;
-  if (item.digestStatus === "superseded" || isEmptyAmbientDecisionDigest(item)) {
+  if (
+    item.digestStatus === "superseded" ||
+    isDomainPulseDecisionDigest(item) ||
+    isEmptyAmbientDecisionDigest(item)
+  ) {
     return null;
   }
   return <CurrentDecisionDigestCard environmentId={props.environmentId} item={item} />;

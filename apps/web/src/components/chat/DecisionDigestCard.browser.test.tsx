@@ -416,3 +416,27 @@ it("hides the full digest when its only Eric wait is already acknowledged", asyn
   await expect.element(screen.getByText("Review the deck")).not.toBeInTheDocument();
   expect(state.submitted).toEqual([]);
 });
+
+it("never renders a domain-pulse digest even with open decisions and Eric waits", async () => {
+  state.submitted = [];
+  const actionable = withActions({
+    waits: [deckWait],
+    activeProjects: [],
+  });
+  await using screen = await render(
+    <DecisionDigestCard
+      environmentId={environmentId}
+      item={{
+        ...actionable,
+        digest: {
+          ...actionable.digest,
+          groupKey: "domain-pulse:infra",
+        },
+      }}
+    />,
+  );
+  await expect.element(screen.getByText("Build — morning")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Needs you")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Pick a database")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Review the deck")).not.toBeInTheDocument();
+});

@@ -116,7 +116,14 @@ const decodedItem = Schema.decodeUnknownSync(OrchestrationV2TurnItem)({
   projectActions: [],
 });
 if (decodedItem.type !== "decision_digest") throw new Error("Expected a digest fixture");
-const item = decodedItem;
+const pulseItem = decodedItem;
+const item = {
+  ...decodedItem,
+  digest: {
+    ...decodedItem.digest,
+    groupKey: "domain:build",
+  },
+};
 
 function renderCard(inherited = false, digest = item) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -296,4 +303,9 @@ it("submits a free-text override on a choice decision without selecting an optio
       projectActions: [],
     },
   });
+});
+
+it("never renders a domain-pulse digest even with open decisions and Eric waits", () => {
+  using screen = renderCard(false, pulseItem);
+  expect(screen.container.textContent).toBe("");
 });

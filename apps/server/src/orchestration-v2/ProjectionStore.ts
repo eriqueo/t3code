@@ -2019,7 +2019,9 @@ export function threadShellFromProjection(
     blockedOnThreadWait: deriveBlockedOnThreadWait({ activeRun, turnItems: projection.turnItems }),
     pendingDecisionCount: projection.turnItems.reduce(
       (count, item) =>
-        item.type === "decision_digest" && item.digestStatus === "current"
+        item.type === "decision_digest" &&
+        item.digestStatus === "current" &&
+        !item.digest.groupKey.startsWith("domain-pulse:")
           ? count + decisionDigestPendingCount(item)
           : count,
       0,
@@ -8695,6 +8697,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   CROSS JOIN json_each(digest.payload_json, '$.digest.decisions') decision
                   WHERE digest.thread_id = t.thread_id
                     AND digest.type = 'decision_digest' AND digest.status = 'waiting'
+                    AND COALESCE(json_extract(digest.payload_json, '$.digest.groupKey'), '') NOT GLOB 'domain-pulse:*'
                     AND NOT EXISTS (
                       SELECT 1 FROM json_each(digest.payload_json, '$.answers') answer
                       WHERE json_extract(answer.value, '$.key') = json_extract(decision.value, '$.key')
@@ -8706,6 +8709,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   CROSS JOIN json_each(digest.payload_json, '$.digest.waits') wait_row
                   WHERE digest.thread_id = t.thread_id
                     AND digest.type = 'decision_digest' AND digest.status = 'waiting'
+                    AND COALESCE(json_extract(digest.payload_json, '$.digest.groupKey'), '') NOT GLOB 'domain-pulse:*'
                     AND json_extract(wait_row.value, '$.on') = 'eric'
                     AND (
                       json_extract(wait_row.value, '$.key') IS NULL

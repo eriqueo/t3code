@@ -45,6 +45,7 @@ import { turnItemIsWorkspacePreparation } from "@t3tools/client-runtime/state/tu
 import {
   deriveSuppressedQuietRunIds,
   isAutomatedTrackerWakeMessage,
+  isDomainPulseDecisionDigest,
   isEmptyAmbientDecisionDigest,
   type QuietRunVisibility,
 } from "@t3tools/client-runtime/user-message";
@@ -627,7 +628,9 @@ function deriveTimelineEntriesInternal(
     if (item.runId !== null && suppressedQuietRunIds.has(item.runId)) continue;
     if (
       item.type === "decision_digest" &&
-      (item.digestStatus === "superseded" || isEmptyAmbientDecisionDigest(item))
+      (item.digestStatus === "superseded" ||
+        isDomainPulseDecisionDigest(item) ||
+        isEmptyAmbientDecisionDigest(item))
     ) {
       continue;
     }

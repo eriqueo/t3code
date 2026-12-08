@@ -461,7 +461,9 @@ const layerBase: Layer.Layer<
             (
               item,
             ): item is Extract<OrchestrationV2TurnItem, { readonly type: "decision_digest" }> =>
-              item.type === "decision_digest" && item.digestStatus === "current",
+              item.type === "decision_digest" &&
+              item.digestStatus === "current" &&
+              !item.digest.groupKey.startsWith("domain-pulse:"),
           )
           .toSorted((a, b) => a.ordinal - b.ordinal);
         if (currentDigests.length === 0) continue;

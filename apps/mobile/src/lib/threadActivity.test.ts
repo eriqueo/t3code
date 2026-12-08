@@ -2381,3 +2381,54 @@ it("suppresses superseded digests, automated Sweep wakes, and quiet runs with ca
     humanPrompt.messageId,
   ]);
 });
+
+it("excludes current domain-pulse digests from the mobile feed even with open decisions and Eric waits", () => {
+  const at = "2026-06-20T00:00:01.000Z";
+  const makeDigest = (id: string, groupKey: string): OrchestrationV2TurnItem => ({
+    ...base(id, at, 0),
+    runId: null,
+    type: "decision_digest",
+    status: "waiting",
+    digestStatus: "current",
+    digest: {
+      groupKey,
+      digestId: id,
+      generation: 1,
+      title: groupKey,
+      generatedAt: at,
+      decisions: [
+        {
+          key: `${id}/c1`,
+          project: "alpha",
+          projectTitle: "Alpha",
+          cardId: "c1",
+          title: "Pick one",
+          question: "Which?",
+          kind: "choice",
+          options: [{ id: "a", label: "A" }],
+          urgency: "normal",
+          version: "v1",
+        },
+      ],
+      waits: [{ text: "Run wizard", on: "eric", key: `wait:${id}/wiz` }],
+      acknowledgedWaits: [],
+      activeProjects: [],
+      moved: [],
+      watching: [],
+    },
+    answers: [],
+    waitActions: [],
+    projectActions: [],
+  });
+
+  const pulseDigest = makeDigest("digest-pulse", "domain-pulse:infra");
+  const genericDigest = makeDigest("digest-generic", "domain:build");
+  const feed = buildThreadFeed([projected(pulseDigest, 0), projected(genericDigest, 1)], {
+    runs: [],
+  });
+  expect(
+    feed.map((entry) =>
+      entry.type === "activity-group" ? entry.activities[0]?.projectedItem?.item.id : entry.id,
+    ),
+  ).toEqual([genericDigest.id]);
+});
