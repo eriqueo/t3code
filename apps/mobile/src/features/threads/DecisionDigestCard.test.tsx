@@ -198,27 +198,30 @@ it("keeps the decision visible without a submit action in a fork", () => {
   expect(screen.container.textContent).not.toContain("Submit");
 });
 
-it("submits Acknowledge on open waits and Unacknowledge on a shelf-only card", async () => {
+it("hides a shelf-only card and submits Unacknowledge when an open wait keeps it visible", async () => {
   test.submit.mockReset().mockResolvedValue({ _tag: "Success", value: { sequence: 1 } });
+  const acknowledgedWait = {
+    text: "Review the deck",
+    project: "alpha",
+    projectTitle: "Alpha",
+    on: "eric",
+    key: "wait:alpha/p2",
+    acknowledgedUntil: "2026-12-08T05:30:00-07:00",
+  } as const;
   const shelfOnly: typeof item = {
     ...item,
-    digest: {
-      ...item.digest,
-      decisions: [],
-      waits: [],
-      acknowledgedWaits: [
-        {
-          text: "Review the deck",
-          project: "alpha",
-          projectTitle: "Alpha",
-          on: "eric",
-          key: "wait:alpha/p2",
-          acknowledgedUntil: "2026-12-08T05:30:00-07:00",
-        },
-      ],
-    },
+    digest: { ...item.digest, decisions: [], waits: [], acknowledgedWaits: [acknowledgedWait] },
   };
-  using screen = renderCard(false, shelfOnly);
+  {
+    using hidden = renderCard(false, shelfOnly);
+    expect(hidden.container.textContent).toBe("");
+  }
+
+  const withOpenWait: typeof item = {
+    ...item,
+    digest: { ...item.digest, decisions: [], acknowledgedWaits: [acknowledgedWait] },
+  };
+  using screen = renderCard(false, withOpenWait);
   const { container } = screen;
   expect(container.textContent).toContain("1 acknowledged until due or worse");
   expect(container.textContent).not.toContain("Review the deck");
