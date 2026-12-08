@@ -201,7 +201,8 @@ const make = Effect.gen(function* () {
     if (key === undefined) {
       return yield* new OrchestratorMcpFailure({
         code: "target_required",
-        message: "Pass target.projectId: this thread's project has no repository to match there.",
+        message:
+          "This thread's project has no repository to match there. Pass target.projectId; t3_project_list with this environmentId lists them.",
       });
     }
     const matches: Array<{ readonly id: ProjectId; readonly title: string }> = [];

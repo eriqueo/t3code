@@ -676,6 +676,7 @@ const makeLaptop = (
   kept?: Context.Context<Layer.Success<ReturnType<typeof layerLinkingEnvironment>>>,
   /** Runs as each follow attempt here starts, on its follower's fiber. */
   beforeFollow: Effect.Effect<void, Orchestrator.OrchestratorV2Error> = Effect.void,
+  workspaceRoot = "/home/me/app",
 ) =>
   Effect.gen(function* () {
     const linking = kept ?? (yield* layerLinkingEnvironment(laptop).pipe(Layer.build));
@@ -723,7 +724,7 @@ const makeLaptop = (
               // A cold enrichment cache: the project itself reports no identity yet.
               getById: () =>
                 Effect.succeedSome({
-                  workspaceRoot: "/home/me/app",
+                  workspaceRoot,
                   repositoryIdentity: null,
                 } as never),
             }),
@@ -2830,6 +2831,32 @@ it.effect("a task whose thread there has no run ends with its last reply", () =>
       });
       // One look, not a loop.
       expect(yield* Ref.get(thread.waitedFor)).toEqual([undefined]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a repo-less parent is told how to choose a project in the linked environment", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const a = yield* makeLaptop(database, offers, undefined, Effect.void, "/home/me/workspace");
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedParent(a);
+
+      const result = yield* a.call("delegate_task", {
+        task: "Run it there.",
+        target: { environmentId: box.environmentId },
+      });
+      expect(result.isError).toBe(true);
+      const content = JSON.stringify(result.content);
+      expect(content).toContain("target_required");
+      expect(content).toContain("Pass target.projectId");
+      expect(content).toContain("t3_project_list with this environmentId");
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
