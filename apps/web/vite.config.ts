@@ -141,7 +141,13 @@ const browserTestProject = {
       // NixOS supplies Chromium with its native library closure.
       provider: playwright(
         process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
-          ? { launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } }
+          ? {
+              launchOptions: {
+                executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+                // Full Chromium can throttle headless compositor frames and stall scroll tests.
+                args: ["--disable-frame-rate-limit"],
+              },
+            }
           : {},
       ),
       instances: [{ browser: "chromium" }],
