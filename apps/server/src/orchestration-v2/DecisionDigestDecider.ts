@@ -14,7 +14,12 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Result from "effect/Result";
 
-import { waitActionSeed } from "@t3tools/shared/trackerHubProtocol";
+import {
+  digestAnswerSeed,
+  digestBatchAnswer,
+  digestBatchWait,
+  waitActionSeed,
+} from "@t3tools/shared/trackerHubProtocol";
 
 import type { TrackerAnswerBatch } from "../tracker/TrackerHub.ts";
 
@@ -47,7 +52,7 @@ const stableId = (prefix: string, value: string) =>
 
 /** One answer per decision and card version, whichever card of the group carried it. */
 export const decisionDigestAnswerId = (groupKey: string, key: string, version: string) =>
-  stableId("dd", `${groupKey}|${key}|${version}`);
+  stableId("dd", digestAnswerSeed(groupKey, key, version));
 
 /** The same action on the same wait, from any card of the group. */
 export const decisionDigestWaitActionId = (
@@ -182,14 +187,7 @@ export function decideDecisionDigestSubmit(input: {
       answerId,
       submittedAt,
     });
-    sent.push({
-      project: decision.project,
-      cardId: decision.cardId,
-      optionId: option?.id ?? null,
-      comment: comment ?? null,
-      version: decision.version,
-      answerId,
-    });
+    sent.push(digestBatchAnswer(decision, option?.id, comment, answerId));
   }
 
   const actedWaits = new Set(card.waitActions.map((action) => action.key));
@@ -200,7 +198,9 @@ export function decideDecisionDigestSubmit(input: {
       waitAction.action === "unacknowledge"
         ? (card.digest.acknowledgedWaits ?? [])
         : card.digest.waits;
-    const wait = pool.find((candidate) => candidate.key === waitAction.key);
+    const wait = pool.find(
+      (candidate) => candidate.key === waitAction.key && isActionableDecisionDigestWait(candidate),
+    );
     if (wait === undefined || !isActionableDecisionDigestWait(wait)) {
       return Result.fail(`Wait ${waitAction.key} cannot be acted on from this card.`);
     }
@@ -227,18 +227,7 @@ export function decideDecisionDigestSubmit(input: {
       actionId,
       submittedAt,
     });
-    sentWaits.push({
-      key: wait.key,
-      project: wait.project,
-      phase: wait.phase ?? null,
-      text: wait.text,
-      action: waitAction.action,
-      comment: comment ?? null,
-      actionId,
-      ...(waitAction.action === "unacknowledge" && wait.acknowledgedUntil !== undefined
-        ? { acknowledgedUntil: wait.acknowledgedUntil }
-        : {}),
-    });
+    sentWaits.push(digestBatchWait(wait, waitAction.action, comment, actionId));
   }
 
   const actedProjects = new Set(card.projectActions.map((action) => action.project));

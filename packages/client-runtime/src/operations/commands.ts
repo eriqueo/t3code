@@ -562,6 +562,7 @@ export const submitDecisionDigest = Effect.fn("EnvironmentCommands.submitDecisio
       commandId: yield* allocateCommandId(input),
       threadId: input.threadId,
       itemId: input.itemId,
+      ...(input.trackerWrite === undefined ? {} : { trackerWrite: input.trackerWrite }),
       answers: input.answers,
       waitActions: input.waitActions,
       projectActions: input.projectActions,

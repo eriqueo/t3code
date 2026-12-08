@@ -4141,6 +4141,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     itemId: TurnItemId,
+    // A client that posted directly to Tracker records the chat receipt via this command.
+    trackerWrite: Schema.optional(Schema.Literal("client-confirmed")),
     answers: Schema.Array(
       Schema.Struct({
         key: TrimmedNonEmptyString,

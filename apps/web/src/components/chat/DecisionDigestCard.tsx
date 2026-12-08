@@ -19,13 +19,14 @@ import {
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { CheckIcon, ChevronDownIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { formatMonthDayTime } from "../../timestampFormat";
+import { withTrackerEricProxy } from "../tracker/trackerEricProxy";
 import { UnifiedDecisionCard, type UnifiedDecisionDraft } from "../tracker/UnifiedDecisionCard";
 import { UnifiedProjectTitle } from "../tracker/UnifiedProjectTitle";
 import { Badge } from "../ui/badge";
@@ -152,6 +153,7 @@ function CurrentDecisionDigestCard(props: {
   const [showAllNeeds, setShowAllNeeds] = useState(false);
   const [showAcknowledged, setShowAcknowledged] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const inFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const answers = new Map(item.answers.map((answer) => [answer.key, answer]));
   const waitActions = new Map(item.waitActions.map((action) => [action.key, action]));
@@ -221,29 +223,37 @@ function CurrentDecisionDigestCard(props: {
   const generatedLabel = formatMonthDayTime(digest.generatedAt) || digest.generatedAt;
 
   const submit = async () => {
-    if (readyCount === 0 || submitting) return;
+    if (readyCount === 0 || !canOperate || inFlight.current) return;
+    inFlight.current = true;
     setSubmitting(true);
     setError(null);
-    const result = await submitDigest({
-      environmentId,
-      input: {
-        threadId: item.threadId,
-        itemId: item.id,
-        answers: ready,
-        waitActions: readyWaits,
-        projectActions: [],
-      },
-    });
-    setSubmitting(false);
-    if (result._tag === "Success") {
-      setDrafts({});
-      setWaitDrafts({});
-      setUnackKeys(new Set());
-      return;
+    const input = {
+      threadId: item.threadId,
+      itemId: item.id,
+      answers: ready,
+      waitActions: readyWaits,
+      projectActions: [],
+    };
+    const showSubmitError = (failure: unknown) =>
+      setError(failure instanceof Error ? failure.message : gt("Could not submit your answers."));
+    try {
+      const saved = await withTrackerEricProxy((proxy) => proxy.submitDigest(item, input));
+      const result = await submitDigest({
+        environmentId,
+        input: saved === true ? { ...input, trackerWrite: "client-confirmed" } : input,
+      });
+      if (result._tag === "Success") {
+        setDrafts({});
+        setWaitDrafts({});
+        setUnackKeys(new Set());
+      } else if (!isAtomCommandInterrupted(result)) {
+        showSubmitError(squashAtomCommandFailure(result));
+      }
+    } catch (failure) {
+      showSubmitError(failure);
     }
-    if (isAtomCommandInterrupted(result)) return;
-    const failure = squashAtomCommandFailure(result);
-    setError(failure instanceof Error ? failure.message : gt("Could not submit your answers."));
+    inFlight.current = false;
+    setSubmitting(false);
   };
 
   return (

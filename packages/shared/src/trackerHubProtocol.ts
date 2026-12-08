@@ -1,5 +1,10 @@
 import {
+  isActionableDecisionDigestWait,
   TrackerCardOption,
+  type OrchestrationV2Command,
+  type OrchestrationV2DecisionDigestDecision,
+  type OrchestrationV2DecisionDigestWait,
+  type OrchestrationV2TurnItem,
   type TrackerAckDomainWaitInput,
   type TrackerAnswerCardInput,
   type TrackerAnswerDomainCardInput,
@@ -230,4 +235,165 @@ export function trackerBatchFailure(
     };
   }
   return null;
+}
+
+class TrackerProxyUnavailable extends Schema.TaggedError<TrackerProxyUnavailable>()(
+  "TrackerProxyUnavailable",
+  {},
+) {}
+
+class TrackerProxyRefusal extends Schema.TaggedError<TrackerProxyRefusal>()("TrackerProxyRefusal", {
+  code: Schema.String,
+  message: Schema.String,
+}) {}
+
+const isUnavailable = Schema.is(TrackerProxyUnavailable);
+export const isTrackerProxyRefusal = Schema.is(TrackerProxyRefusal);
+
+type ProxyConnection = {
+  readonly origin: string;
+  readonly fetch: (
+    url: string,
+    init: RequestInit,
+  ) => Promise<Pick<Response, "status" | "headers" | "ok" | "text">>;
+};
+
+export async function requestTrackerEricProxy(
+  path: string,
+  body?: unknown,
+  allowFallback = true,
+  connection?: ProxyConnection,
+) {
+  const send = connection?.fetch ?? fetch;
+  const response = await send(`${connection?.origin ?? ""}/api/tracker-eric${path}`, {
+    credentials: connection ? "omit" : "same-origin",
+    redirect: "error",
+    ...(body === undefined
+      ? { method: "GET" }
+      : {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(connection ? { Origin: connection.origin } : {}),
+          },
+          body: JSON.stringify(body),
+        }),
+  });
+  if (
+    allowFallback &&
+    (response.status === 404 || response.status === 405) &&
+    response.headers.get("X-Hwc-Tracker-Proxy") !== "1"
+  ) {
+    throw new TrackerProxyUnavailable();
+  }
+  const text = await response.text().catch(() => "");
+  const json = parseHubJson(text);
+  if (!response.ok) {
+    throw new TrackerProxyRefusal({
+      code: hubRefusal(json, text).code,
+      message: formatHubFailure({ status: response.status, json, text }),
+    });
+  }
+  return hubRecord(json);
+}
+
+/** Undefined means the caller should use its existing RPC. */
+export async function withTrackerProxyRequest<A>(
+  operation: () => Promise<A>,
+  protocol: string | undefined,
+): Promise<A | undefined> {
+  if (protocol !== "https:") return undefined;
+  try {
+    return await operation();
+  } catch (error) {
+    if (isUnavailable(error)) return undefined;
+    throw error;
+  }
+}
+
+type DigestItem = Extract<OrchestrationV2TurnItem, { type: "decision_digest" }>;
+type DigestSubmission = Extract<OrchestrationV2Command, { type: "thread.decisionDigest.submit" }>;
+type DigestWaitAction = DigestSubmission["waitActions"][number];
+
+export const digestAnswerSeed = (groupKey: string, key: string, version: string) =>
+  `${groupKey}|${key}|${version}`;
+
+export function digestBatchAnswer(
+  decision: OrchestrationV2DecisionDigestDecision,
+  optionId: string | undefined,
+  comment: string | undefined,
+  answerId: string,
+) {
+  return {
+    project: decision.project,
+    cardId: decision.cardId,
+    optionId: optionId ?? null,
+    comment: comment ?? null,
+    version: decision.version,
+    answerId,
+  };
+}
+
+export function digestBatchWait(
+  wait: OrchestrationV2DecisionDigestWait & { readonly key: string; readonly project: string },
+  action: DigestWaitAction["action"],
+  comment: string | undefined,
+  actionId: string,
+) {
+  return {
+    key: wait.key,
+    project: wait.project,
+    phase: wait.phase ?? null,
+    text: wait.text,
+    action,
+    comment: comment ?? null,
+    actionId,
+    ...(action === "unacknowledge" && wait.acknowledgedUntil !== undefined
+      ? { acknowledgedUntil: wait.acknowledgedUntil }
+      : {}),
+  };
+}
+
+export async function submitTrackerDigestBatch(
+  item: DigestItem,
+  submission: Pick<DigestSubmission, "answers" | "waitActions">,
+  connection?: ProxyConnection,
+  hash = sha256,
+) {
+  const { digest } = item;
+  const answers = await Promise.all(
+    submission.answers.map(async ({ key, optionId, comment }) => {
+      const decision = digest.decisions.find((candidate) => candidate.key === key);
+      if (decision === undefined || decision.kind === "hub") {
+        throw new Error(`Decision ${key} cannot be answered from this card.`);
+      }
+      const id = await hash(digestAnswerSeed(digest.groupKey, key, decision.version));
+      return digestBatchAnswer(
+        decision,
+        optionId,
+        comment?.trim() || undefined,
+        `dd-${id.slice(0, 32)}`,
+      );
+    }),
+  );
+  const waitActions = await Promise.all(
+    submission.waitActions.map(async ({ key, action, comment }) => {
+      const pool = action === "unacknowledge" ? (digest.acknowledgedWaits ?? []) : digest.waits;
+      const wait = pool.find(
+        (candidate) => candidate.key === key && isActionableDecisionDigestWait(candidate),
+      );
+      if (wait === undefined || !isActionableDecisionDigestWait(wait)) {
+        throw new Error(`Wait ${key} cannot be acted on from this card.`);
+      }
+      const note = comment?.trim() || undefined;
+      const until = action === "unacknowledge" ? wait.acknowledgedUntil : undefined;
+      const id = await hash(waitActionSeed(digest.groupKey, key, wait.text, action, note, until));
+      return digestBatchWait(wait, action, note, `ddw-${id.slice(0, 32)}`);
+    }),
+  );
+  const batch = { answers, waitActions };
+  const result = await requestTrackerEricProxy("/v1/answers/batch", batch, true, connection);
+  const failure = trackerBatchFailure(result, batch);
+  if (failure !== null) throw new Error(failure.detail);
+  return true;
 }

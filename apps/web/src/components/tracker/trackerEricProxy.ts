@@ -6,75 +6,25 @@ import {
 } from "@t3tools/contracts";
 import {
   changedDomainCard,
-  formatHubFailure,
   hubList,
   hubRecord,
-  hubRefusal,
   hubText,
-  parseHubJson,
+  isTrackerProxyRefusal,
+  requestTrackerEricProxy as request,
   sameSeen,
+  submitTrackerDigestBatch,
   trackerAnswerFields,
   trackerBatchFailure,
   trackerCardFromHub,
   trackerWaitBatch,
+  withTrackerProxyRequest,
 } from "@t3tools/shared/trackerHubProtocol";
-import * as Schema from "effect/Schema";
 
-class TrackerProxyUnavailable extends Schema.TaggedError<TrackerProxyUnavailable>()(
-  "TrackerProxyUnavailable",
-  {},
-) {}
-
-class TrackerProxyRefusal extends Schema.TaggedError<TrackerProxyRefusal>()("TrackerProxyRefusal", {
-  code: Schema.String,
-  message: Schema.String,
-}) {}
-
-const isUnavailable = Schema.is(TrackerProxyUnavailable);
-const isRefusal = Schema.is(TrackerProxyRefusal);
-
-async function request(path: string, body?: unknown, allowFallback = true) {
-  const response = await fetch(`/api/tracker-eric${path}`, {
-    credentials: "same-origin",
-    redirect: "error",
-    ...(body === undefined
-      ? { method: "GET" }
-      : {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        }),
-  });
-  if (
-    allowFallback &&
-    (response.status === 404 || response.status === 405) &&
-    response.headers.get("X-Hwc-Tracker-Proxy") !== "1"
-  ) {
-    throw new TrackerProxyUnavailable();
-  }
-  const text = await response.text().catch(() => "");
-  const json = parseHubJson(text);
-  if (!response.ok) {
-    throw new TrackerProxyRefusal({
-      code: hubRefusal(json, text).code,
-      message: formatHubFailure({ status: response.status, json, text }),
-    });
-  }
-  return hubRecord(json);
-}
-
-/** Undefined means the caller should use its existing RPC. */
-export async function withTrackerEricProxy<A>(
+export function withTrackerEricProxy<A>(
   operation: (proxy: typeof trackerEricProxy) => Promise<A>,
   protocol = typeof window === "undefined" ? undefined : window.location.protocol,
-): Promise<A | undefined> {
-  if (protocol !== "https:") return undefined;
-  try {
-    return await operation(trackerEricProxy);
-  } catch (error) {
-    if (isUnavailable(error)) return undefined;
-    throw error;
-  }
+) {
+  return withTrackerProxyRequest(() => operation(trackerEricProxy), protocol);
 }
 
 function projectPath(workId: string) {
@@ -109,7 +59,7 @@ async function answer(
         ...fields,
       });
     } catch (error) {
-      if (isRefusal(error) && error.code === "stale-revision" && attempt === 0) {
+      if (isTrackerProxyRefusal(error) && error.code === "stale-revision" && attempt === 0) {
         continue;
       }
       throw error;
@@ -118,6 +68,8 @@ async function answer(
 }
 
 const trackerEricProxy = {
+  submitDigest: submitTrackerDigestBatch,
+
   async answerCard(input: TrackerAnswerCardInput) {
     await answer(input.workId, input.card.id, async (raw) => {
       if (raw === undefined || !sameSeen(trackerCardSeen(trackerCardFromHub(raw)), input.card)) {

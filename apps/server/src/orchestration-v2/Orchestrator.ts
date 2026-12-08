@@ -11678,7 +11678,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
-  /** Tracker owns the human answer. The local receipt follows Tracker's confirmation. */
+  /** A proxy client posts to Tracker first and uses this command to update the timeline. */
   const dispatchDecisionDigestSubmit = Effect.fn("orchestrationV2.dispatch.decisionDigestSubmit")(
     function* (
       command: Extract<OrchestrationV2Command, { readonly type: "thread.decisionDigest.submit" }>,
@@ -11703,7 +11703,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       const { batch, card, projectActionMessage } = decided.success;
-      if (batch.answers.length > 0 || batch.waitActions.length > 0) {
+      if (
+        command.trackerWrite !== "client-confirmed" &&
+        (batch.answers.length > 0 || batch.waitActions.length > 0)
+      ) {
         yield* trackerHub.answerBatch(batch).pipe(
           Effect.mapError(
             (error) =>

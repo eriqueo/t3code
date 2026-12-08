@@ -1,15 +1,33 @@
+import * as NodeCrypto from "node:crypto";
 import { EnvironmentId, OrchestrationV2TurnItem, ThreadId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import trackerFixture from "../../../../server/src/orchestration-v2/contracts/tracker/decision-digest.json";
 import { buildThreadFeed, deriveThreadFeedPresentation } from "../../lib/threadActivity";
 import { renderDecisionDigestFeedRow } from "./DecisionDigestCard";
 
-const test = vi.hoisted(() => ({ submit: vi.fn(), canOperate: true }));
+const test = vi.hoisted(() => ({
+  submit: vi.fn(),
+  canOperate: true,
+  fetch: vi.fn<typeof globalThis.fetch>(),
+  baseUrl: "http://127.0.0.1:3773",
+}));
+
+vi.mock("expo/fetch", () => ({ fetch: test.fetch }));
+vi.mock("expo-crypto", () => ({
+  CryptoDigestAlgorithm: { SHA256: "SHA-256" },
+  digestStringAsync: async (_algorithm: string, data: string) =>
+    NodeCrypto.createHash("sha256").update(data).digest("hex"),
+}));
+
+afterEach(() => {
+  test.baseUrl = "http://127.0.0.1:3773";
+  test.fetch.mockReset();
+});
 type Children = { children?: ReactNode };
 
 vi.mock("react-native", () => ({
@@ -75,7 +93,10 @@ vi.mock("../../components/ui/Button", () => ({
     </button>
   ),
 }));
-vi.mock("../../state/session", () => ({ useEnvironmentScope: () => test.canOperate }));
+vi.mock("../../state/session", () => ({
+  useEnvironmentScope: () => test.canOperate,
+  usePreparedConnection: () => ({ _tag: "Some", value: { httpBaseUrl: test.baseUrl } }),
+}));
 vi.mock("../../state/threads", () => ({ threadEnvironment: { submitDecisionDigest: {} } }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => test.submit }));
 
@@ -153,7 +174,11 @@ function renderCard(inherited = false, digest = item) {
   return { container, [Symbol.dispose]: () => act(() => root.unmount()) };
 }
 
-it("submits a choice with a comment and accepts a wait from the native feed", async () => {
+it("posts a choice and wait to the native feed host before recording receipts", async () => {
+  test.baseUrl = "https://t3-work.example.test/";
+  test.fetch.mockResolvedValueOnce(
+    Response.json({ results: [{ ok: true }], waitResults: [{ ok: true }] }),
+  );
   test.submit.mockReset().mockResolvedValue({ _tag: "Success", value: { sequence: 1 } });
   using screen = renderCard();
   const { container } = screen;
@@ -179,16 +204,66 @@ it("submits a choice with a comment and accepts a wait from the native feed", as
     comment.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await act(async () => submit.click());
+  expect(test.fetch).toHaveBeenCalledExactlyOnceWith(
+    "https://t3-work.example.test/api/tracker-eric/v1/answers/batch",
+    expect.objectContaining({
+      method: "POST",
+      credentials: "omit",
+      redirect: "error",
+      headers: { "Content-Type": "application/json", Origin: "https://t3-work.example.test" },
+    }),
+  );
+  expect(JSON.parse(String(test.fetch.mock.calls[0]?.[1]?.body))).toEqual({
+    answers: [
+      {
+        project: "alpha",
+        cardId: "choose",
+        optionId: "hold",
+        comment: "Wait for P4.",
+        version: item.digest.decisions[1]?.version,
+        answerId: "dd-ec12c45d6fc15e140e4a9afc73220617",
+      },
+    ],
+    waitActions: [
+      {
+        key: "wait:orchestrator/wait",
+        project: "orchestrator",
+        phase: null,
+        text: "Wait for an update",
+        action: "done",
+        comment: null,
+        actionId: "ddw-2b262724d4368927d150e9a1c4fabff9",
+      },
+    ],
+  });
   expect(test.submit).toHaveBeenCalledExactlyOnceWith({
     environmentId,
     input: {
       threadId: item.threadId,
       itemId: item.id,
+      trackerWrite: "client-confirmed",
       answers: [{ key: "alpha/choose", optionId: "hold", comment: "Wait for P4." }],
       waitActions: [{ key: "wait:orchestrator/wait", action: "done" }],
       projectActions: [],
     },
   });
+});
+
+it("shows HTTP status and response text when the native proxy refuses a wait", async () => {
+  test.baseUrl = "https://t3-work.example.test/";
+  test.fetch.mockResolvedValueOnce(new Response("Tracker offline", { status: 502 }));
+  test.submit.mockReset();
+  using screen = renderCard();
+  const { container } = screen;
+  const acknowledge = container.querySelector<HTMLButtonElement>('[aria-label="Acknowledge"]')!;
+  act(() => acknowledge.click());
+  const submit = [...container.querySelectorAll("button")].find(
+    (button) => button.textContent === "Submit",
+  )!;
+  await act(async () => submit.click());
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe("HTTP 502: Tracker offline");
+  expect(acknowledge.getAttribute("aria-checked")).toBe("true");
+  expect(test.submit).not.toHaveBeenCalled();
 });
 
 it("keeps a superseded digest out of the actionable renderer", () => {

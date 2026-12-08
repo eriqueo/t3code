@@ -9,7 +9,29 @@ import * as DateTime from "effect/DateTime";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
-const state = vi.hoisted(() => ({ submitted: [] as Array<unknown> }));
+const state = vi.hoisted(() => ({ submitted: [] as Array<unknown>, protocol: "http:" }));
+
+vi.mock(import("../tracker/trackerEricProxy"), async (importOriginal) => {
+  const proxy = await importOriginal();
+  return {
+    ...proxy,
+    withTrackerEricProxy: (operation: Parameters<typeof proxy.withTrackerEricProxy>[0]) =>
+      proxy.withTrackerEricProxy(operation, state.protocol),
+  } as typeof proxy;
+});
+
+function mockTrackerProxy(response: Response) {
+  state.protocol = "https:";
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(response);
+  vi.stubGlobal("fetch", fetch);
+  return {
+    fetch,
+    [Symbol.dispose]() {
+      state.protocol = "http:";
+      vi.unstubAllGlobals();
+    },
+  };
+}
 
 vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -191,8 +213,14 @@ const withActions = (digest: Partial<Digest>, overrides: Partial<DigestItem> = {
   return card({ ...overrides, digest: { ...base.digest, ...digest } });
 };
 
-it("acts on decisions and Eric waits under one submit", async () => {
+it("sends decisions and Eric waits in one same-origin batch before recording receipts", async () => {
   state.submitted = [];
+  using proxy = mockTrackerProxy(
+    Response.json({
+      results: [{ ok: true }],
+      waitResults: [{ ok: true }, { ok: true }],
+    }),
+  );
   const phone = document.createElement("div");
   phone.style.width = "360px";
   await using screen = await render(
@@ -233,21 +261,75 @@ it("acts on decisions and Eric waits under one submit", async () => {
   expect(section.scrollWidth).toBeLessThanOrEqual(section.clientWidth);
 
   await screen.getByRole("button", { name: "Submit 3 items" }).click();
-  expect(state.submitted).toEqual([
-    {
-      environmentId,
-      input: {
-        threadId: "thread:orchestrator",
-        itemId: "turn-item:decision-digest:one",
-        answers: [{ key: "alpha/c1", optionId: "pg" }],
-        waitActions: [
-          { key: "wait:alpha/p2", action: "done" },
-          { key: "wait:beta/wait", action: "reply", comment: "Not until Monday" },
-        ],
-        projectActions: [],
+  await expect
+    .poll(() => state.submitted)
+    .toEqual([
+      {
+        environmentId,
+        input: {
+          threadId: "thread:orchestrator",
+          itemId: "turn-item:decision-digest:one",
+          trackerWrite: "client-confirmed",
+          answers: [{ key: "alpha/c1", optionId: "pg" }],
+          waitActions: [
+            { key: "wait:alpha/p2", action: "done" },
+            { key: "wait:beta/wait", action: "reply", comment: "Not until Monday" },
+          ],
+          projectActions: [],
+        },
       },
-    },
-  ]);
+    ]);
+  expect(proxy.fetch).toHaveBeenCalledExactlyOnceWith(
+    "/api/tracker-eric/v1/answers/batch",
+    expect.objectContaining({ method: "POST", credentials: "same-origin", redirect: "error" }),
+  );
+  expect(JSON.parse(String(proxy.fetch.mock.calls[0]?.[1]?.body))).toEqual({
+    answers: [
+      {
+        project: "alpha",
+        cardId: "c1",
+        optionId: "pg",
+        comment: null,
+        version: "v1",
+        answerId: "dd-8f410dcf30871f407afa46b0f6704328",
+      },
+    ],
+    waitActions: [
+      {
+        key: "wait:alpha/p2",
+        project: "alpha",
+        phase: "p2",
+        text: "Review the deck",
+        action: "done",
+        comment: null,
+        actionId: "ddw-f72075337d58e77ef51183c7f196e8f5",
+      },
+      {
+        key: "wait:beta/wait",
+        project: "beta",
+        phase: null,
+        text: "Sign the lease",
+        action: "reply",
+        comment: "Not until Monday",
+        actionId: "ddw-53a48ac8177381f1c417ba97edaab189",
+      },
+    ],
+  });
+});
+
+it("shows an HTTP refusal without recording a receipt or clearing the draft", async () => {
+  state.submitted = [];
+  using _proxy = mockTrackerProxy(
+    Response.json({ error: { code: "forbidden", detail: "Eric caller denied" } }, { status: 403 }),
+  );
+  await using screen = await render(
+    <DecisionDigestCard environmentId={environmentId} item={card()} />,
+  );
+  await screen.getByRole("radio", { name: "SQLite" }).click();
+  await screen.getByRole("button", { name: "Submit 1 answer" }).click();
+  await expect.element(screen.getByRole("alert")).toHaveTextContent("HTTP 403: Eric caller denied");
+  await expect.element(screen.getByRole("radio", { name: "SQLite" })).toBeChecked();
+  expect(state.submitted).toEqual([]);
 });
 
 it("submits a free-text override directly on a choice card with a recommendation without touching radios", async () => {

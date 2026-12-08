@@ -188,7 +188,9 @@ const submitActions = (
   orchestrator: Orchestrator.OrchestratorV2["Service"],
   commandId: string,
   itemId: TurnItemId,
-  fields: Partial<Pick<SubmitCommand, "answers" | "waitActions" | "projectActions">>,
+  fields: Partial<
+    Pick<SubmitCommand, "answers" | "waitActions" | "projectActions" | "trackerWrite">
+  >,
 ) =>
   orchestrator.dispatch({
     type: "thread.decisionDigest.submit",
@@ -360,6 +362,30 @@ it.effect(
         ],
       );
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("records a proxy-confirmed answer and wait without writing to Tracker again", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* createThread;
+    yield* upsert(
+      orchestrator,
+      "proxy-digest",
+      digest(1, {
+        waits: [{ on: "eric", key: "wait:alpha/p2", project: "alpha", text: "Review the deck" }],
+      }),
+    );
+    const batchCount = batches.length;
+    yield* submitActions(orchestrator, "proxy-receipt", decisionDigestItemId("proxy-digest"), {
+      trackerWrite: "client-confirmed",
+      answers: [{ key: "alpha/c1", optionId: "sqlite" }],
+      waitActions: [{ key: "wait:alpha/p2", action: "done" }],
+    });
+
+    const [card] = yield* digestCards;
+    assert.equal(card?.answers[0]?.optionId, "sqlite");
+    assert.equal(card?.waitActions[0]?.action, "done");
+    assert.lengthOf(batches, batchCount);
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("accepts a free-text override answer on a choice decision without an option", () =>

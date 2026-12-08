@@ -15,6 +15,12 @@ import {
   type OrchestrationV2TurnItem,
   type ThreadId,
 } from "@t3tools/contracts";
+import {
+  submitTrackerDigestBatch,
+  withTrackerProxyRequest,
+} from "@t3tools/shared/trackerHubProtocol";
+import { fetch as nativeFetch } from "expo/fetch";
+import { CryptoDigestAlgorithm, digestStringAsync } from "expo-crypto";
 import { useGT } from "gt-react-native";
 import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
@@ -23,7 +29,7 @@ import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/
 import { Button } from "../../components/ui/Button";
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import type { ThreadFeedEntry } from "../../lib/threadActivity";
-import { useEnvironmentScope } from "../../state/session";
+import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -36,6 +42,25 @@ type Draft = {
   readonly choice?: string;
   readonly comment?: string;
 };
+
+async function submitDigestToHost(
+  httpBaseUrl: string | undefined,
+  item: DigestItem,
+  submission: Pick<SubmitDigest, "answers" | "waitActions">,
+) {
+  if (httpBaseUrl === undefined) return undefined;
+  const host = new URL(httpBaseUrl);
+  return withTrackerProxyRequest(
+    () =>
+      submitTrackerDigestBatch(
+        item,
+        submission,
+        { origin: host.origin, fetch: nativeFetch },
+        (data) => digestStringAsync(CryptoDigestAlgorithm.SHA256, data),
+      ),
+    host.protocol,
+  );
+}
 
 export function renderDecisionDigestFeedRow(
   entry: Extract<ThreadFeedEntry, { type: "activity-group" }>,
@@ -71,9 +96,13 @@ function DecisionDigestCard(props: {
   const gt = useGT();
   const { environmentId, item } = props;
   const { digest } = item;
-  const command = threadEnvironment.submitDecisionDigest;
+  const connection = usePreparedConnection(environmentId);
+  const httpBaseUrl = connection._tag === "Some" ? connection.value.httpBaseUrl : undefined;
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const submitDigest = useAtomCommand(command, "submit decision digest");
+  const submitDigest = useAtomCommand(
+    threadEnvironment.submitDecisionDigest,
+    "submit decision digest",
+  );
   const [drafts, setDrafts] = useState<Readonly<Record<string, Draft>>>({});
   const [waitDrafts, setWaitDrafts] = useState<Readonly<Record<string, Draft>>>({});
   const [unackKeys, setUnackKeys] = useState<ReadonlySet<string>>(() => new Set());
@@ -145,13 +174,29 @@ function DecisionDigestCard(props: {
     inFlight.current = true;
     setBusy(true);
     setError(null);
-    const result = await submitDigest({
-      environmentId,
-      input: { threadId: item.threadId, itemId: item.id, answers, waitActions, projectActions: [] },
-    }).finally(() => {
-      inFlight.current = false;
-      setBusy(false);
-    });
+    const input = {
+      threadId: item.threadId,
+      itemId: item.id,
+      answers,
+      waitActions,
+      projectActions: [],
+    };
+    const showSubmitError = (failure: unknown) =>
+      setError(failure instanceof Error ? failure.message : gt("Could not submit your answers."));
+    const result = await submitDigestToHost(httpBaseUrl, item, input)
+      .then((saved) =>
+        submitDigest({
+          environmentId,
+          input: saved === true ? { ...input, trackerWrite: "client-confirmed" } : input,
+        }),
+      )
+      .catch((failure: unknown) => {
+        showSubmitError(failure);
+        return undefined;
+      });
+    inFlight.current = false;
+    setBusy(false);
+    if (result === undefined) return;
     if (result._tag === "Success") {
       setDrafts((current) =>
         Object.fromEntries(
@@ -167,8 +212,7 @@ function DecisionDigestCard(props: {
       );
       setUnackKeys(new Set());
     } else if (!isAtomCommandInterrupted(result)) {
-      const failure = squashAtomCommandFailure(result);
-      setError(failure instanceof Error ? failure.message : gt("Could not submit your answers."));
+      showSubmitError(squashAtomCommandFailure(result));
     }
   };
   const openHub = async (url: string) => {
