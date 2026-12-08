@@ -427,6 +427,7 @@ export const layerExecutor: Layer.Layer<
                         ...(message.linkedSender === undefined
                           ? {}
                           : { linkedSender: message.linkedSender }),
+                        ...(message.systemWake === true ? { systemWake: true } : {}),
                       })
                       .pipe(
                         // A disabled instance cannot retry this completed turn; its result stands.

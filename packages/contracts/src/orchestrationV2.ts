@@ -1538,6 +1538,12 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   linkedSender: Schema.optional(OrchestrationV2LinkedSender),
   idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
   /**
+   * A machine-to-agent wake (a release-train report, a Tracker watch or intake wake) sent
+   * through the server API. The agent receives it like any prompt; clients keep it out of
+   * the chat timeline. Only honored with `creationSource: "server"`.
+   */
+  systemWake: Schema.optional(Schema.Boolean),
+  /**
    * The message is the script a provider-native workflow run executes, not prose. Clients show
    * the workflow's opening instead and keep the script behind a disclosure.
    */
@@ -2149,6 +2155,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     senderThreadId: Schema.optional(ThreadId),
     linkedSender: Schema.optional(OrchestrationV2LinkedSender),
     idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
+    systemWake: OrchestrationV2ConversationMessage.fields.systemWake,
     workflowScript: OrchestrationV2ConversationMessage.fields.workflowScript,
     freshContext: OrchestrationV2Run.fields.freshContext,
     inputIntent: OrchestrationV2UserMessageInputIntent,
@@ -3072,6 +3079,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     senderThreadId: Schema.optional(ThreadId),
     linkedSender: Schema.optional(OrchestrationV2LinkedSender),
     idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
+    systemWake: OrchestrationV2ConversationMessage.fields.systemWake,
     workflowScript: OrchestrationV2ConversationMessage.fields.workflowScript,
     freshContext: OrchestrationV2Run.fields.freshContext,
     inputIntent: OrchestrationV2UserMessageInputIntent,
@@ -3882,6 +3890,8 @@ export const OrchestrationV2Command = Schema.Union([
     senderThreadId: Schema.optional(ThreadId),
     linkedSender: Schema.optional(OrchestrationV2LinkedSender),
     idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
+    /** A machine-to-agent wake clients keep out of the chat timeline (see the message field). */
+    systemWake: Schema.optional(Schema.Boolean),
     /** Start a new provider session without the thread's earlier context. Never steers. */
     freshContext: Schema.optional(Schema.Boolean),
     /**

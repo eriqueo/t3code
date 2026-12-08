@@ -247,6 +247,34 @@ describe("resolveUserMessagePresentation", () => {
     }
   });
 
+  it("treats only server-sent system wakes as automated, whatever their text", () => {
+    const text = "The harness release train reported live for Example (example-p1 1a3e160).";
+    expect(
+      isAutomatedTrackerWakeMessage({
+        role: "user",
+        creationSource: "server",
+        systemWake: true,
+        text,
+      }),
+    ).toBe(true);
+    expect(isAutomatedTrackerWakeMessage({ role: "user", creationSource: "server", text })).toBe(
+      false,
+    );
+    for (const creationSource of ["web", "mobile", "mcp"] as const) {
+      expect(
+        isAutomatedTrackerWakeMessage({ role: "user", creationSource, systemWake: true, text }),
+      ).toBe(false);
+    }
+    expect(
+      isAutomatedTrackerWakeMessage({
+        role: "assistant",
+        creationSource: "server",
+        systemWake: true,
+        text,
+      }),
+    ).toBe(false);
+  });
+
   it("attributes server-dispatched Tracker sweep wakes to automation without matching manual user prompts", () => {
     const wakeText =
       "Sweep infra. Read /etc/agent-harness/roles/orchestrator/protocol.md and routing.toml.";

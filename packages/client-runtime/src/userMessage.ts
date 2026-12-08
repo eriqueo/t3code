@@ -40,19 +40,20 @@ const LEGACY_AUTOMATION_MESSAGE_ID = /^scheduled-task-message:(.+):\d+:(?:schedu
 const AUTOMATED_TRACKER_WAKE_PREFIX = /^Sweep [A-Za-z0-9][A-Za-z0-9._-]*\.\s+Read\b/;
 
 /**
- * Automated Tracker orchestrator sweep wakes injected via the server HTTP API.
- * Requiring `creationSource === "server"` guarantees a human message typed from
- * web or mobile is never treated as an automated wake.
+ * Machine-to-agent wakes injected via the server HTTP API: messages sent with `systemWake`
+ * (release-train reports, Tracker watch and intake wakes) and older Tracker sweep wakes
+ * recognized by their opening. Requiring `creationSource === "server"` guarantees a human
+ * message typed from web or mobile is never treated as an automated wake.
  */
 export function isAutomatedTrackerWakeMessage(message: {
   readonly role?: string;
   readonly creationSource?: OrchestrationV2CreationSource;
+  readonly systemWake?: boolean | undefined;
   readonly text: string;
 }): boolean {
   if (message.role !== undefined && message.role !== "user") return false;
-  return (
-    message.creationSource === "server" && AUTOMATED_TRACKER_WAKE_PREFIX.test(message.text.trim())
-  );
+  if (message.creationSource !== "server") return false;
+  return message.systemWake === true || AUTOMATED_TRACKER_WAKE_PREFIX.test(message.text.trim());
 }
 
 /** Acknowledged waits live in the sidebar and do not make an ambient digest visible. */

@@ -2382,6 +2382,41 @@ it("suppresses superseded digests, automated Sweep wakes, and quiet runs with ca
   ]);
 });
 
+it("hides server-sent system wakes from the mobile feed but keeps the reply and typed prompts", () => {
+  const runId = RunId.make("run:train-mobile");
+  const at = "2026-06-20T00:00:01.000Z";
+  const wake: OrchestrationV2TurnItem = {
+    ...base("train-wake", at, 1),
+    runId,
+    type: "user_message",
+    messageId: MessageId.make("msg-train-wake"),
+    text: "The nixos release train reported live-but-failing for Example (example-p1 abc1234).",
+    inputIntent: "turn_start",
+    createdBy: "user",
+    creationSource: "server",
+    systemWake: true,
+    attachments: [],
+  };
+  const reply: OrchestrationV2TurnItem = {
+    ...base("train-reply", at, 2),
+    runId,
+    type: "assistant_message",
+    messageId: MessageId.make("msg-train-reply"),
+    text: "The deploy check failed; a fix is queued.",
+    streaming: false,
+  };
+  const typed: OrchestrationV2TurnItem = {
+    ...userMessage(),
+    text: "Why did it fail?",
+    creationSource: "mobile",
+    systemWake: true,
+  };
+  const feed = buildThreadFeed([projected(wake, 0), projected(reply, 1), projected(typed, 2)], {
+    runs: [{ id: runId, quiet: false, status: "completed" }],
+  });
+  expect(feed.map((entry) => entry.id)).toEqual([reply.messageId, typed.messageId]);
+});
+
 it("excludes current domain-pulse digests from the mobile feed even with open decisions and Eric waits", () => {
   const at = "2026-06-20T00:00:01.000Z";
   const makeDigest = (id: string, groupKey: string): OrchestrationV2TurnItem => ({

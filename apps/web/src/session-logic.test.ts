@@ -2339,6 +2339,84 @@ describe("tracker digest and automated sweep suppression", () => {
     expect(failed.entries.map((entry) => entry.id)).toEqual(["ma-quiet", "ma-alert"]);
   });
 
+  it("hides server-sent system wakes in alerting runs but never a prompt typed in web", () => {
+    const run = RunId.make("run:train-1");
+    const typedRun = RunId.make("run:typed-1");
+    const plainRun = RunId.make("run:plain-1");
+    const userItem = (
+      id: string,
+      runId: RunId,
+      ordinal: number,
+      fields: Partial<Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>>,
+    ): OrchestrationV2TurnItem => ({
+      id: TurnItemId.make(id),
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal,
+      status: "completed",
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      type: "user_message",
+      messageId: MessageId.make(`m-${id}`),
+      text: "The nixos release train reported live-but-failing for Example (example-p1 abc1234).",
+      inputIntent: "turn_start",
+      createdBy: "user",
+      creationSource: "server",
+      attachments: [],
+      ...fields,
+    });
+    const reply = (id: string, runId: RunId, ordinal: number): OrchestrationV2TurnItem => ({
+      id: TurnItemId.make(id),
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal,
+      status: "completed",
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      type: "assistant_message",
+      messageId: MessageId.make(id),
+      text: "The deploy check failed; a fix is queued.",
+      streaming: false,
+    });
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      optimisticMessages: [],
+      runs: [
+        { id: run, quiet: false, status: "completed" as const },
+        { id: typedRun, quiet: false, status: "completed" as const },
+        { id: plainRun, quiet: false, status: "completed" as const },
+      ],
+      visibleTurnItems: [
+        baseRow(userItem("wake", run, 1, { systemWake: true }), 0),
+        baseRow(reply("ma-train", run, 2), 1),
+        baseRow(userItem("typed", typedRun, 3, { systemWake: true, creationSource: "web" }), 2),
+        baseRow(reply("ma-typed", typedRun, 4), 3),
+        baseRow(userItem("plain", plainRun, 5, {}), 4),
+      ],
+    });
+    // The wake reaches the agent, whose reply stays; a web prompt and an unflagged server
+    // message stay visible whatever they carry.
+    expect(entries.map((entry) => entry.id)).toEqual([
+      "ma-train",
+      "m-typed",
+      "ma-typed",
+      "m-plain",
+    ]);
+  });
+
   it("suppresses inherited quiet non-Sweep prompts in forked threads even when local runs omit the parent run", () => {
     const parentQuietRun = RunId.make("run:parent-quiet");
     const parentPrompt: OrchestrationV2TurnItem = {

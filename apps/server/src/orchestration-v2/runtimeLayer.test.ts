@@ -8173,6 +8173,78 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("keeps a system wake's flag on started and queued messages and their items", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-layer-system-wake-thread");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-system-wake-create"),
+        threadId,
+        projectId: ProjectId.make("runtime-layer-system-wake-project"),
+        title: "System wake",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: "/tmp/runtime-layer-system-wake",
+      });
+      for (const [suffix, type] of [
+        ["started", "start_immediately"],
+        ["queued", "queue_after_active"],
+      ] as const) {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "server",
+          systemWake: true,
+          commandId: CommandId.make(`runtime-layer-system-wake-${suffix}`),
+          threadId,
+          messageId: MessageId.make(`runtime-layer-system-wake-${suffix}`),
+          text: `The nixos release train reported live (${suffix}).`,
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type },
+        });
+      }
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-system-wake-typed"),
+        threadId,
+        messageId: MessageId.make("runtime-layer-system-wake-typed"),
+        text: "A prompt typed in web",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "queue_after_active" },
+      });
+
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      for (const suffix of ["started", "queued"]) {
+        const message = projection.messages.find(
+          (candidate) => candidate.id === `runtime-layer-system-wake-${suffix}`,
+        );
+        assert.strictEqual(message?.systemWake, true);
+      }
+      const typed = projection.messages.find(
+        (candidate) => candidate.id === "runtime-layer-system-wake-typed",
+      );
+      assert.isDefined(typed);
+      assert.isUndefined(typed?.systemWake);
+      const startedItem = projection.turnItems.find(
+        (item) =>
+          item.type === "user_message" && item.messageId === "runtime-layer-system-wake-started",
+      );
+      assert.strictEqual(
+        startedItem?.type === "user_message" ? startedItem.systemWake : undefined,
+        true,
+      );
+    }),
+  );
+
   it.effect("settles a thread its own agent settled once the turn completes", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
