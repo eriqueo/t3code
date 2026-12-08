@@ -1,3 +1,4 @@
+import { Tabs } from "@base-ui/react/tabs";
 import { useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandInterrupted,
@@ -37,12 +38,15 @@ import { toastManager } from "../ui/toast";
 import { TrackerHubNotice } from "./TrackerPanel";
 import { UnifiedDecisionCard, type UnifiedImmediateSubmission } from "./UnifiedDecisionCard";
 import { UnifiedProjectTitle } from "./UnifiedProjectTitle";
+import { TRACKER_PUBLIC_URL } from "./tracker.logic";
 
 type ActiveProjectState = TrackerDomainPulseActiveProject["state"];
 type ProjectActionKind = "steer" | "close" | "park";
 type WaitConverseKind = "done" | "reply";
 
 const MOVED_CAP = 8;
+const PULSE_TAB_CLASS =
+  "flex min-h-11 min-w-0 flex-wrap items-center justify-center gap-x-1 border-b-2 border-transparent px-1 py-1.5 text-center text-sm font-medium wrap-anywhere text-foreground data-active:border-primary data-active:font-semibold focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:min-h-8";
 
 function isActionablePulseWait(
   wait: TrackerDomainPulseWait,
@@ -109,42 +113,26 @@ function projectStateLabel(state: ActiveProjectState, gt: ReturnType<typeof useG
 function CollapsibleTier(props: {
   readonly tierId: string;
   readonly title: string;
-  readonly count?: number | undefined;
-  readonly countTone?: "warning" | "muted" | undefined;
-  readonly defaultOpen: boolean;
+  readonly count: number;
   readonly children: ReactNode;
 }) {
-  const [open, setOpen] = useState(props.defaultOpen);
+  const [open, setOpen] = useState(false);
   return (
     <section className="flex min-w-0 flex-col gap-2" data-pulse-tier={props.tierId}>
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((current) => !current)}
-        className="flex w-full items-center justify-between gap-2 border-border border-b pb-1 text-left transition-colors hover:text-foreground"
+        className="flex w-full items-center justify-between gap-2 min-h-11 border-border border-b pb-1 text-left focus-visible:outline-2 focus-visible:outline-ring sm:min-h-8"
       >
         <span className="flex min-w-0 items-center gap-1.5">
           <ChevronDownIcon
             aria-hidden
-            className={cn(
-              "size-3.5 shrink-0 text-muted-foreground transition-transform",
-              !open && "-rotate-90",
-            )}
+            className={cn("size-3.5 shrink-0 text-foreground", !open && "-rotate-90")}
           />
           <span className="font-serif text-base text-foreground">{props.title}</span>
         </span>
-        {props.count !== undefined ? (
-          <span
-            className={cn(
-              "font-mono text-xs tabular-nums",
-              props.countTone === "warning" && props.count > 0
-                ? "text-warning-foreground"
-                : "text-muted-foreground",
-            )}
-          >
-            {props.count}
-          </span>
-        ) : null}
+        <span className="font-mono text-sm tabular-nums text-foreground">{props.count}</span>
       </button>
       {open ? props.children : null}
     </section>
@@ -215,7 +203,7 @@ function PulseWaitRow(props: {
   return (
     <li
       data-pulse-wait-key={wait.key}
-      className="flex min-w-0 flex-col gap-2 rounded-lg border border-border/60 bg-card p-3"
+      className="flex min-w-0 flex-col gap-2 border-t border-border bg-card p-3"
     >
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
         <span className="min-w-0 text-sm font-medium wrap-anywhere text-foreground">
@@ -226,15 +214,12 @@ function PulseWaitRow(props: {
             {gt("Due {date}", { date: wait.due })}
           </Badge>
         ) : null}
-        {wait.projectTitle !== undefined ? (
-          <span className="text-xs text-muted-foreground">
-            <UnifiedProjectTitle
-              environmentId={props.environmentId}
-              title={wait.projectTitle}
-              link={wait.link}
-            />
-          </span>
-        ) : null}
+        <UnifiedProjectTitle
+          environmentId={props.environmentId}
+          title={wait.projectTitle ?? wait.project}
+          link={wait.link}
+          hubProject={wait.project}
+        />
       </div>
 
       {props.sentLabel !== null ? (
@@ -351,7 +336,7 @@ function PulseActiveProjectRow(props: {
   return (
     <li
       data-pulse-project={project.project}
-      className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-border/50 px-3 py-2"
+      className="flex min-w-0 flex-col gap-1.5 border-t border-border py-2"
     >
       <div className="flex min-w-0 items-start justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -360,6 +345,7 @@ function PulseActiveProjectRow(props: {
               environmentId={props.environmentId}
               title={project.title}
               link={project.link}
+              hubProject={project.project}
             />
           </span>
           <Badge variant={projectStateBadgeVariant(project.state)} size="sm">
@@ -481,7 +467,7 @@ function waitReceiptKey(wait: TrackerDomainPulseWait & { readonly key: string })
 
 /**
  * Live domain status and pending-decision surface for standing orchestrator threads,
- * organized into four collapsible tiers in the T3 Tracker right sidebar.
+ * in the T3 Tracker right sidebar.
  */
 export function DomainPulsePanel(props: {
   readonly environmentId: EnvironmentId;
@@ -489,7 +475,6 @@ export function DomainPulsePanel(props: {
   readonly domainId: string;
   readonly domainLabel: string;
   readonly domainColour: string | null;
-  readonly hubUrl: string;
   /** Defined only when this thread is the orchestrator record's own linked conversation. */
   readonly onSendToConversation: ((text: string) => Promise<void>) | undefined;
   readonly agentActions?: ReactNode;
@@ -535,10 +520,24 @@ export function DomainPulsePanel(props: {
       ? freshPulse
       : polled.value;
 
+  const refreshButton = (
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      className="sm:hidden"
+      disabled={polled.refreshing}
+      onClick={polled.refresh}
+    >
+      {polled.refreshing ? <T>Refreshing…</T> : <T>Refresh</T>}
+    </Button>
+  );
+
   if (pulse === null) {
     return (
       <div className="flex flex-col gap-4" data-domain-pulse={props.domainId}>
         {polled.error ? <TrackerHubNotice error={polled.error} stale={false} /> : null}
+        <div>{refreshButton}</div>
         {polled.loading ? <Skeleton className="h-64 w-full" /> : null}
         {props.agentActions}
         {props.actions ? <div className="flex flex-wrap gap-2">{props.actions}</div> : null}
@@ -560,9 +559,9 @@ export function DomainPulsePanel(props: {
     pulse.target.threadId === props.threadId &&
     pulse.target.host === pulse.host;
   const canSendToConversation = props.onSendToConversation !== undefined && targetMatchesThisThread;
-  const domainHubUrl = `${(pulse.hubUrl || props.hubUrl).replace(/\/$/, "")}/?domain=${encodeURIComponent(props.domainId)}`;
+  const domainHubUrl = `${TRACKER_PUBLIC_URL}/?domain=${encodeURIComponent(props.domainId)}`;
 
-  const needsCount = digest.decisions.length + ericWaits.length;
+  const pulseCount = digest.decisions.length + ericWaits.length;
   const tier3Count = externalWaits.length + digest.watching.length + pulse.held.length;
   const tier4Count = digest.moved.length + acknowledgedWaits.length;
 
@@ -761,7 +760,10 @@ export function DomainPulsePanel(props: {
   };
 
   return (
-    <div className="flex min-w-0 flex-col gap-5" data-domain-pulse={props.domainId}>
+    <div
+      className="flex min-w-0 flex-col gap-3 [color-scheme:light] dark:[color-scheme:dark] [&_button]:max-sm:min-h-11 [&_button]:max-sm:min-w-11 [&_textarea]:max-sm:text-base"
+      data-domain-pulse={props.domainId}
+    >
       {polled.error ? <TrackerHubNotice error={polled.error} stale /> : null}
 
       <header className="flex min-w-0 flex-col gap-2">
@@ -774,37 +776,36 @@ export function DomainPulsePanel(props: {
                 style={{ backgroundColor: props.domainColour }}
               />
             ) : null}
-            <span className="font-mono text-muted-foreground text-xs uppercase tracking-wide">
+            <span className="font-mono text-muted-foreground text-sm uppercase tracking-wide">
               {props.domainLabel}
             </span>
           </div>
-          <a
-            href={domainHubUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex shrink-0 items-center gap-1 text-muted-foreground text-xs hover:text-foreground"
-          >
-            <T>Hub</T>
-            <ArrowUpRightIcon className="size-3" aria-hidden />
-          </a>
+          <div className="flex shrink-0 items-center gap-2">
+            {refreshButton}
+            <a
+              href={domainHubUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1 text-sm text-foreground underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring sm:min-h-8"
+            >
+              <T>Hub</T>
+              <ArrowUpRightIcon className="size-3" aria-hidden />
+            </a>
+          </div>
         </div>
 
-        <h2 className="font-serif text-lg leading-snug wrap-anywhere text-foreground">
-          {digest.title}
-        </h2>
-
         <div
-          className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs tabular-nums"
+          className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm tabular-nums"
           data-pulse-counts="true"
         >
           <span className="font-medium text-foreground">
             {gt("{count} active", { count: counts.active })}
           </span>
-          <span className="text-info-foreground">
+          <span className="text-foreground">
             {gt("{count} running", { count: counts.running })}
           </span>
           {counts.waitingOnEric > 0 ? (
-            <span className="text-warning-foreground">
+            <span className="text-foreground">
               {gt("{count} waiting", { count: counts.waitingOnEric })}
             </span>
           ) : null}
@@ -819,298 +820,316 @@ export function DomainPulsePanel(props: {
             </span>
           ) : null}
         </div>
-
-        <TrainAutoStartRow
-          value={pendingTrainAutoStart ?? pulse.trainAutoStart}
-          pending={pendingTrainAutoStart !== null}
-          canChange={canSetTrainAutoStart}
-          onChange={handleTrainAutoStart}
-        />
       </header>
 
-      <CollapsibleTier
-        tierId="needs-you"
-        title={gt("Needs You")}
-        count={needsCount}
-        countTone="warning"
-        defaultOpen
-      >
-        {needsCount === 0 ? (
-          <p className="text-muted-foreground text-sm">
-            <T>Nothing waiting on you.</T>
-          </p>
-        ) : (
-          <div className="flex min-w-0 flex-col gap-3">
-            {digest.decisions.length > 0 ? (
-              <ol className="flex min-w-0 flex-col gap-3">
-                {digest.decisions.map((decision, index) => (
-                  <li key={decision.key} className="list-none">
-                    <UnifiedDecisionCard
-                      cardKey={decision.key}
-                      badgeLabel={`D${index + 1}`}
-                      urgency={decision.urgency}
-                      project={
-                        <UnifiedProjectTitle
-                          environmentId={props.environmentId}
-                          title={decision.projectTitle}
-                          link={decision.link}
-                        />
-                      }
-                      title={decision.title}
-                      question={decision.question}
-                      cardKind={decision.kind}
-                      options={decision.options}
-                      hubUrl={decision.url}
-                      status="open"
-                      disabled={busyKey !== null || !canAnswerCard}
-                      pending={busyKey === decision.key}
-                      mode="immediate"
-                      onImmediateSubmit={(submission) => handleAnswerDecision(decision, submission)}
-                      compact
-                    />
-                  </li>
-                ))}
-              </ol>
-            ) : null}
-
-            {actionableEricWaits.length > 0 ? (
-              <ul className="flex min-w-0 flex-col gap-2">
-                {actionableEricWaits.map((wait) => (
-                  <PulseWaitRow
-                    key={waitReceiptKey(wait)}
-                    environmentId={props.environmentId}
-                    wait={wait}
-                    busy={busyKey !== null}
-                    canAck={canAckWait}
-                    canSendToConversation={canAckWait && targetMatchesThisThread}
-                    sentLabel={sentWaits[waitReceiptKey(wait)] ?? null}
-                    onAcknowledge={() => handleAckWait(wait, "acknowledge")}
-                    onSendWaitAction={(action, comment) =>
-                      handleSendWaitAction(wait, action, comment)
-                    }
-                  />
-                ))}
-              </ul>
-            ) : null}
-
-            {noticeEricWaits.length > 0 ? (
-              <ul className="flex min-w-0 flex-col gap-1.5 text-sm text-muted-foreground">
-                {keyedByText(noticeEricWaits, (wait) => wait.text).map(([key, wait]) => (
-                  <li key={key} className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
-                    {wait.projectTitle !== undefined ? (
-                      <UnifiedProjectTitle
-                        environmentId={props.environmentId}
-                        title={wait.projectTitle}
-                        link={wait.link}
-                      />
-                    ) : null}
-                    <span className="wrap-anywhere text-foreground">{wait.text}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-          </div>
-        )}
-      </CollapsibleTier>
-
-      <CollapsibleTier
-        tierId="active-projects"
-        title={gt("Active Projects")}
-        count={counts.active}
-        defaultOpen
-      >
-        {digest.activeProjects.length === 0 ? (
-          <p className="text-muted-foreground text-sm">
-            <T>No active projects in this domain.</T>
-          </p>
-        ) : (
-          <ul className="flex min-w-0 flex-col gap-2">
-            {digest.activeProjects.map((project) => (
-              <PulseActiveProjectRow
-                key={project.project}
-                environmentId={props.environmentId}
-                project={project}
-                canSendToConversation={canSendToConversation}
-                sentLabel={sentProjects[project.project] ?? null}
-                onSendProjectAction={(action, comment) =>
-                  handleSendProjectAction(project, action, comment)
-                }
-              />
-            ))}
-          </ul>
-        )}
-      </CollapsibleTier>
-
-      {tier3Count > 0 ? (
-        <CollapsibleTier
-          tierId="waiting-watching-held"
-          title={gt("Waiting, Watching & Held")}
-          count={tier3Count}
-          defaultOpen={false}
+      <Tabs.Root defaultValue="pulse" className="min-w-0">
+        <Tabs.List
+          aria-label={gt("Domain sections")}
+          className="sticky top-0 z-10 grid min-w-0 grid-cols-3 border-b border-border bg-background"
         >
-          <div className="flex min-w-0 flex-col gap-3">
-            {externalWaits.length > 0 ? (
-              <div className="flex flex-col gap-1.5">
-                <h4 className="font-mono text-muted-foreground text-xs uppercase tracking-wide">
-                  <T>Waiting on Others</T>
-                </h4>
-                <ul className="flex min-w-0 flex-col gap-1.5 text-xs">
-                  {keyedByText(externalWaits, (wait) => `${wait.project ?? ""}:${wait.text}`).map(
-                    ([key, wait]) => (
-                      <li
-                        key={key}
-                        className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-muted-foreground"
-                      >
-                        {wait.projectTitle !== undefined ? (
+          <Tabs.Tab value="pulse" className={PULSE_TAB_CLASS}>
+            <T>Pulse</T>
+            <span className="font-mono text-sm tabular-nums">{pulseCount}</span>
+          </Tabs.Tab>
+          <Tabs.Tab value="projects" className={PULSE_TAB_CLASS}>
+            <T>Projects</T>
+            <span className="font-mono text-sm tabular-nums">{counts.active}</span>
+          </Tabs.Tab>
+          <Tabs.Tab value="trains" className={PULSE_TAB_CLASS}>
+            <T>Trains</T>
+          </Tabs.Tab>
+        </Tabs.List>
+
+        <Tabs.Panel value="pulse" keepMounted className="min-w-0 pt-3">
+          {pulseCount === 0 ? (
+            <p className="text-muted-foreground text-sm">
+              <T>No decisions or waits for you.</T>
+            </p>
+          ) : (
+            <div className="flex min-w-0 flex-col gap-3">
+              {digest.decisions.length > 0 ? (
+                <ol className="flex min-w-0 flex-col gap-3">
+                  {digest.decisions.map((decision) => (
+                    <li key={decision.key} className="list-none">
+                      <UnifiedDecisionCard
+                        cardKey={decision.key}
+                        urgency={decision.urgency}
+                        project={
                           <UnifiedProjectTitle
                             environmentId={props.environmentId}
-                            title={wait.projectTitle}
-                            link={wait.link}
+                            title={decision.projectTitle}
+                            link={decision.link}
+                            hubProject={decision.project}
                           />
-                        ) : null}
-                        {wait.on ? (
-                          <span className="font-mono text-foreground">{wait.on}:</span>
-                        ) : null}
-                        <span className="wrap-anywhere text-foreground">{wait.text}</span>
-                        {wait.due !== undefined ? (
-                          <Badge variant={wait.severity === "red" ? "error" : "outline"} size="sm">
-                            {gt("Due {date}", { date: wait.due })}
-                          </Badge>
-                        ) : null}
-                      </li>
-                    ),
-                  )}
-                </ul>
-              </div>
-            ) : null}
+                        }
+                        title={decision.title}
+                        question={decision.question}
+                        cardKind={decision.kind}
+                        options={decision.options}
+                        hubUrl={`${TRACKER_PUBLIC_URL}/p/${encodeURIComponent(decision.project)}/decisions?card=${encodeURIComponent(decision.cardId)}`}
+                        status="open"
+                        showStatus={false}
+                        disabled={busyKey !== null || !canAnswerCard}
+                        pending={busyKey === decision.key}
+                        mode="immediate"
+                        onImmediateSubmit={(submission) =>
+                          handleAnswerDecision(decision, submission)
+                        }
+                        compact
+                      />
+                    </li>
+                  ))}
+                </ol>
+              ) : null}
 
-            {digest.watching.length > 0 ? (
-              <div className="flex flex-col gap-1.5">
-                <h4 className="font-mono text-muted-foreground text-xs uppercase tracking-wide">
-                  <T>Watching</T>
-                </h4>
-                <ul className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
-                  {keyedByText(digest.watching, (line) => line).map(([key, line]) => (
-                    <li key={key} className="wrap-anywhere">
-                      {line}
+              {actionableEricWaits.length > 0 ? (
+                <ul className="flex min-w-0 flex-col gap-2">
+                  {actionableEricWaits.map((wait) => (
+                    <PulseWaitRow
+                      key={waitReceiptKey(wait)}
+                      environmentId={props.environmentId}
+                      wait={wait}
+                      busy={busyKey !== null}
+                      canAck={canAckWait}
+                      canSendToConversation={canAckWait && targetMatchesThisThread}
+                      sentLabel={sentWaits[waitReceiptKey(wait)] ?? null}
+                      onAcknowledge={() => handleAckWait(wait, "acknowledge")}
+                      onSendWaitAction={(action, comment) =>
+                        handleSendWaitAction(wait, action, comment)
+                      }
+                    />
+                  ))}
+                </ul>
+              ) : null}
+
+              {noticeEricWaits.length > 0 ? (
+                <ul className="flex min-w-0 flex-col gap-1.5 text-sm text-muted-foreground">
+                  {keyedByText(noticeEricWaits, (wait) => wait.text).map(([key, wait]) => (
+                    <li key={key} className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+                      {wait.projectTitle !== undefined || wait.project !== undefined ? (
+                        <UnifiedProjectTitle
+                          environmentId={props.environmentId}
+                          title={wait.projectTitle ?? wait.project ?? ""}
+                          link={wait.link}
+                          hubProject={wait.project}
+                        />
+                      ) : null}
+                      <span className="wrap-anywhere text-foreground">{wait.text}</span>
                     </li>
                   ))}
                 </ul>
-              </div>
-            ) : null}
+              ) : null}
+            </div>
+          )}
+        </Tabs.Panel>
 
-            {pulse.held.length > 0 ? (
-              <div className="flex flex-col gap-1.5">
-                <h4 className="font-mono text-muted-foreground text-xs uppercase tracking-wide">
-                  <T>Held for Screening</T>
-                </h4>
-                <ul className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
-                  {pulse.held.map((entry) => (
-                    <li key={entry.askKey} className="wrap-anywhere">
-                      <T>
-                        <Var>{entry.project}</Var>: <Var>{entry.title}</Var>
-                      </T>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-          </div>
-        </CollapsibleTier>
-      ) : null}
+        <Tabs.Panel value="projects" keepMounted className="min-w-0 space-y-3 pt-3">
+          {digest.activeProjects.length === 0 ? (
+            <p className="text-muted-foreground text-sm">
+              <T>No active projects in this domain.</T>
+            </p>
+          ) : (
+            <ul className="flex min-w-0 flex-col gap-2">
+              {digest.activeProjects.map((project) => (
+                <PulseActiveProjectRow
+                  key={project.project}
+                  environmentId={props.environmentId}
+                  project={project}
+                  canSendToConversation={canSendToConversation}
+                  sentLabel={sentProjects[project.project] ?? null}
+                  onSendProjectAction={(action, comment) =>
+                    handleSendProjectAction(project, action, comment)
+                  }
+                />
+              ))}
+            </ul>
+          )}
 
-      {tier4Count > 0 ? (
-        <CollapsibleTier
-          tierId="recent-acknowledged"
-          title={gt("Recent Movement & Acknowledged")}
-          count={tier4Count}
-          defaultOpen={false}
-        >
-          <div className="flex min-w-0 flex-col gap-3">
-            {digest.moved.length > 0 ? (
-              <div className="flex flex-col gap-1.5">
-                <h4 className="font-mono text-muted-foreground text-xs uppercase tracking-wide">
-                  <T>Recent Movement</T>
-                </h4>
-                <ul className="flex min-w-0 flex-col gap-1.5 text-xs text-muted-foreground">
-                  {keyedByText(visibleMoved, (line) => line).map(([key, line]) => (
-                    <li key={key} className="wrap-anywhere leading-relaxed">
-                      {line}
-                    </li>
-                  ))}
-                </ul>
-                {hiddenMoved > 0 || (showAllMoved && digest.moved.length > MOVED_CAP) ? (
-                  <div>
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="ghost"
-                      onClick={() => setShowAllMoved((current) => !current)}
-                    >
-                      {showAllMoved
-                        ? gt("Show fewer")
-                        : gt("Show {count} more", { count: hiddenMoved })}
-                    </Button>
+          {tier3Count > 0 ? (
+            <CollapsibleTier
+              tierId="waiting-watching-held"
+              title={gt("Waiting, Watching & Held")}
+              count={tier3Count}
+            >
+              <div className="flex min-w-0 flex-col gap-3">
+                {externalWaits.length > 0 ? (
+                  <div className="flex flex-col gap-1.5">
+                    <h4 className="font-mono text-muted-foreground text-sm uppercase tracking-wide">
+                      <T>Waiting on Others</T>
+                    </h4>
+                    <ul className="flex min-w-0 flex-col gap-1.5 text-xs">
+                      {keyedByText(
+                        externalWaits,
+                        (wait) => `${wait.project ?? ""}:${wait.text}`,
+                      ).map(([key, wait]) => (
+                        <li
+                          key={key}
+                          className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-muted-foreground"
+                        >
+                          {wait.projectTitle !== undefined || wait.project !== undefined ? (
+                            <UnifiedProjectTitle
+                              environmentId={props.environmentId}
+                              title={wait.projectTitle ?? wait.project ?? ""}
+                              link={wait.link}
+                              hubProject={wait.project}
+                            />
+                          ) : null}
+                          {wait.on ? (
+                            <span className="font-mono text-foreground">{wait.on}:</span>
+                          ) : null}
+                          <span className="wrap-anywhere text-foreground">{wait.text}</span>
+                          {wait.due !== undefined ? (
+                            <Badge
+                              variant={wait.severity === "red" ? "error" : "outline"}
+                              size="sm"
+                            >
+                              {gt("Due {date}", { date: wait.due })}
+                            </Badge>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+
+                {digest.watching.length > 0 ? (
+                  <div className="flex flex-col gap-1.5">
+                    <h4 className="font-mono text-muted-foreground text-sm uppercase tracking-wide">
+                      <T>Watching</T>
+                    </h4>
+                    <ul className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+                      {keyedByText(digest.watching, (line) => line).map(([key, line]) => (
+                        <li key={key} className="wrap-anywhere">
+                          {line}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+
+                {pulse.held.length > 0 ? (
+                  <div className="flex flex-col gap-1.5">
+                    <h4 className="font-mono text-muted-foreground text-sm uppercase tracking-wide">
+                      <T>Held for Screening</T>
+                    </h4>
+                    <ul className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+                      {pulse.held.map((entry) => (
+                        <li key={entry.askKey} className="wrap-anywhere">
+                          <T>
+                            <Var>{entry.project}</Var>: <Var>{entry.title}</Var>
+                          </T>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
                 ) : null}
               </div>
-            ) : null}
+            </CollapsibleTier>
+          ) : null}
 
-            {acknowledgedWaits.length > 0 ? (
-              <div className="flex flex-col gap-1.5" data-section="acknowledged-waits">
-                <h4 className="font-mono text-muted-foreground text-xs uppercase tracking-wide">
-                  <T>Acknowledged Waits</T>
-                </h4>
-                <ul className="flex min-w-0 flex-col gap-1.5 text-sm">
-                  {keyedByText(acknowledgedWaits, (wait) => wait.key ?? wait.text).map(
-                    ([rowKey, wait]) => {
-                      const actionable = isActionablePulseWait(wait);
-                      const untilLabel =
-                        wait.acknowledgedUntil !== undefined
-                          ? formatMonthDayTime(wait.acknowledgedUntil) || wait.acknowledgedUntil
-                          : null;
-                      return (
-                        <li
-                          key={rowKey}
-                          data-acknowledged-wait-key={wait.key}
-                          className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border/40 px-2.5 py-1.5"
-                        >
-                          <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-xs">
-                            {wait.projectTitle !== undefined ? (
-                              <UnifiedProjectTitle
-                                environmentId={props.environmentId}
-                                title={wait.projectTitle}
-                                link={wait.link}
-                              />
-                            ) : null}
-                            <span className="wrap-anywhere text-foreground">{wait.text}</span>
-                            {untilLabel !== null ? (
-                              <span className="text-muted-foreground">
-                                {gt("Until {when}", { when: untilLabel })}
-                              </span>
-                            ) : null}
-                          </div>
-                          {actionable ? (
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant="outline"
-                              disabled={busyKey !== null || !canAckWait}
-                              onClick={() => void handleAckWait(wait, "unacknowledge")}
-                            >
-                              <T>Unacknowledge</T>
-                            </Button>
-                          ) : null}
+          {tier4Count > 0 ? (
+            <CollapsibleTier
+              tierId="recent-acknowledged"
+              title={gt("Recent Movement & Acknowledged")}
+              count={tier4Count}
+            >
+              <div className="flex min-w-0 flex-col gap-3">
+                {digest.moved.length > 0 ? (
+                  <div className="flex flex-col gap-1.5">
+                    <h4 className="font-mono text-muted-foreground text-sm uppercase tracking-wide">
+                      <T>Recent Movement</T>
+                    </h4>
+                    <ul className="flex min-w-0 flex-col gap-1.5 text-xs text-muted-foreground">
+                      {keyedByText(visibleMoved, (line) => line).map(([key, line]) => (
+                        <li key={key} className="wrap-anywhere leading-relaxed">
+                          {line}
                         </li>
-                      );
-                    },
-                  )}
-                </ul>
+                      ))}
+                    </ul>
+                    {hiddenMoved > 0 || (showAllMoved && digest.moved.length > MOVED_CAP) ? (
+                      <div>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => setShowAllMoved((current) => !current)}
+                        >
+                          {showAllMoved
+                            ? gt("Show fewer")
+                            : gt("Show {count} more", { count: hiddenMoved })}
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {acknowledgedWaits.length > 0 ? (
+                  <div className="flex flex-col gap-1.5" data-section="acknowledged-waits">
+                    <h4 className="font-mono text-muted-foreground text-sm uppercase tracking-wide">
+                      <T>Acknowledged Waits</T>
+                    </h4>
+                    <ul className="flex min-w-0 flex-col gap-1.5 text-sm">
+                      {keyedByText(acknowledgedWaits, (wait) => wait.key ?? wait.text).map(
+                        ([rowKey, wait]) => {
+                          const actionable = isActionablePulseWait(wait);
+                          const untilLabel =
+                            wait.acknowledgedUntil !== undefined
+                              ? formatMonthDayTime(wait.acknowledgedUntil) || wait.acknowledgedUntil
+                              : null;
+                          return (
+                            <li
+                              key={rowKey}
+                              data-acknowledged-wait-key={wait.key}
+                              className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border/40 px-2.5 py-1.5"
+                            >
+                              <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-xs">
+                                {wait.projectTitle !== undefined || wait.project !== undefined ? (
+                                  <UnifiedProjectTitle
+                                    environmentId={props.environmentId}
+                                    title={wait.projectTitle ?? wait.project ?? ""}
+                                    link={wait.link}
+                                    hubProject={wait.project}
+                                  />
+                                ) : null}
+                                <span className="wrap-anywhere text-foreground">{wait.text}</span>
+                                {untilLabel !== null ? (
+                                  <span className="text-muted-foreground">
+                                    {gt("Until {when}", { when: untilLabel })}
+                                  </span>
+                                ) : null}
+                              </div>
+                              {actionable ? (
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="outline"
+                                  disabled={busyKey !== null || !canAckWait}
+                                  onClick={() => void handleAckWait(wait, "unacknowledge")}
+                                >
+                                  <T>Unacknowledge</T>
+                                </Button>
+                              ) : null}
+                            </li>
+                          );
+                        },
+                      )}
+                    </ul>
+                  </div>
+                ) : null}
               </div>
-            ) : null}
-          </div>
-        </CollapsibleTier>
-      ) : null}
+            </CollapsibleTier>
+          ) : null}
+        </Tabs.Panel>
+
+        <Tabs.Panel value="trains" keepMounted className="min-w-0 pt-3">
+          <TrainAutoStartRow
+            value={pendingTrainAutoStart ?? pulse.trainAutoStart}
+            pending={pendingTrainAutoStart !== null}
+            canChange={canSetTrainAutoStart}
+            onChange={handleTrainAutoStart}
+          />
+        </Tabs.Panel>
+      </Tabs.Root>
 
       {props.agentActions}
 
@@ -1142,7 +1161,7 @@ function TrainAutoStartRow(props: {
         : gt("Off for every domain: only Run train starts a train.");
   return (
     <div
-      className="flex min-w-0 items-center justify-between gap-3 border-border border-t pt-2"
+      className="flex min-w-0 items-center justify-between gap-3 "
       data-train-auto-start={supported ? String(props.value) : "unsupported"}
     >
       <div className="flex min-w-0 flex-col">

@@ -18,7 +18,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
-import { decisionCards, doneDecidingText } from "./tracker.logic";
+import { decisionCards, doneDecidingText, TRACKER_PUBLIC_URL } from "./tracker.logic";
 import { UnifiedDecisionCard, type UnifiedImmediateSubmission } from "./UnifiedDecisionCard";
 
 /** One card, answered here through the shared decision-card renderer. Bulk/review cards link to the hub. */
@@ -86,7 +86,7 @@ function ProjectDecisionCard(props: {
         recommended: option.recommended,
         tone: option.tone,
       }))}
-      hubUrl={`${props.work.hubUrl}/p/${encodeURIComponent(props.work.id)}/decisions?card=${encodeURIComponent(card.id)}`}
+      hubUrl={`${TRACKER_PUBLIC_URL}/p/${encodeURIComponent(props.work.id)}/decisions?card=${encodeURIComponent(card.id)}`}
       hubNotice={gt("This card has its own review form, which only the hub draws.")}
       status={card.status}
       selectedLabel={card.selectedLabel}

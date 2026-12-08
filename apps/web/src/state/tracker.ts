@@ -1,8 +1,7 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   ThreadId,
   type EnvironmentId,
-  type TrackerDomainPulse,
   type TrackerPortfolio,
   type TrackerThreadRecord,
   type TrackerWorkDetail,
@@ -246,17 +245,13 @@ export function useTrackerWork(
   );
 }
 
-export function useTrackerDomainPulse(
-  environmentId: EnvironmentId | null,
-  domain: string | null,
-): TrackerRead<TrackerDomainPulse> {
+export function useTrackerDomainPulse(environmentId: EnvironmentId | null, domain: string | null) {
   const resolve = useMessages();
-  return toRead(
-    useAtomValue(
-      environmentId === null || domain === null
-        ? EMPTY_READ
-        : serverEnvironment.trackerDomainPulse({ environmentId, input: { domain } }),
-    ),
-    resolve,
-  );
+  const atom =
+    environmentId === null || domain === null
+      ? EMPTY_READ
+      : serverEnvironment.trackerDomainPulse({ environmentId, input: { domain } });
+  const result = useAtomValue(atom);
+  const refresh = useAtomRefresh(atom);
+  return { ...toRead(result, resolve), refresh, refreshing: result.waiting };
 }

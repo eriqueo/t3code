@@ -48,6 +48,7 @@ export interface UnifiedDecisionCardProps {
   readonly recommend?: string | undefined;
   readonly cardKind: "choice" | "question" | "hub" | "legacy-decision";
   readonly options?: ReadonlyArray<UnifiedDecisionOption> | undefined;
+  readonly showStatus?: boolean;
   readonly hubUrl?: string | undefined;
   readonly hubNotice?: string | undefined;
   readonly status: string;
@@ -152,7 +153,7 @@ export function UnifiedDecisionCard(props: UnifiedDecisionCardProps) {
     <article
       className={
         props.compact
-          ? "flex min-w-0 flex-col gap-2.5 rounded-lg border border-border/60 bg-card p-3"
+          ? "flex min-w-0 flex-col gap-2.5 border-t border-border bg-card p-3"
           : "flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-4"
       }
       data-tracker-card={props.cardKey}
@@ -172,7 +173,7 @@ export function UnifiedDecisionCard(props: UnifiedDecisionCardProps) {
           </Badge>
         ) : null}
         {props.project ? <span className="text-muted-foreground">{props.project}</span> : null}
-        {!isStaged ? (
+        {!isStaged && props.showStatus !== false ? (
           <span className={decided ? "text-success-foreground" : "text-warning-foreground"}>
             {cardStatusLabel({ status: props.status }, resolve)}
             {props.selectedLabel ? ` · ${props.selectedLabel}` : ""}

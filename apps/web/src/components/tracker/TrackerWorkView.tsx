@@ -49,6 +49,7 @@ import {
   loopStageLabel,
   phaseStatusLabel,
   progressFraction,
+  TRACKER_PUBLIC_URL,
   trackerDocUrl,
   trackerSummary,
   resumableThreadId,
@@ -463,7 +464,7 @@ export function TrackerWorkView(props: {
   const { open: openCards, decided: decidedCards } = decisionCards(work.cards);
   // Decisions are answered on the full Tracker page inside T3, not in a browser.
   const openDecisions = () => void navigate({ to: "/tracker", search: { work: work.id } });
-  const hubPage = `${work.hubUrl}/p/${encodeURIComponent(work.id)}`;
+  const hubPage = `${TRACKER_PUBLIC_URL}/p/${encodeURIComponent(work.id)}`;
 
   return (
     <div className="flex flex-col gap-5">
@@ -544,7 +545,7 @@ export function TrackerWorkView(props: {
                 variant="outline"
                 render={
                   <a
-                    href={trackerDocUrl(work.hubUrl, work.id, doc.path)}
+                    href={trackerDocUrl(TRACKER_PUBLIC_URL, work.id, doc.path)}
                     target="_blank"
                     rel="noreferrer"
                   />

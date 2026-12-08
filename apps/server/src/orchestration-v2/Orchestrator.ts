@@ -11647,6 +11647,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Thread ${command.threadId} is deleted.`,
         });
       }
+      // The live Tracker sidebar reads domain pulses from the hub. Accept relay
+      // deliveries so the hub can advance its cursor without rewriting chat history.
+      if (command.digest.groupKey.startsWith("domain-pulse:")) return;
       const now = yield* DateTime.now;
       const decided = decideDecisionDigestUpsert({ command, currentCards: cards, now });
       if (decided === null) return;

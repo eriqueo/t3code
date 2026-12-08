@@ -1,5 +1,7 @@
 import { EnvironmentId, type TrackerDomainPulse } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
+
+import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
@@ -7,6 +9,7 @@ import { DomainPulsePanel } from "./DomainPulsePanel";
 
 const state = vi.hoisted(() => ({
   pulse: null as TrackerDomainPulse | null,
+  error: null as string | null,
   ownerWorkId: "infra-orchestrator" as string | null,
   commands: [] as Array<unknown>,
   sentMessages: [] as Array<string>,
@@ -16,31 +19,30 @@ const state = vi.hoisted(() => ({
   trainCmd: { tag: "train" },
 }));
 
-vi.mock("./UnifiedProjectTitle", () => ({
-  UnifiedProjectTitle: (props: { readonly title: string }) => <span>{props.title}</span>,
-}));
-
-vi.mock("./TrackerPanel", () => ({
-  TrackerHubNotice: (props: { readonly error: string }) => <div role="alert">{props.error}</div>,
-}));
-
 vi.mock("~/state/tracker", () => ({
   useTrackerDomainPulse: () => ({
     value: state.pulse,
-    error: null,
+    error: state.error,
     loading: state.pulse === null,
+    refresh: vi.fn(),
+    refreshing: false,
   }),
   errorText: String,
 }));
 
-vi.mock("~/state/server", () => ({
-  serverEnvironment: {
-    trackerAnswerDomainCard: { ...state.answerCmd, permissionAtom: () => null },
-    trackerAckDomainWait: { ...state.ackCmd, permissionAtom: () => null },
-    trackerThreadOwner: state.ownerCmd,
-    trackerSetTrainAutoStart: { ...state.trainCmd, permissionAtom: () => null },
-  },
-}));
+vi.mock("~/state/server", async (original) => {
+  const server = await original<typeof import("~/state/server")>();
+  return {
+    ...server,
+    serverEnvironment: {
+      ...server.serverEnvironment,
+      trackerAnswerDomainCard: { ...state.answerCmd, permissionAtom: () => null },
+      trackerAckDomainWait: { ...state.ackCmd, permissionAtom: () => null },
+      trackerThreadOwner: state.ownerCmd,
+      trackerSetTrainAutoStart: { ...state.trainCmd, permissionAtom: () => null },
+    },
+  };
+});
 
 vi.mock("~/state/use-atom-command", () => ({
   useAtomCommand: (cmd: unknown) => async (payload: unknown) => {
@@ -167,7 +169,7 @@ const samplePulse = (): TrackerDomainPulse => ({
   },
 });
 
-it("renders four collapsible tiers with live counts and answers decisions in place including free-text overrides", async () => {
+it("navigates Pulse, Projects and Trains with live counts and answers decisions in place including free-text overrides", async () => {
   state.pulse = samplePulse();
   state.commands = [];
   state.sentMessages = [];
@@ -178,8 +180,7 @@ it("renders four collapsible tiers with live counts and answers decisions in pla
       threadId="t-orch"
       domainId="infra"
       domainLabel="Infra"
-      domainColour="#3b82f6"
-      hubUrl="http://hwc-work:8765"
+      domainColour={null}
       onSendToConversation={async (text) => {
         state.sentMessages.push(text);
       }}
@@ -192,13 +193,26 @@ it("renders four collapsible tiers with live counts and answers decisions in pla
   await expect.element(screen.getByText("2 waiting")).toBeVisible();
   await expect.element(screen.getByText("1 blocked")).toBeVisible();
 
-  // Tier 1 (Needs You) and Tier 2 (Active Projects) start expanded; Tiers 3 & 4 start collapsed.
+  const pulseTab = screen.getByRole("tab", { name: /^Pulse/ });
+  const projectsTab = screen.getByRole("tab", { name: /^Projects/ });
+  await expect.element(pulseTab).toHaveAttribute("aria-selected", "true");
+  expect(pulseTab.element().textContent).toBe("Pulse2");
+  expect(projectsTab.element().textContent).toBe("Projects14");
   await expect.element(screen.getByText("Choose rollout targets")).toBeVisible();
+  await expect.element(screen.getByText("Waiting for host choice")).not.toBeVisible();
+  await expect
+    .element(screen.getByRole("link", { name: "Hub" }))
+    .toHaveAttribute("href", "https://projects.hwc.iheartwoodcraft.com/?domain=infra");
+
+  await projectsTab.click();
   await expect.element(screen.getByText("Waiting for host choice")).toBeVisible();
+  await expect
+    .element(screen.getByRole("link", { name: "Alpha", exact: true }))
+    .toHaveAttribute("href", "https://projects.hwc.iheartwoodcraft.com/p/alpha");
+  await expect.element(screen.getByText("Choose rollout targets")).not.toBeVisible();
   await expect.element(screen.getByText("External vendor reply")).not.toBeInTheDocument();
   await expect.element(screen.getByText("Alpha completed phase P1")).not.toBeInTheDocument();
 
-  // Expanding Tier 3 and Tier 4 reveals external waits, watches, held asks, movement, and shelf.
   await screen.getByRole("button", { name: /Waiting, Watching & Held/ }).click();
   await expect.element(screen.getByText("External vendor reply")).toBeVisible();
   await expect.element(screen.getByText("PR #42 checks")).toBeVisible();
@@ -208,6 +222,7 @@ it("renders four collapsible tiers with live counts and answers decisions in pla
   await expect.element(screen.getByText("Alpha completed phase P1")).toBeVisible();
   await expect.element(screen.getByText("Shelved wait")).toBeVisible();
 
+  await pulseTab.click();
   // Typing a free-text override on a choice card submits via trackerAnswerDomainCard without an option.
   await screen.getByRole("textbox", { name: "Comment on Choose rollout targets" }).fill("all");
   await screen.getByRole("button", { name: "Send Custom Answer" }).click();
@@ -261,6 +276,7 @@ it("renders four collapsible tiers with live counts and answers decisions in pla
   expect(state.sentMessages).toHaveLength(0);
 
   // Sending a project Steer shows a receipt while keeping controls available for follow-up actions.
+  await projectsTab.click();
   state.ownerWorkId = "infra-orchestrator";
   await screen.getByRole("button", { name: "Actions for Alpha" }).click();
   await screen.getByRole("button", { name: "Steer" }).click();
@@ -290,7 +306,6 @@ it("hides conversation-sending controls when browsing an unlinked or moved orche
       domainId="infra"
       domainLabel="Infra"
       domainColour={null}
-      hubUrl="http://hwc-work:8765"
       onSendToConversation={async (text) => {
         state.sentMessages.push(text);
       }}
@@ -306,7 +321,7 @@ it("hides conversation-sending controls when browsing an unlinked or moved orche
     .not.toBeInTheDocument();
 });
 
-it("switches automatic trains for every domain from the sidebar header", async () => {
+it("switches automatic trains for every domain from the Trains tab", async () => {
   state.pulse = { ...samplePulse(), trainAutoStart: true };
   state.commands = [];
 
@@ -317,11 +332,11 @@ it("switches automatic trains for every domain from the sidebar header", async (
       domainId="infra"
       domainLabel="Infra"
       domainColour={null}
-      hubUrl="http://hwc-work:8765"
       onSendToConversation={undefined}
     />,
   );
 
+  await screen.getByRole("tab", { name: "Trains" }).click();
   const toggle = screen.getByRole("switch", { name: "Auto-run trains" });
   await expect.element(toggle).toBeChecked();
   await expect.element(toggle).toBeEnabled();
@@ -350,15 +365,63 @@ it("disables the automatic trains switch on a hub that predates it", async () =>
       domainId="infra"
       domainLabel="Infra"
       domainColour={null}
-      hubUrl="http://hwc-work:8765"
       onSendToConversation={undefined}
     />,
   );
 
+  await screen.getByRole("tab", { name: "Trains" }).click();
   const toggle = screen.getByRole("switch", { name: "Auto-run trains" });
   await expect.element(toggle).toBeDisabled();
   await expect
     .element(screen.getByText("This tracker hub has no switch yet. Update the hub to use it."))
     .toBeVisible();
   expect(state.commands).toEqual([]);
+});
+
+it("keeps Pulse readable at desktop sidebar and phone widths in dark mode", async () => {
+  const original = { width: window.innerWidth, height: window.innerHeight };
+  const wasDark = document.documentElement.classList.contains("dark");
+  onTestFinished(async () => {
+    state.error = null;
+    document.documentElement.classList.toggle("dark", wasDark);
+    await page.viewport(original.width, original.height);
+  });
+  document.documentElement.classList.add("dark");
+  state.pulse = samplePulse();
+  state.error = "Connection timed out";
+  await using screen = await render(
+    <div className="mx-auto w-full max-w-sm bg-background p-3 text-foreground">
+      <DomainPulsePanel
+        environmentId={environmentId}
+        threadId="t-orch"
+        domainId="infra"
+        domainLabel="Infra"
+        domainColour={null}
+        onSendToConversation={undefined}
+      />
+    </div>,
+  );
+
+  for (const width of [1360, 390]) {
+    await page.viewport(width, 900);
+    const sidebar = screen.container.querySelector<HTMLElement>("[data-domain-pulse]")!;
+    expect(sidebar.scrollWidth).toBeLessThanOrEqual(sidebar.clientWidth);
+    const notice = screen.getByRole("alert");
+    await expect.element(notice).toBeVisible();
+    const surface = getComputedStyle(sidebar.parentElement!);
+    expect(getComputedStyle(notice.element()).backgroundColor).toBe(surface.backgroundColor);
+    const description = notice.element().querySelector("[data-slot=alert-description]")!;
+    expect(getComputedStyle(description).color).toBe(surface.color);
+    await expect.element(screen.getByRole("tab", { name: /^Pulse/ })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Acknowledge" })).toBeVisible();
+    if (width === 390) {
+      await expect
+        .element(screen.getByRole("button", { name: "Refresh", exact: true }))
+        .toBeVisible();
+      expect(
+        screen.getByRole("button", { name: "Acknowledge" }).element().getBoundingClientRect()
+          .height,
+      ).toBeGreaterThanOrEqual(44);
+    }
+  }
 });

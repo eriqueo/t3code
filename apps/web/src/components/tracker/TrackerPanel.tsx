@@ -40,7 +40,7 @@ import { TrackerStatusText, TrackerWorkView } from "./TrackerWorkView";
 
 export function TrackerHubNotice(props: { error: string; stale: boolean }) {
   return (
-    <Alert variant="warning">
+    <Alert variant="notice">
       <AlertTitle>
         {props.stale ? (
           <T>Showing the last answer from the tracker hub</T>
@@ -48,7 +48,7 @@ export function TrackerHubNotice(props: { error: string; stale: boolean }) {
           <T>Tracker hub not reachable</T>
         )}
       </AlertTitle>
-      <AlertDescription>
+      <AlertDescription className="wrap-anywhere">
         <T>
           <Var>{props.error}</Var> This view retries by itself.
         </T>
@@ -455,7 +455,6 @@ export function TrackerPanel(props: {
                 domainId={orchestratedDomain.id}
                 domainLabel={orchestratedDomain.label}
                 domainColour={orchestratedDomain.colour}
-                hubUrl={work.value.hubUrl}
                 onSendToConversation={
                   props.onSendToConversation !== undefined &&
                   trackerActionRefusal(work.value, threadRef.threadId, resolve) === null

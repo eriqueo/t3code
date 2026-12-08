@@ -9,6 +9,7 @@ import * as NodeFS from "node:fs";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  EventId,
   OrchestrationV2Command,
   type OrchestrationV2TurnItem,
   ProjectId,
@@ -16,6 +17,7 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -25,6 +27,8 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as TrackerHub from "../tracker/TrackerHub.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { decideDecisionDigestUpsert } from "./DecisionDigestDecider.ts";
+import { EventSinkV2 } from "./EventSink.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -75,7 +79,7 @@ const layerTest = Layer.mergeAll(
 );
 const decodeCommand = Schema.decodeUnknownSync(OrchestrationV2Command);
 
-it.effect("sends the real digest's answers to Tracker without a chat message or run", () =>
+it.effect("acknowledges live domain pulses and submits answers from historical cards", () =>
   Effect.gen(function* () {
     const digestBytes = NodeFS.readFileSync(new URL("decision-digest.json", goldens));
     const envelope = JSON.parse(digestBytes.toString("utf8"));
@@ -106,9 +110,37 @@ it.effect("sends the real digest's answers to Tracker without a chat message or 
       createdAt: envelope.digest.generatedAt,
       digest: envelope.digest,
     });
-    yield* orchestrator.dispatch(upsert);
-
+    if (upsert.type !== "thread.decisionDigest.upsert") {
+      return yield* Effect.die("Expected a digest upsert");
+    }
     const projections = yield* ProjectionStore.ProjectionStoreV2;
+    yield* orchestrator.dispatch(upsert);
+    assert.lengthOf((yield* projections.getThreadProjection(threadId)).turnItems, 0);
+
+    // Replay a card written by an older T3 version using the same Tracker payload.
+    const now = yield* DateTime.now;
+    const { card: historical } = decideDecisionDigestUpsert({
+      command: upsert,
+      currentCards: [],
+      now,
+    })!;
+    const sink = yield* EventSinkV2;
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("historical-digest"),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: now,
+          payload: historical,
+        },
+      ],
+    });
+    yield* orchestrator.dispatch({
+      ...upsert,
+      commandId: CommandId.make("next-pulse"),
+      digest: { ...upsert.digest, generation: upsert.digest.generation + 1 },
+    });
     const card = (yield* projections.getThreadProjection(threadId)).turnItems.find(
       (item): item is Extract<OrchestrationV2TurnItem, { type: "decision_digest" }> =>
         item.type === "decision_digest",

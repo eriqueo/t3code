@@ -22,6 +22,8 @@ const alertVariants = cva("relative rounded-xl border px-3.5 py-3 text-card-fore
         "border-error/32 bg-error-surface text-error-foreground [&_[data-slot=alert-description]]:text-error-foreground/80 [&_svg]:text-error",
       info: "border-info/32 bg-info/4 [&_svg]:text-info",
       success: "border-success/32 bg-success/4 [&_svg]:text-success",
+      notice:
+        "rounded-none border-border border-s-3 border-s-warning bg-background text-foreground [&_[data-slot=alert-description]]:text-foreground",
       warning:
         "border-warning/32 bg-warning-surface text-warning-foreground [&_[data-slot=alert-description]]:text-warning-foreground/80 [&_svg]:text-warning",
     },
