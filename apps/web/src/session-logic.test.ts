@@ -2136,9 +2136,9 @@ describe("tracker digest and automated sweep suppression", () => {
     ...overrides,
   });
 
-  it("drops superseded digests and empty ambient digests while retaining shelf-only digests across incremental updates", () => {
-    const current = baseRow(digestItem("d1"), 0);
-    const ambient = baseRow(
+  it("drops superseded digests and empty or shelf-only ambient digests while retaining actionable digests across incremental updates", () => {
+    const openDecision = baseRow(digestItem("d1"), 0);
+    const emptyAmbient = baseRow(
       digestItem("d2", {
         digest: {
           ...digestItem("d2").digest,
@@ -2160,12 +2160,22 @@ describe("tracker digest and automated sweep suppression", () => {
       }),
       2,
     );
+    const unacknowledgedWait = baseRow(
+      digestItem("d4", {
+        digest: {
+          ...digestItem("d4").digest,
+          decisions: [],
+          waits: [{ text: "Review the deck", key: "wait:alpha/p2", project: "alpha", on: "eric" }],
+        },
+      }),
+      3,
+    );
 
     const first = deriveTimelineEntriesFromVisibleTurnItemsWithState({
       optimisticMessages: [],
-      visibleTurnItems: [current, ambient, shelfOnly],
+      visibleTurnItems: [openDecision, emptyAmbient, shelfOnly, unacknowledgedWait],
     });
-    expect(first.entries.map((entry) => entry.id)).toEqual(["d1", "d3"]);
+    expect(first.entries.map((entry) => entry.id)).toEqual(["d1", "d4"]);
 
     // Transition d1 from current -> superseded: incremental rebuild must remove the tombstone.
     const superseded = baseRow(
@@ -2174,11 +2184,11 @@ describe("tracker digest and automated sweep suppression", () => {
     );
     const secondInput = {
       optimisticMessages: [],
-      visibleTurnItems: [superseded, ambient, shelfOnly],
+      visibleTurnItems: [superseded, emptyAmbient, shelfOnly, unacknowledgedWait],
     };
     const second = deriveTimelineEntriesFromVisibleTurnItemsWithState(secondInput, first);
     expect(second.entries).toEqual(deriveTimelineEntriesFromVisibleTurnItems(secondInput));
-    expect(second.entries.map((entry) => entry.id)).toEqual(["d3"]);
+    expect(second.entries.map((entry) => entry.id)).toEqual(["d4"]);
   });
 
   it("suppresses automated Sweep wakes and routine quiet runs, and reopens cached prefix on approval or failure", () => {
