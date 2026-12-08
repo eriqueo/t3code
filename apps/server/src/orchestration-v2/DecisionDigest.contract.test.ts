@@ -34,6 +34,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 
 const goldens = new URL("./contracts/tracker/", import.meta.url);
 const instanceId = ProviderInstanceId.make("codex");
@@ -47,6 +48,7 @@ const adapter = {
 const layerDatabase = SqlitePersistence.layerMemory;
 const requests: Array<{ method: string; path: string; body: unknown }> = [];
 const hubUrl = "http://tracker.test";
+let refuseBatch = false;
 const trackerHubLayer = TrackerHub.layerWithHubUrl(hubUrl).pipe(
   Layer.provide(
     Layer.succeed(
@@ -54,6 +56,17 @@ const trackerHubLayer = TrackerHub.layerWithHubUrl(hubUrl).pipe(
       HttpClient.make((request) => {
         if (request.body._tag !== "Uint8Array") return Effect.die("Expected JSON body");
         const body = JSON.parse(new TextDecoder().decode(request.body.body));
+        if (refuseBatch) {
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json(
+                { code: "unauthorized", reason: "valid Eric caller key required" },
+                { status: 401 },
+              ),
+            ),
+          );
+        }
         requests.push({ method: request.method, path: request.url.slice(hubUrl.length), body });
         return Effect.succeed(
           HttpClientResponse.fromWeb(
@@ -149,21 +162,35 @@ it.effect("acknowledges live domain pulses and submits answers from historical c
     assert.equal(card!.digest.generation, envelope.digest.generation);
     assert.equal(card!.digest.decisions.length, envelope.digest.decisions.length);
 
-    yield* orchestrator.dispatch(
-      decodeCommand({
-        type: "thread.decisionDigest.submit",
-        commandId: "contract-submit",
-        threadId: envelope.threadId,
-        itemId: card!.id,
-        answers: [
-          { key: "alpha/choose", optionId: "ship", comment: "Go." },
-          { key: "alpha/plain", optionId: "approved" },
-          { key: "alpha/name", comment: "Quill" },
-        ],
-        waitActions: [],
-        projectActions: [],
-      }),
+    const submission = {
+      type: "thread.decisionDigest.submit",
+      commandId: "contract-submit",
+      threadId: envelope.threadId,
+      itemId: card!.id,
+      answers: [
+        { key: "alpha/choose", optionId: "ship", comment: "Go." },
+        { key: "alpha/plain", optionId: "approved" },
+        { key: "alpha/name", comment: "Quill" },
+      ],
+      waitActions: [],
+      projectActions: [],
+    };
+    refuseBatch = true;
+    const refusal = yield* orchestrator
+      .dispatch(decodeCommand({ ...submission, commandId: "contract-refused" }))
+      .pipe(
+        Effect.flip,
+        Effect.ensuring(
+          Effect.sync(() => {
+            refuseBatch = false;
+          }),
+        ),
+      );
+    assert.include(
+      userFacingDispatchErrorMessage(refusal),
+      "HTTP 401: valid Eric caller key required",
     );
+    yield* orchestrator.dispatch(decodeCommand(submission));
     const projection = yield* projections.getThreadProjection(threadId);
     assert.lengthOf(projection.messages, 0);
     assert.lengthOf(projection.runs, 0);

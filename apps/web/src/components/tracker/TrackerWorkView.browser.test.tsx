@@ -1,5 +1,5 @@
 import { EnvironmentId, type TrackerWorkDetail } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
@@ -8,6 +8,14 @@ import { TrackerWorkView } from "./TrackerWorkView";
 vi.mock("~/state/entities", () => ({ useThreadShell: () => null }));
 const confirmDialog = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("~/confirmDialog", () => ({ requestConfirmDialog: confirmDialog }));
+const proxyOrigin = vi.hoisted(() => ({ protocol: "http:" }));
+vi.mock("./trackerEricProxy", async (original) => {
+  const { withTrackerEricProxy } = await original<typeof import("./trackerEricProxy")>();
+  return {
+    withTrackerEricProxy: (operation: Parameters<typeof withTrackerEricProxy>[0]) =>
+      withTrackerEricProxy(operation, proxyOrigin.protocol),
+  };
+});
 const command = vi.hoisted(() => vi.fn(async () => ({ _tag: "Success", value: null })));
 const startAgent = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("./useTrackerAgentStart", () => ({
@@ -424,4 +432,64 @@ it("submits a free-text custom answer on an option card without selecting an opt
       comment: "all",
     },
   });
+});
+
+it("answers a project decision over the HTTPS proxy and refreshes the work", async () => {
+  command.mockClear();
+  proxyOrigin.protocol = "https:";
+  const originalFetch = window.fetch;
+  const rawCard = {
+    id: "rollout",
+    title: "Ship rollout",
+    ask: "Ship now?",
+    status: "open",
+    phase: "",
+    kind: "decision",
+    answerable: true,
+    comments: [],
+    context: "",
+    plan: "",
+    risk: "",
+    recommend: "",
+    decidedAt: null,
+  };
+  const posted = vi.fn();
+  window.fetch = async (url, init) => {
+    switch (url) {
+      case "/api/tracker-eric/v1/projects/work-1":
+        return Response.json({ revision: "fresh" });
+      case "/api/tracker-eric/projects/work-1":
+        return Response.json({ cards: [rawCard] });
+      case "/api/tracker-eric/v1/projects/work-1/cards/rollout/answer":
+        posted(init);
+        return Response.json({ revision: "saved" });
+      default:
+        return originalFetch(url, init);
+    }
+  };
+  onTestFinished(() => {
+    proxyOrigin.protocol = "http:";
+    window.fetch = originalFetch;
+  });
+  const refresh = vi.fn();
+  await using screen = await render(
+    <TrackerWorkView
+      environmentId={EnvironmentId.make("local")}
+      work={{ ...baseWork, cards: [rawCard] }}
+      density="page"
+      onDecisionSaved={refresh}
+      domainColour={null}
+      domainLabel={null}
+    />,
+  );
+  await screen.getByRole("button", { name: "Approve" }).click();
+  await expect.poll(() => refresh).toHaveBeenCalledTimes(1);
+  expect(posted).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      method: "POST",
+      credentials: "same-origin",
+      body: JSON.stringify({ schemaVersion: 1, expectedRevision: "fresh", status: "approved" }),
+    }),
+  );
+  expect(command).not.toHaveBeenCalled();
 });

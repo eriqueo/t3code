@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./trackerHubProtocol": {
+      "types": "./src/trackerHubProtocol.ts",
+      "import": "./src/trackerHubProtocol.ts"
+    },
     "./githubMarkdownLinks": {
       "types": "./src/githubMarkdownLinks.ts",
       "import": "./src/githubMarkdownLinks.ts"

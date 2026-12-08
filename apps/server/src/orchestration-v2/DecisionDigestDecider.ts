@@ -14,6 +14,8 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Result from "effect/Result";
 
+import { waitActionSeed } from "@t3tools/shared/trackerHubProtocol";
+
 import type { TrackerAnswerBatch } from "../tracker/TrackerHub.ts";
 
 export type DecisionDigestItem = Extract<
@@ -55,13 +57,7 @@ export const decisionDigestWaitActionId = (
   action: string,
   comment: string | undefined,
   acknowledgedUntil?: string | undefined,
-) =>
-  stableId(
-    "ddw",
-    acknowledgedUntil === undefined
-      ? `${groupKey}|wait|${key}|${text}|${action}|${comment ?? ""}`
-      : `${groupKey}|wait|${key}|${text}|${action}|${comment ?? ""}|${acknowledgedUntil}`,
-  );
+) => stableId("ddw", waitActionSeed(groupKey, key, text, action, comment, acknowledgedUntil));
 
 /** The same action and note for the same project, from any card of the group. */
 export const decisionDigestProjectActionId = (

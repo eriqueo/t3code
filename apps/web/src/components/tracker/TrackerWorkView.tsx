@@ -436,6 +436,7 @@ function LinkedConversation(props: { environmentId: EnvironmentId; work: Tracker
 export function TrackerWorkView(props: {
   environmentId: EnvironmentId;
   work: TrackerWorkDetail;
+  onDecisionSaved?: (() => void) | undefined;
   domainColour: string | null;
   domainLabel: string | null;
   /** The panel keeps to the roadmap and agent actions; the page adds the conversation and history. */
@@ -562,7 +563,11 @@ export function TrackerWorkView(props: {
       {props.density === "page" ? (
         openCards.length > 0 || decidedCards.length > 0 || work.handoff.waiting ? (
           <Section title={gt("Decisions")}>
-            <TrackerDecisions environmentId={props.environmentId} work={work} />
+            <TrackerDecisions
+              environmentId={props.environmentId}
+              work={work}
+              onDecisionSaved={props.onDecisionSaved}
+            />
           </Section>
         ) : null
       ) : openCards.length > 0 || (decidedCards.length > 0 && !work.handoff.waiting) ? (

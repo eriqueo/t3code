@@ -1,5 +1,4 @@
 import {
-  TrackerCardOption,
   TrackerHubError,
   trackerCardSeen,
   type TrackerAckDomainWaitInput,
@@ -31,15 +30,23 @@ import {
   type TrackerWorkDetail,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  changedDomainCard,
+  formatHubFailure,
+  hubRefusal,
+  parseHubJson,
+  sameSeen,
+  trackerAnswerFields,
+  trackerBatchFailure,
+  trackerCardFromHub,
+  trackerWaitBatch,
+} from "@t3tools/shared/trackerHubProtocol";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
-
-import { decisionDigestWaitActionId } from "../orchestration-v2/DecisionDigestDecider.ts";
+import { HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http";
 
 const HUB_TIMEOUT = "8 seconds";
 // A start waits about 30 s for the relay to name the new thread, then reports it as still starting.
@@ -135,8 +142,6 @@ export class TrackerHub extends Context.Service<
 >()("t3/tracker/TrackerHub") {}
 
 type Json = Readonly<Record<string, unknown>>;
-
-const isCardOption = Schema.is(TrackerCardOption);
 
 const record = (value: unknown): Json =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Json) : {};
@@ -416,14 +421,6 @@ const linkedThreadFromHub = (value: unknown): TrackerLinkedThread | null => {
       };
 };
 
-const encodeStringTupleJson = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
-
-const cardFingerprint = async (parts: ReadonlyArray<string>): Promise<string> => {
-  const bytes = new TextEncoder().encode(encodeStringTupleJson(parts));
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-};
-
 /** The hub's project view; `null` when the body is not a project record. */
 export const workFromHub = (value: unknown, context: HubReadContext): TrackerWorkDetail | null => {
   const work = record(value);
@@ -464,26 +461,7 @@ export const workFromHub = (value: unknown, context: HubReadContext): TrackerWor
           budget: textOrNull(phase.budget),
         };
       }),
-    cards: cards.map((card) => ({
-      id: text(card.id),
-      kind: text(card.kind),
-      title: text(card.title),
-      ask: text(card.ask),
-      status: text(card.status),
-      phase: text(card.phase),
-      context: text(card.context),
-      plan: text(card.plan),
-      risk: text(card.risk),
-      recommend: text(card.recommend),
-      decidedAt: textOrNull(card.decidedAt),
-      comments: list(card.comments)
-        .map(record)
-        .map((comment) => ({ at: textOrNull(comment.at), text: text(comment.text) })),
-      ...(Array.isArray(card.options) ? { options: card.options.filter(isCardOption) } : {}),
-      ...(typeof card.optionsHash === "string" ? { optionsHash: card.optionsHash } : {}),
-      ...(typeof card.selectedLabel === "string" ? { selectedLabel: card.selectedLabel } : {}),
-      answerable: !card.bulk && !card.review,
-    })),
+    cards: cards.map(trackerCardFromHub),
     briefs: list(work.briefs)
       .map(record)
       .map((brief) => ({
@@ -765,22 +743,6 @@ const handoffFromHub = (value: unknown): TrackerWorkDetail["handoff"] => {
   };
 };
 
-const sameSeen = (left: TrackerCardSeen, right: TrackerCardSeen) =>
-  left.id === right.id &&
-  left.status === right.status &&
-  left.title === right.title &&
-  left.ask === right.ask &&
-  left.comments === right.comments &&
-  left.optionsHash === right.optionsHash;
-
-/** The hub's refusal, in its own words when it gave them. Legacy routes send `{"error": code}`. */
-const hubRefusal = (body: unknown): { code: string; detail: string } => {
-  const raw = record(body).error;
-  if (typeof raw === "string") return { code: raw, detail: raw };
-  const error = record(raw);
-  return { code: text(error.code), detail: text(error.detail) || text(error.code) };
-};
-
 /** The owner an `owned-by` refusal names, wherever this hub version puts it. */
 const ownerFromRefusal = (body: unknown): TrackerLinkedThread | null => {
   const reply = record(body);
@@ -812,7 +774,7 @@ const threadOwnerFromHub = (portfolio: unknown, host: string, threadId: string):
 };
 
 /** Plain words for the hub's refusals of a start. */
-const startRefusal = (code: string, detail: string, host: string): string => {
+const startRefusal = (code: string, host: string): string => {
   switch (code) {
     case "agent-start-pending":
       return "Another agent is already starting for this record. Wait for it to appear, then try again.";
@@ -823,7 +785,7 @@ const startRefusal = (code: string, detail: string, host: string): string => {
     case "bad-start":
       return "The tracker hub refused the start as malformed. Shorten the note and try again.";
     default:
-      return `The tracker hub did not start the agent: ${detail || "no reason given"}.`;
+      return "The tracker hub did not start the agent.";
   }
 };
 
@@ -847,6 +809,17 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
       detail: `The tracker hub at ${hubUrl} refused ${path}.`,
     });
 
+  const readReply = (response: HttpClientResponse.HttpClientResponse) =>
+    response.text.pipe(
+      Effect.orElseSucceed(() => ""),
+      Effect.map((text) => ({
+        ok: response.status >= 200 && response.status < 300,
+        status: response.status,
+        json: parseHubJson(text),
+        text,
+      })),
+    );
+
   const send = (path: string, body?: unknown) => {
     const url = `${hubUrl}${path}`;
     const request =
@@ -861,15 +834,19 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
             detail: `Could not reach the tracker hub at ${hubUrl}.`,
           }),
       ),
-      Effect.flatMap((response) =>
-        response.status === 404
-          ? Effect.fail(
-              new TrackerHubError({
-                reason: "notFound",
-                detail: `The tracker hub has no record at ${path}.`,
-              }),
-            )
-          : HttpClientResponse.filterStatusOk(response).pipe(Effect.mapError(refused(path))),
+      Effect.filterOrElse(
+        (response) => response.status >= 200 && response.status < 300,
+        (response) =>
+          readReply(response).pipe(
+            Effect.flatMap((reply) =>
+              Effect.fail(
+                new TrackerHubError({
+                  reason: reply.status === 404 ? "notFound" : "refused",
+                  detail: formatHubFailure(reply),
+                }),
+              ),
+            ),
+          ),
       ),
     );
   };
@@ -950,16 +927,7 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
               detail: `Could not reach the tracker hub at ${hubUrl}. Reload to see whether it was saved.`,
             }),
         ),
-        Effect.flatMap((response) =>
-          response.json.pipe(
-            Effect.orElseSucceed(() => null),
-            Effect.map((json) => ({
-              ok: response.status >= 200 && response.status < 300,
-              status: response.status,
-              json,
-            })),
-          ),
-        ),
+        Effect.flatMap(readReply),
         Effect.timeoutOrElse({
           duration: HUB_TIMEOUT,
           orElse: () =>
@@ -975,28 +943,14 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
 
   const answerBatch = Effect.fn("TrackerHub.answerBatch")(function* (input: TrackerAnswerBatch) {
     const reply = yield* post("/api/v1/answers/batch", input);
-    const result = record(reply.json);
-    const answers = list(result.results).map(record);
-    const waits = list(result.waitResults).map(record);
-    const failed = [...answers, ...waits].find((row) => row.ok !== true);
-    if (!reply.ok || failed !== undefined) {
-      const error = record(failed?.error);
-      const refusal =
-        typeof error.detail === "object"
-          ? hubRefusal({ error: error.detail })
-          : hubRefusal(failed ?? result);
-      const partial = [...answers, ...waits].some((row) => row.ok === true);
+    if (!reply.ok) {
       return yield* new TrackerHubError({
-        reason: /^(?:card|wait|ack)-changed$/.test(refusal.code) ? "cardChanged" : "refused",
-        detail: `Tracker refused ${partial ? "part of the submission" : "the submission"}: ${refusal.detail || refusal.code || "no reason given"}. Refresh to see what was saved.`,
+        reason: "refused",
+        detail: `${formatHubFailure(reply)}. Refresh to see what was saved.`,
       });
     }
-    if (answers.length !== input.answers.length || waits.length !== input.waitActions.length) {
-      return yield* new TrackerHubError({
-        reason: "invalidResponse",
-        detail: "Tracker did not confirm every submitted item. Refresh to see what was saved.",
-      });
-    }
+    const failure = trackerBatchFailure(reply.json, input);
+    if (failure !== null) return yield* new TrackerHubError(failure);
   });
 
   /**
@@ -1041,14 +995,14 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
         ...body,
       });
       if (reply.ok) return yield* work({ workId });
-      const refusal = hubRefusal(reply.json);
+      const refusal = hubRefusal(reply.json, reply.text);
       if (refusal.code === "stale-revision" && attempt === 0) continue;
       return yield* new TrackerHubError({
         reason: refusal.code === "stale-revision" ? "cardChanged" : "refused",
         detail:
           refusal.code === "stale-revision"
-            ? "The project keeps changing. Try again."
-            : `The tracker hub did not save it: ${refusal.detail || "no reason given"}.`,
+            ? `The project keeps changing. Try again. ${formatHubFailure(reply)}`
+            : `The tracker hub did not save it: ${formatHubFailure(reply)}.`,
       });
     }
   });
@@ -1103,13 +1057,13 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
           if (reply.status === 404) {
             return yield* new TrackerHubError({
               reason: "notFound",
-              detail: `The tracker hub has no record ${input.workId}.`,
+              detail: `The tracker hub has no record ${input.workId}. ${formatHubFailure(reply)}`,
             });
           }
-          const refusal = hubRefusal(reply.json);
+          const refusal = hubRefusal(reply.json, reply.text);
           return yield* new TrackerHubError({
             reason: "refused",
-            detail: startRefusal(refusal.code, refusal.detail, host),
+            detail: `${startRefusal(refusal.code, host)} ${formatHubFailure(reply)}`,
           });
         }
         const delivery = record(record(reply.json).delivery);
@@ -1154,11 +1108,11 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
         move: true,
       });
       if (!reply.ok) {
-        const refusal = hubRefusal(reply.json);
+        const refusal = hubRefusal(reply.json, reply.text);
         if (refusal.code !== "owned-by") {
           return yield* new TrackerHubError({
             reason: "refused",
-            detail: `The tracker hub did not link it: ${refusal.detail || "no reason given"}.`,
+            detail: `The tracker hub did not link it: ${formatHubFailure(reply)}.`,
           });
         }
         // An older hub names no owner in its refusal; the record does.
@@ -1168,8 +1122,8 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
           reason: "linkChanged",
           detail:
             owner === null
-              ? "Another conversation owns this record. Reload and try again."
-              : `This record belongs to ${owner.title || owner.threadId}. The hub kept that link.`,
+              ? `Another conversation owns this record. Reload and try again. ${formatHubFailure(reply)}`
+              : `This record belongs to ${owner.title || owner.threadId}. The hub kept that link. ${formatHubFailure(reply)}`,
         });
       }
       const linked = linkedThreadFromHub(reply.json);
@@ -1187,13 +1141,13 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
         id: input.threadId,
       });
       if (!reply.ok) {
-        const refusal = hubRefusal(reply.json);
+        const refusal = hubRefusal(reply.json, reply.text);
         return yield* new TrackerHubError({
           reason: refusal.code === "owned-by" ? "linkChanged" : "refused",
           detail:
             refusal.code === "owned-by"
-              ? "Another conversation owns this record, so this one has nothing to unlink."
-              : `The tracker hub did not unlink it: ${refusal.detail || "no reason given"}.`,
+              ? `Another conversation owns this record, so this one has nothing to unlink. ${formatHubFailure(reply)}`
+              : `The tracker hub did not unlink it: ${formatHubFailure(reply)}.`,
         });
       }
     }),
@@ -1203,96 +1157,28 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
         [input.card],
         false,
         `/api/v1/projects/${encodeURIComponent(input.workId)}/cards/${encodeURIComponent(input.card.id)}/answer`,
-        {
-          ...(input.status == null ? {} : { status: input.status }),
-          ...(input.option === undefined ? {} : { option: input.option }),
-          ...(input.comment.trim() === "" ? {} : { comment: input.comment }),
-        },
+        trackerAnswerFields(input),
       ),
     ),
     answerDomainCard: Effect.fn("TrackerHub.answerDomainCard")(function* (input) {
       const workPath = `/api/v1/projects/${encodeURIComponent(input.workId)}`;
       const projectPath = `/api/projects/${encodeURIComponent(input.workId)}`;
       const answerPath = `${workPath}/cards/${encodeURIComponent(input.cardId)}/answer`;
-      const matchesClipped = (live: string, expected: string): boolean => {
-        const liveNorm = live.trim().replace(/\s+/g, " ");
-        const expNorm = expected.trim().replace(/\s+/g, " ");
-        if (expNorm === "") return true;
-        if (expNorm.endsWith("…")) {
-          return liveNorm.startsWith(expNorm.slice(0, -1));
-        }
-        return liveNorm === expNorm;
-      };
       for (let attempt = 0; ; attempt += 1) {
         const revision = text(record(yield* json(workPath)).revision);
         const rawProject = record(yield* json(projectPath));
         const rawCard = list(rawProject.cards)
           .map(record)
           .find((entry) => text(entry.id) === input.cardId);
-        const fresh = workFromHub(rawProject, yield* context);
-        const card = fresh?.cards.find((entry) => entry.id === input.cardId);
-        if (card === undefined || card.status !== "open") {
-          return yield* new TrackerHubError({
-            reason: "cardChanged",
-            detail: `${card?.title || input.cardId} is no longer open. Reload to see its current state.`,
-          });
+        const card = rawCard === undefined ? undefined : trackerCardFromHub(rawCard);
+        const changed = yield* Effect.promise(() => changedDomainCard(input, card, rawCard));
+        if (changed !== null) {
+          return yield* new TrackerHubError({ reason: "cardChanged", detail: changed });
         }
-        if (input.expectedVersion !== "" && card.optionsHash !== input.expectedVersion) {
-          return yield* new TrackerHubError({
-            reason: "cardChanged",
-            detail: `${card.title || input.cardId} changed while you read it. Read the updated choices first.`,
-          });
-        }
-        const liveKind =
-          card.answerable === false ? "hub" : card.kind === "question" ? "question" : "choice";
-        const liveQuestion = text(rawCard?.summary).trim() || card.ask;
-        if (input.expectedFingerprint !== undefined && input.expectedFingerprint !== "") {
-          const liveFingerprint = yield* Effect.promise(() =>
-            cardFingerprint([card.title, liveQuestion, liveKind, card.optionsHash ?? ""]),
-          );
-          if (liveFingerprint !== input.expectedFingerprint) {
-            return yield* new TrackerHubError({
-              reason: "cardChanged",
-              detail: `${card.title || input.cardId} changed while you read it. Refresh to read the updated prompt.`,
-            });
-          }
-        }
-        if (input.expectedKind !== undefined && liveKind !== input.expectedKind) {
-          return yield* new TrackerHubError({
-            reason: "cardChanged",
-            detail: `${card.title || input.cardId} changed while you read it. Refresh to see its current form.`,
-          });
-        }
-        if (input.expectedTitle !== undefined && !matchesClipped(card.title, input.expectedTitle)) {
-          return yield* new TrackerHubError({
-            reason: "cardChanged",
-            detail: `${card.title || input.cardId} changed while you read it. Refresh to read the updated prompt.`,
-          });
-        }
-        if (
-          input.expectedQuestion !== undefined &&
-          !matchesClipped(liveQuestion, input.expectedQuestion)
-        ) {
-          return yield* new TrackerHubError({
-            reason: "cardChanged",
-            detail: `${card.title || input.cardId} changed while you read it. Refresh to read the updated question.`,
-          });
-        }
-        // Legacy decision cards without named options expose synthetic `approved`/`rejected`
-        // options in the pulse; Tracker's HumanAnswer endpoint expects `status` for those.
-        const hasNamedOptions = (card.options?.length ?? 0) > 0;
-        const syntheticStatus =
-          !hasNamedOptions && (input.option === "approved" || input.option === "rejected")
-            ? input.option
-            : null;
-        const payloadStatus = syntheticStatus ?? (input.status == null ? undefined : input.status);
-        const payloadOption = syntheticStatus === null ? input.option : undefined;
         const reply = yield* post(answerPath, {
           schemaVersion: 1,
           expectedRevision: revision,
-          ...(payloadStatus === undefined ? {} : { status: payloadStatus }),
-          ...(payloadOption === undefined ? {} : { option: payloadOption }),
-          ...(input.comment.trim() === "" ? {} : { comment: input.comment }),
+          ...trackerAnswerFields(input, card),
         });
         if (reply.ok) {
           const replyObj = record(reply.json);
@@ -1307,43 +1193,30 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
                 expectedRevision: committedRevision,
               });
               if (!handoffReply.ok) {
-                const refusal = hubRefusal(handoffReply.json);
                 return yield* new TrackerHubError({
                   reason: "refused",
-                  detail: `Your answer was saved, but notifying the agent failed: ${refusal.detail || "no reason given"}.`,
+                  detail: `Your answer was saved, but notifying the agent failed: ${formatHubFailure(handoffReply)}.`,
                 });
               }
             }
           }
           return yield* domainPulse({ domain: input.domain });
         }
-        const refusal = hubRefusal(reply.json);
+        const refusal = hubRefusal(reply.json, reply.text);
         if (refusal.code === "stale-revision" && attempt === 0) continue;
         return yield* new TrackerHubError({
           reason: refusal.code === "stale-revision" ? "cardChanged" : "refused",
           detail:
             refusal.code === "stale-revision"
-              ? "The project keeps changing. Try again."
-              : `The tracker hub did not save it: ${refusal.detail || "no reason given"}.`,
+              ? `The project keeps changing. Try again. ${formatHubFailure(reply)}`
+              : `The tracker hub did not save it: ${formatHubFailure(reply)}.`,
         });
       }
     }),
     answerBatch,
-    ackDomainWait: Effect.fn("TrackerHub.ackDomainWait")(function* ({ domain, ...waitAction }) {
-      const comment = waitAction.comment?.trim() || undefined;
-      const actionId = decisionDigestWaitActionId(
-        `domain-pulse:${domain}`,
-        waitAction.key,
-        waitAction.text ?? "",
-        waitAction.action,
-        comment,
-        waitAction.acknowledgedUntil,
-      );
-      yield* answerBatch({
-        answers: [],
-        waitActions: [{ ...waitAction, comment: comment ?? null, actionId }],
-      });
-      return yield* domainPulse({ domain });
+    ackDomainWait: Effect.fn("TrackerHub.ackDomainWait")(function* (input) {
+      yield* answerBatch(yield* Effect.promise(() => trackerWaitBatch(input)));
+      return yield* domainPulse({ domain: input.domain });
     }),
     doneDeciding: Effect.fn("TrackerHub.doneDeciding")((input) =>
       humanWrite(
@@ -1380,7 +1253,7 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
           if (!reply.ok) {
             return yield* new TrackerHubError({
               reason: "refused",
-              detail: `The tracker hub did not move its work item: ${hubRefusal(reply.json).detail || "no reason given"}.`,
+              detail: `The tracker hub did not move its work item: ${formatHubFailure(reply)}.`,
             });
           }
           return;
@@ -1400,11 +1273,11 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
                 },
         });
         if (reply.ok) return;
-        const refusal = hubRefusal(reply.json);
+        const refusal = hubRefusal(reply.json, reply.text);
         if (refusal.code === "owned-by-record" && attempt === 0) continue;
         return yield* new TrackerHubError({
           reason: reply.status === 404 && refusal.code === "" ? "notFound" : "refused",
-          detail: `The tracker hub did not file it: ${refusal.detail || "no reason given"}.`,
+          detail: `The tracker hub did not file it: ${formatHubFailure(reply)}.`,
         });
       }
       return yield* new TrackerHubError({
@@ -1415,25 +1288,24 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
     runTrain: Effect.fn("TrackerHub.runTrain")(function* (input) {
       const reply = yield* post(`/api/v1/trains/${encodeURIComponent(input.repo)}`, {});
       if (reply.ok) return { state: "started" as const };
-      const refusal = hubRefusal(reply.json);
+      const refusal = hubRefusal(reply.json, reply.text);
       if (refusal.code === "train-requested") return { state: "alreadyRequested" as const };
       if (refusal.code === "train-running") return { state: "running" as const };
       return yield* new TrackerHubError({
         reason: "refused",
-        detail: `The tracker hub did not start the ${input.repo} train: ${refusal.detail || "no reason given"}.`,
+        detail: `The tracker hub did not start the ${input.repo} train: ${formatHubFailure(reply)}.`,
       });
     }),
     setTrainAutoStart: Effect.fn("TrackerHub.setTrainAutoStart")(function* (input) {
       const reply = yield* post("/api/v1/trains/auto", { autoStart: input.autoStart });
       if (!reply.ok) {
-        const refusal = hubRefusal(reply.json);
         return yield* new TrackerHubError({
           reason: "refused",
           // A hub before the switch reads `auto` as a repository (422) or has no route (404).
           detail:
             reply.status === 404 || reply.status === 422
-              ? "This tracker hub does not have the automatic trains switch yet. Update the hub, then try again."
-              : `The tracker hub did not change automatic trains: ${refusal.detail || refusal.code || "no reason given"}.`,
+              ? `This tracker hub does not have the automatic trains switch yet. Update the hub, then try again. ${formatHubFailure(reply)}`
+              : `The tracker hub did not change automatic trains: ${formatHubFailure(reply)}.`,
         });
       }
       return yield* domainPulse({ domain: input.domain });
@@ -1459,12 +1331,12 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
           command: { type: "createSubdomain", domain: input.domain, id, label: input.label },
         });
         if (reply.ok) return { id };
-        const refusal = hubRefusal(reply.json);
+        const refusal = hubRefusal(reply.json, reply.text);
         if (refusal.code === "already-listed") return { id };
         if (refusal.code !== "stale-revision" || attempt === 1) {
           return yield* new TrackerHubError({
             reason: "refused",
-            detail: `The tracker hub did not add the subdomain: ${refusal.detail || "no reason given"}.`,
+            detail: `The tracker hub did not add the subdomain: ${formatHubFailure(reply)}.`,
           });
         }
       }
@@ -1477,13 +1349,13 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
         "DELETE",
       );
       if (!reply.ok) {
-        const refusal = hubRefusal(reply.json);
+        const refusal = hubRefusal(reply.json, reply.text);
         return yield* new TrackerHubError({
           reason: refusal.code === "no-such-watch" ? "notFound" : "refused",
           detail:
             refusal.code === "no-such-watch"
-              ? "That watch is already gone: it fired or was cancelled."
-              : `The tracker hub did not save it: ${refusal.detail || "no reason given"}.`,
+              ? `That watch is already gone: it fired or was cancelled. ${formatHubFailure(reply)}`
+              : `The tracker hub did not save it: ${formatHubFailure(reply)}.`,
         });
       }
       return yield* work({ workId: input.workId });

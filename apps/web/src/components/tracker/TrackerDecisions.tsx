@@ -19,6 +19,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { decisionCards, doneDecidingText, TRACKER_PUBLIC_URL } from "./tracker.logic";
+import { withTrackerEricProxy } from "./trackerEricProxy";
 import { UnifiedDecisionCard, type UnifiedImmediateSubmission } from "./UnifiedDecisionCard";
 
 /** One card, answered here through the shared decision-card renderer. Bulk/review cards link to the hub. */
@@ -28,6 +29,7 @@ function ProjectDecisionCard(props: {
   card: TrackerCard;
   canWrite: boolean;
   compact?: boolean | undefined;
+  onDecisionSaved?: (() => void) | undefined;
 }) {
   const { card } = props;
   const answer = useAtomCommand(serverEnvironment.trackerAnswerCard, { reportFailure: false });
@@ -42,28 +44,42 @@ function ProjectDecisionCard(props: {
         ? ("question" as const)
         : ("legacy-decision" as const);
 
-  const submit = async (submission: UnifiedImmediateSubmission): Promise<boolean> => {
-    setPending(true);
-    const result = await answer({
-      environmentId: props.environmentId,
-      input: {
-        workId: props.work.id,
-        card: trackerCardSeen(card),
-        comment: submission.comment,
-        ...(submission.status === undefined ? {} : { status: submission.status }),
-        ...(submission.option === undefined ? {} : { option: submission.option }),
-      },
-    });
-    setPending(false);
-    if (result._tag === "Success") return true;
-    if (!isAtomCommandInterrupted(result)) {
+  const save = async (submission: UnifiedImmediateSubmission): Promise<boolean> => {
+    const input = {
+      workId: props.work.id,
+      card: trackerCardSeen(card),
+      comment: submission.comment,
+      ...(submission.status === undefined ? {} : { status: submission.status }),
+      ...(submission.option === undefined ? {} : { option: submission.option }),
+    };
+    const showError = (error: unknown) =>
       toastManager.add({
         type: "error",
         title: gt("Your answer was not saved"),
-        description: errorText(squashAtomCommandFailure(result)),
+        description: errorText(error),
       });
+    try {
+      const saved = await withTrackerEricProxy((proxy) => proxy.answerCard(input));
+      if (saved === true) {
+        props.onDecisionSaved?.();
+        return true;
+      }
+      const result = await answer({ environmentId: props.environmentId, input });
+      if (result._tag === "Success") {
+        props.onDecisionSaved?.();
+        return true;
+      }
+      if (!isAtomCommandInterrupted(result)) showError(squashAtomCommandFailure(result));
+      return false;
+    } catch (error) {
+      showError(error);
+      return false;
     }
-    return false;
+  };
+
+  const submit = (submission: UnifiedImmediateSubmission) => {
+    setPending(true);
+    return save(submission).finally(() => setPending(false));
   };
 
   return (
@@ -157,6 +173,7 @@ export function TrackerDecisions(props: {
   environmentId: EnvironmentId;
   work: TrackerWorkDetail;
   compact?: boolean | undefined;
+  onDecisionSaved?: (() => void) | undefined;
 }) {
   const canWrite = useAtomValue(
     serverEnvironment.trackerAnswerCard.permissionAtom(props.environmentId),
@@ -179,6 +196,7 @@ export function TrackerDecisions(props: {
           card={card}
           canWrite={canWrite}
           compact={props.compact}
+          onDecisionSaved={props.onDecisionSaved}
         />
       ))}
       {decided.length > 0 || props.work.handoff.waiting ? (
@@ -192,6 +210,7 @@ export function TrackerDecisions(props: {
           card={card}
           canWrite={canWrite}
           compact={props.compact}
+          onDecisionSaved={props.onDecisionSaved}
         />
       ))}
     </div>

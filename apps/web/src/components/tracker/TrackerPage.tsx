@@ -190,6 +190,7 @@ function WorkDetail(props: {
           environmentId={props.environmentId}
           work={work.value}
           density="page"
+          onDecisionSaved={work.refresh}
           {...domainOf(props.portfolio, work.value.domain)}
         />
       ) : work.loading ? (

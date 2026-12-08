@@ -5,9 +5,11 @@ import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
+import { toastManager } from "../ui/toast";
 import { DomainPulsePanel } from "./DomainPulsePanel";
 
 const state = vi.hoisted(() => ({
+  protocol: "http:",
   pulse: null as TrackerDomainPulse | null,
   error: null as string | null,
   ownerWorkId: "infra-orchestrator" as string | null,
@@ -19,6 +21,14 @@ const state = vi.hoisted(() => ({
   ownerCmd: { tag: "owner" },
   trainCmd: { tag: "train" },
 }));
+
+vi.mock("./trackerEricProxy", async (original) => {
+  const { withTrackerEricProxy } = await original<typeof import("./trackerEricProxy")>();
+  return {
+    withTrackerEricProxy: (operation: Parameters<typeof withTrackerEricProxy>[0]) =>
+      withTrackerEricProxy(operation, state.protocol),
+  };
+});
 
 vi.mock("~/state/tracker", () => ({
   useTrackerDomainPulse: () => ({
@@ -514,4 +524,109 @@ it("renders pending release approvals in Pulse and Trains, approves via Caddy pr
   // Trains tab also reflects the approved receipt for the same release.
   await trainsTab.click();
   await expect.element(screen.getByText("Release approved").nth(1)).toBeVisible();
+});
+
+it("uses the HTTPS proxy for domain decisions and waits and reports Tracker refusals", async () => {
+  state.pulse = samplePulse();
+  state.ownerWorkId = "infra-orchestrator";
+  state.protocol = "https:";
+  state.commands.length = 0;
+  state.refresh.mockClear();
+  const originalFetch = window.fetch;
+  const post = vi.fn();
+  const toast = vi.spyOn(toastManager, "add");
+  window.fetch = async (url, init) => {
+    switch (url) {
+      case "/api/tracker-eric/v1/projects/alpha":
+        return Response.json({ revision: "alpha-fresh" });
+      case "/api/tracker-eric/projects/alpha":
+        return Response.json({
+          cards: [
+            {
+              id: "pick",
+              title: "Choose rollout targets",
+              ask: "Which hosts?",
+              kind: "decision",
+              status: "open",
+              optionsHash: "v1",
+              options: [{ value: "work", label: "Workstation" }],
+            },
+          ],
+        });
+      case "/api/tracker-eric/v1/projects/alpha/cards/pick/answer":
+        post(url, JSON.parse(String(init?.body)));
+        return Response.json({ revision: "alpha-saved" });
+      case "/api/tracker-eric/v1/answers/batch": {
+        const body = JSON.parse(String(init?.body));
+        post(url, body);
+        return body.waitActions[0].action === "acknowledge"
+          ? Response.json({ results: [], waitResults: [{ ok: true }] })
+          : Response.json(
+              { code: "unauthorized", reason: "valid Eric caller key required" },
+              { status: 401 },
+            );
+      }
+      default:
+        return originalFetch(url, init);
+    }
+  };
+  onTestFinished(() => {
+    window.fetch = originalFetch;
+    state.protocol = "http:";
+    toast.mockRestore();
+  });
+  await using screen = await render(
+    <DomainPulsePanel
+      environmentId={environmentId}
+      threadId="t-orch"
+      domainId="infra"
+      domainLabel="Infra"
+      domainColour={null}
+      onSendToConversation={async () => {}}
+    />,
+  );
+
+  await screen.getByRole("textbox", { name: "Comment on Choose rollout targets" }).fill("all");
+  await screen.getByRole("button", { name: "Send Custom Answer" }).click();
+  await expect
+    .poll(() => toast)
+    .toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Saved answer for Choose rollout targets" }),
+    );
+  expect(post).toHaveBeenNthCalledWith(1, "/api/tracker-eric/v1/projects/alpha/cards/pick/answer", {
+    schemaVersion: 1,
+    expectedRevision: "alpha-fresh",
+    status: "answered",
+    comment: "all",
+  });
+  await screen.getByRole("button", { name: "Acknowledge" }).click();
+  await expect
+    .poll(() => toast)
+    .toHaveBeenCalledWith(expect.objectContaining({ title: "Acknowledged wait" }));
+  expect(post).toHaveBeenNthCalledWith(2, "/api/tracker-eric/v1/answers/batch", {
+    answers: [],
+    waitActions: [
+      {
+        project: "alpha",
+        key: "wait:alpha/P2",
+        action: "acknowledge",
+        text: "Approve restart",
+        comment: null,
+        actionId: expect.stringMatching(/^ddw-[0-9a-f]{32}$/),
+      },
+    ],
+  });
+  expect(state.refresh).toHaveBeenCalledTimes(2);
+
+  await screen.getByRole("button", { name: "Reply", exact: true }).click();
+  await screen.getByRole("textbox", { name: "Your reply" }).fill("Restart after lunch");
+  await screen.getByRole("button", { name: "Send Reply" }).click();
+  await expect
+    .poll(() => toast)
+    .toHaveBeenCalledWith(
+      expect.objectContaining({
+        description: expect.stringContaining("HTTP 401: valid Eric caller key required"),
+      }),
+    );
+  expect(state.commands).toHaveLength(0);
 });

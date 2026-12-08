@@ -7,6 +7,7 @@ import {
 import {
   ThreadId,
   type EnvironmentId,
+  type TrackerAckDomainWaitInput,
   type TrackerDomainPulse,
   type TrackerDomainPulseActiveProject,
   type TrackerDomainPulseCounts,
@@ -39,6 +40,7 @@ import { toastManager } from "../ui/toast";
 import { TrackerHubNotice } from "./TrackerPanel";
 import { UnifiedDecisionCard, type UnifiedImmediateSubmission } from "./UnifiedDecisionCard";
 import { UnifiedProjectTitle } from "./UnifiedProjectTitle";
+import { withTrackerEricProxy } from "./trackerEricProxy";
 import { TRACKER_PUBLIC_URL } from "./tracker.logic";
 
 type ActiveProjectState = TrackerDomainPulseActiveProject["state"];
@@ -65,8 +67,7 @@ function PendingReleaseApprovalList(props: {
 
   if (props.releases.length === 0) return null;
 
-  const decide = async (release: TrackerPendingRelease, kind: ReleaseDecisionKind) => {
-    setBusy({ id: release.id, kind });
+  const saveRelease = async (release: TrackerPendingRelease, kind: ReleaseDecisionKind) => {
     setErrors((current) => {
       if (!(release.id in current)) return current;
       const next = { ...current };
@@ -129,9 +130,12 @@ function PendingReleaseApprovalList(props: {
           kind === "approve" ? gt("Could not approve release") : gt("Could not reject release"),
         description: message,
       });
-    } finally {
-      setBusy(null);
     }
+  };
+
+  const decide = (release: TrackerPendingRelease, kind: ReleaseDecisionKind) => {
+    setBusy({ id: release.id, kind });
+    return saveRelease(release, kind).finally(() => setBusy(null));
   };
 
   return (
@@ -786,84 +790,129 @@ export function DomainPulsePanel(props: {
     polled.refresh();
   };
 
-  const handleAnswerDecision = async (
+  const saveDecision = async (
     decision: TrackerDomainPulseDecision,
     submission: UnifiedImmediateSubmission,
   ): Promise<boolean> => {
-    setBusyKey(decision.key);
-    const result = await answerCard({
-      environmentId: props.environmentId,
-      input: {
-        domain: props.domainId,
-        workId: decision.project,
-        cardId: decision.cardId,
-        expectedVersion: decision.version,
-        ...(pulse.cardHashes?.[decision.key] === undefined
-          ? {}
-          : { expectedFingerprint: pulse.cardHashes[decision.key] }),
-        expectedTitle: decision.title,
-        expectedQuestion: decision.question,
-        expectedKind: decision.kind,
-        ...(submission.option === undefined ? {} : { option: submission.option }),
-        ...(submission.status === undefined ? {} : { status: submission.status }),
-        comment: submission.comment,
-        autoHandoff: decision.project === pulse.orchestrator,
-      },
-    });
-    setBusyKey(null);
-    if (result._tag === "Success") {
-      setFreshPulse(result.value);
+    const input = {
+      domain: props.domainId,
+      workId: decision.project,
+      cardId: decision.cardId,
+      expectedVersion: decision.version,
+      ...(pulse.cardHashes?.[decision.key] === undefined
+        ? {}
+        : { expectedFingerprint: pulse.cardHashes[decision.key] }),
+      expectedTitle: decision.title,
+      expectedQuestion: decision.question,
+      expectedKind: decision.kind,
+      ...(submission.option === undefined ? {} : { option: submission.option }),
+      ...(submission.status === undefined ? {} : { status: submission.status }),
+      comment: submission.comment,
+      autoHandoff: decision.project === pulse.orchestrator,
+    };
+    const showError = (error: unknown) =>
+      toastManager.add({
+        type: "error",
+        title: gt("Could not save your answer"),
+        description: errorText(error),
+      });
+    try {
+      const saved = await withTrackerEricProxy((proxy) => proxy.answerDomainCard(input));
+      if (saved === undefined) {
+        const result = await answerCard({ environmentId: props.environmentId, input });
+        if (result._tag === "Success") {
+          setFreshPulse(result.value);
+        } else if (isAtomCommandInterrupted(result)) {
+          return false;
+        } else {
+          showError(squashAtomCommandFailure(result));
+          return false;
+        }
+      } else {
+        setFreshPulse(null);
+        polled.refresh();
+        if (saved.handoffError !== undefined) {
+          toastManager.add({
+            type: "warning",
+            title: gt("Your answer was saved, but notifying the agent failed"),
+            description: saved.handoffError,
+          });
+          return true;
+        }
+      }
       toastManager.add({
         type: "success",
         title: gt("Saved answer for {title}", { title: decision.title }),
       });
       return true;
+    } catch (error) {
+      showError(error);
+      return false;
     }
-    if (!isAtomCommandInterrupted(result)) {
-      toastManager.add({
-        type: "error",
-        title: gt("Could not save your answer"),
-        description: errorText(squashAtomCommandFailure(result)),
-      });
-    }
-    return false;
   };
 
-  const handleAckWait = async (
+  const handleAnswerDecision = (
+    decision: TrackerDomainPulseDecision,
+    submission: UnifiedImmediateSubmission,
+  ) => {
+    setBusyKey(decision.key);
+    return saveDecision(decision, submission).finally(() => setBusyKey(null));
+  };
+
+  const saveWait = async (input: TrackerAckDomainWaitInput) => {
+    const saved = await withTrackerEricProxy((proxy) => proxy.ackDomainWait(input));
+    if (saved === true) {
+      setFreshPulse(null);
+      polled.refresh();
+      return true;
+    }
+    const result = await ackWait({ environmentId: props.environmentId, input });
+    if (result._tag === "Success") {
+      setFreshPulse(result.value);
+      return true;
+    }
+    if (isAtomCommandInterrupted(result)) return false;
+    throw squashAtomCommandFailure(result);
+  };
+
+  const saveWaitAck = async (
     wait: TrackerDomainPulseWait & { readonly key: string; readonly project: string },
     action: "acknowledge" | "unacknowledge",
   ) => {
-    setBusyKey(wait.key);
-    const result = await ackWait({
-      environmentId: props.environmentId,
-      input: {
-        domain: props.domainId,
-        project: wait.project,
-        key: wait.key,
-        action,
-        ...(action === "acknowledge" ? { text: wait.text } : {}),
-        ...(action === "unacknowledge" && wait.acknowledgedUntil !== undefined
-          ? { acknowledgedUntil: wait.acknowledgedUntil }
-          : {}),
-      },
-    });
-    setBusyKey(null);
-    if (result._tag === "Success") {
-      setFreshPulse(result.value);
+    const input = {
+      domain: props.domainId,
+      project: wait.project,
+      key: wait.key,
+      action,
+      ...(action === "acknowledge" ? { text: wait.text } : {}),
+      ...(action === "unacknowledge" && wait.acknowledgedUntil !== undefined
+        ? { acknowledgedUntil: wait.acknowledgedUntil }
+        : {}),
+    };
+    try {
+      if (!(await saveWait(input))) return;
       toastManager.add({
         type: "success",
         title: action === "acknowledge" ? gt("Acknowledged wait") : gt("Unacknowledged wait"),
       });
-    } else if (!isAtomCommandInterrupted(result)) {
+    } catch (error) {
       toastManager.add({
         type: "error",
         title:
           action === "acknowledge"
             ? gt("Could not acknowledge wait")
             : gt("Could not unacknowledge wait"),
-        description: errorText(squashAtomCommandFailure(result)),
+        description: errorText(error),
       });
     }
+  };
+
+  const handleAckWait = (
+    wait: TrackerDomainPulseWait & { readonly key: string; readonly project: string },
+    action: "acknowledge" | "unacknowledge",
+  ) => {
+    setBusyKey(wait.key);
+    return saveWaitAck(wait, action).finally(() => setBusyKey(null));
   };
 
   const handleTrainAutoStart = async (autoStart: boolean) => {
@@ -910,32 +959,31 @@ export function DomainPulsePanel(props: {
       });
       return false;
     }
-    const result = await ackWait({
-      environmentId: props.environmentId,
-      input: {
-        domain: props.domainId,
-        key: wait.key,
-        project: wait.project,
-        ...(wait.phase ? { phase: wait.phase } : {}),
-        text: wait.text,
-        action,
-        ...(comment ? { comment } : {}),
-      },
-    });
-    if (result._tag === "Success") {
-      setFreshPulse(result.value);
+    try {
+      if (
+        !(await saveWait({
+          domain: props.domainId,
+          key: wait.key,
+          project: wait.project,
+          ...(wait.phase ? { phase: wait.phase } : {}),
+          text: wait.text,
+          action,
+          ...(comment ? { comment } : {}),
+        }))
+      )
+        return false;
       const label = action === "done" ? gt("Sent: Accept") : gt("Sent: Reply");
       setSentWaits((current) => ({ ...current, [waitReceiptKey(wait)]: label }));
       toastManager.add({ type: "success", title: label });
       return true;
-    } else if (!isAtomCommandInterrupted(result)) {
+    } catch (error) {
       toastManager.add({
         type: "error",
         title: gt("Could not send wait response"),
-        description: errorText(squashAtomCommandFailure(result)),
+        description: errorText(error),
       });
+      return false;
     }
-    return false;
   };
 
   const handleSendProjectAction = async (

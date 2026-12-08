@@ -666,6 +666,44 @@ describe("TrackerHub", () => {
     }).pipe(Effect.provide(hub.layer));
   });
 
+  it.effect("shows the Tracker HTTP status and top-level authorization reason", () => {
+    const hub = hubWith({
+      "GET /api/v1/projects/t3-tracker": () => Response.json({ revision: "rev-1" }),
+      "GET /api/projects/t3-tracker": () => Response.json(project(null)),
+      "POST /api/v1/projects/t3-tracker/cards/1/answer": () =>
+        Response.json(
+          { code: "unauthorized", reason: "valid Eric caller key required" },
+          { status: 401 },
+        ),
+    });
+    return Effect.gen(function* () {
+      const tracker = yield* TrackerHub.TrackerHub;
+      const error = yield* Effect.flip(
+        tracker.answerCard({ workId: "t3-tracker", card: seenLayout, comment: "Answer" }),
+      );
+      assert.include(error.detail, "HTTP 401: valid Eric caller key required");
+    }).pipe(Effect.provide(hub.layer));
+  });
+
+  it.effect("shows the HTTP status and raw text of a non-JSON batch failure", () => {
+    const hub = hubWith({
+      "POST /api/v1/answers/batch": () => new Response(" Bad Gateway ", { status: 502 }),
+    });
+    return Effect.gen(function* () {
+      const tracker = yield* TrackerHub.TrackerHub;
+      const error = yield* Effect.flip(
+        tracker.ackDomainWait({
+          domain: "infra",
+          project: "t3-tracker",
+          key: "wait-1",
+          action: "acknowledge",
+          text: "Waiting",
+        }),
+      );
+      assert.include(error.detail, "HTTP 502: Bad Gateway");
+    }).pipe(Effect.provide(hub.layer));
+  });
+
   it.effect("refuses an answer to a card that changed after Eric read it", () => {
     const hub = hubWith({
       "GET /api/v1/projects/t3-tracker": () => Response.json({ revision: "rev-1" }),

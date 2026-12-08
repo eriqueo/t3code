@@ -4,7 +4,6 @@ import {
   type EnvironmentId,
   type TrackerPortfolio,
   type TrackerThreadRecord,
-  type TrackerWorkDetail,
 } from "@t3tools/contracts";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -230,19 +229,15 @@ export function useTrackerThreadRecords(
   return useAtomValue(threadRecordsAtom(environmentIds.toSorted().join("\n")));
 }
 
-export function useTrackerWork(
-  environmentId: EnvironmentId | null,
-  workId: string | null,
-): TrackerRead<TrackerWorkDetail> {
+export function useTrackerWork(environmentId: EnvironmentId | null, workId: string | null) {
   const resolve = useMessages();
-  return toRead(
-    useAtomValue(
-      environmentId === null || workId === null
-        ? EMPTY_READ
-        : serverEnvironment.trackerWork({ environmentId, input: { workId } }),
-    ),
-    resolve,
-  );
+  const atom =
+    environmentId === null || workId === null
+      ? EMPTY_READ
+      : serverEnvironment.trackerWork({ environmentId, input: { workId } });
+  const result = useAtomValue(atom);
+  const refresh = useAtomRefresh(atom);
+  return { ...toRead(result, resolve), refresh };
 }
 
 export function useTrackerDomainPulse(environmentId: EnvironmentId | null, domain: string | null) {
