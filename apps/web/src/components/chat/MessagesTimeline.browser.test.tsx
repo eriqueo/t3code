@@ -273,8 +273,9 @@ describe("MessagesTimeline work rows", () => {
       };
       window.addEventListener("message", onMessage);
     });
+    const previewHeightEstimate = 1450;
     function Preview() {
-      const [height, setHeight] = useState(1437);
+      const [height, setHeight] = useState(previewHeightEstimate);
       return (
         <div style={{ height }}>
           <HtmlRenderDocument
@@ -298,21 +299,31 @@ describe("MessagesTimeline work rows", () => {
             kind: "html-render",
             createdAt: CREATED_AT,
             runId: RunId.make("preview-run"),
-            htmlRender: { attachmentId: "preview", title: "Tall preview", height: 1450 },
+            htmlRender: {
+              attachmentId: "preview",
+              title: "Tall preview",
+              height: previewHeightEstimate,
+            },
           },
           message("Done", { role: "assistant" }, "preview-done"),
         ]}
       />,
       { container },
     );
-    const viewport = props.listRef.current!.getScrollableNode()!;
+    const list = props.listRef.current!;
+    const viewport = list.getScrollableNode()!;
     const frame = screen.getByTitle("Tall preview").element() as HTMLIFrameElement;
+    await listening;
     await vi.waitFor(() => {
       expect(frame.clientHeight).toBe(1437);
+      // The iframe resizes before LegendList incorporates the row's new height.
+      const state = list.getState();
+      expect(state.sizeAtIndex(0)).toBe(
+        Math.round(state.elementAtIndex(0)!.getBoundingClientRect().height),
+      );
       expect(viewport.scrollTop).toBeGreaterThan(0);
       expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2);
     });
-    await listening;
     const top = frame.getBoundingClientRect().top;
     frame.focus();
     frame.contentWindow!.postMessage("toggle", "*");
