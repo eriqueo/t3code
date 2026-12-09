@@ -159,6 +159,10 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
       allocate,
       // Per-event normalization shares the enclosing orchestration span.
       normalize: Effect.fnUntraced(function* (item, runOrdinal) {
+        const isPassiveNote =
+          item.runId === null &&
+          item.type === "assistant_message" &&
+          item.id.startsWith("thread-note:");
         return yield* allocate({
           threadId: item.threadId,
           turnItemId: item.id,
@@ -166,14 +170,15 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           // Queued steers keep their submission order until their run starts (see Orchestrator).
           // Superseded and domain-pulse digest cards stay where they were; other current digests re-seat to thread_end.
           keepExisting:
+            isPassiveNote ||
             item.status === "pending" ||
             (item.type === "decision_digest" &&
               (item.digestStatus !== "current" ||
                 item.digest.groupKey.startsWith("domain-pulse:"))),
-          // A digest has no run but must land where it was posted, at the end of the timeline.
-          ...(item.type === "decision_digest" && item.runId === null
-            ? { placement: "thread_end" as const }
-            : {}),
+          placement:
+            isPassiveNote || (item.type === "decision_digest" && item.runId === null)
+              ? "thread_end"
+              : "append",
           ...(runOrdinal === undefined ? {} : { runOrdinal }),
         }).pipe(Effect.map((ordinal) => (item.ordinal === ordinal ? item : { ...item, ordinal })));
       }),

@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import { RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { MessageId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -76,4 +77,62 @@ it.effect("places a run-start item ahead of the run's items, then appends once t
     assert.equal(yield* allocate("item:retry-recovery", "run_start"), message + 1);
     assert.equal(yield* allocate("item:reply"), message + 2);
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "appends passive notes after existing run items and preserves their positions on replay",
+  () =>
+    Effect.gen(function* () {
+      const positions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+      const threadId = ThreadId.make("thread:passive-notes");
+      const at = DateTime.makeUnsafe("2026-12-09T00:00:00.000Z");
+      const note = {
+        id: TurnItemId.make("thread-note:first"),
+        threadId,
+        type: "assistant_message",
+        messageId: MessageId.make("first"),
+        text: "A passive note.",
+        streaming: false,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: null,
+        startedAt: at,
+        completedAt: at,
+        updatedAt: at,
+      } as const;
+      const allocateRunItem = (id: string, runOrdinal: number) =>
+        positions.allocate({
+          threadId,
+          turnItemId: TurnItemId.make(id),
+          runId: RunId.make(`run:${runOrdinal}`),
+          runOrdinal,
+        });
+
+      yield* allocateRunItem("turn:1:input", 1);
+      const lastRunItem = yield* allocateRunItem("turn:1:output", 1);
+      const opening = yield* positions.normalize({
+        ...note,
+        id: TurnItemId.make("opening-note:0"),
+      });
+      assert.equal(opening.ordinal, 1);
+
+      const first = yield* positions.normalize(note);
+      const second = yield* positions.normalize({
+        ...note,
+        id: TurnItemId.make("thread-note:second"),
+        messageId: MessageId.make("second"),
+      });
+      assert.equal(first.ordinal, lastRunItem + 1);
+      assert.equal(second.ordinal, first.ordinal + 1);
+
+      const nextRunItem = yield* allocateRunItem("turn:2:input", 2);
+      assert.isAbove(nextRunItem, second.ordinal);
+      assert.equal((yield* positions.normalize(note)).ordinal, first.ordinal);
+    }).pipe(Effect.provide(layerTest)),
 );

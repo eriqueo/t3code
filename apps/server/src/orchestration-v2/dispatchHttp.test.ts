@@ -183,7 +183,30 @@ it.effect(
         reason: "thread_not_found",
       });
 
+      const timelineOptions = {
+        view: "messages",
+        limit: 20,
+        beforePosition: Number.POSITIVE_INFINITY,
+      } as const;
+      const before = yield* management.getTimelinePage(threadId, timelineOptions);
+      assert.isTrue(projection.visibleTurnItems.some(({ item }) => item.runId !== null));
+      assert.isTrue(before.items.some(({ item }) => item.runId !== null));
+
       const appended = yield* client.orchestrationDispatch.dispatch({ headers, payload: note });
+      const appendedProjection = yield* management.getThreadProjection(threadId);
+      const appendedTimeline = yield* management.getTimelinePage(threadId, timelineOptions);
+      for (const [previous, current] of [
+        [projection.visibleTurnItems, appendedProjection.visibleTurnItems],
+        [before.items, appendedTimeline.items],
+      ] as const) {
+        const last = current.at(-1);
+        assert.equal(last?.item.id, `thread-note:${note.messageId}`);
+        assert.deepEqual(current.slice(0, -1), previous);
+        for (const row of previous) {
+          assert.isAbove(last!.item.ordinal, row.item.ordinal);
+          assert.isAbove(last!.position, row.position);
+        }
+      }
       const retried = yield* client.orchestrationDispatch.dispatch({
         headers,
         payload: { ...note, commandId: CommandId.make("http-note:retry") },
@@ -211,6 +234,11 @@ it.effect(
         .pipe(Effect.flip);
       const after = yield* management.getThreadProjection(threadId);
       assert.deepEqual(after.runs, projection.runs);
+      assert.deepEqual(after.visibleTurnItems, appendedProjection.visibleTurnItems);
+      assert.deepEqual(
+        yield* management.getTimelinePage(threadId, timelineOptions),
+        appendedTimeline,
+      );
       assert.deepEqual(
         after.messages
           .filter((message) => message.runId === null)
