@@ -608,7 +608,7 @@ const pulseWaitFromHub = (raw: Json): TrackerDomainPulse["digest"]["waits"][numb
     ...(on === null ? {} : { on }),
     ...(need === null ? {} : { need }),
     ...(where === null ? {} : { where }),
-    ...(action === null ? {} : { action }),
+    ...(action == null ? {} : { action }),
     ...(due === null ? {} : { due }),
     ...(severity === null ? {} : { severity }),
     ...(acknowledgedUntil === null ? {} : { acknowledgedUntil }),
