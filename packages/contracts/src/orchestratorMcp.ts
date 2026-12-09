@@ -1013,7 +1013,7 @@ export const OrchestratorMcpRequestPermissionInput = Schema.Struct({
       "Exact resource scope (e.g. 'projects/p/databases/(default)/documents/jobs/123').",
   }),
   ttlSeconds: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 60, maximum: 14400 }))).annotate({
-    description: "Requested duration in seconds (60 to 14400; default 3600).",
+    description: "Requested duration in seconds (60 to 14400; default 14400).",
   }),
   maxUses: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 }))).annotate({
     description: "Optional maximum number of verified uses before expiry.",

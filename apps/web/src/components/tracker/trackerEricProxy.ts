@@ -191,10 +191,15 @@ function parseTrackerGrantResponse(response: {
     parsed = null;
   }
   if (!response.ok) {
-    const detail =
-      parsed && typeof parsed === "object" && "error" in parsed
-        ? String((parsed as { error?: unknown }).error ?? `HTTP ${response.status}`)
-        : `HTTP ${response.status}`;
+    let detail = `HTTP ${response.status}`;
+    if (parsed && typeof parsed === "object" && "error" in parsed) {
+      const errVal = (parsed as { error?: unknown }).error;
+      if (typeof errVal === "string") {
+        detail = errVal;
+      } else if (errVal && typeof errVal === "object" && "detail" in errVal) {
+        detail = String((errVal as { detail?: unknown }).detail ?? detail);
+      }
+    }
     throw new Error(detail);
   }
   if (!parsed || typeof parsed !== "object") {

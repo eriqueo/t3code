@@ -302,10 +302,12 @@ export function PermissionRequestCard(props: {
             </Button>
           </div>
         </div>
-      ) : status === "approved" ? (
+      ) : status === "approved" || status === "exhausted" ? (
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5">
           <p className="text-xs text-muted-foreground">
-            Active grant{expiryText ? ` · expires at ${expiryText}` : ""}.
+            {status === "exhausted"
+              ? `Use cap reached (${uses}/${maxUses ?? uses})${expiryText ? ` · expires at ${expiryText}` : ""}.`
+              : `Active grant${expiryText ? ` · expires at ${expiryText}` : ""}.`}
           </p>
           <Button
             type="button"

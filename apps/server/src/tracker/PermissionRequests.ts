@@ -163,6 +163,33 @@ const make = Effect.gen(function* () {
       });
     }
 
+    if (input.clientRequestId !== undefined) {
+      const existingTurnItemId = cardId(threadId, scope.requestNamespace, input.clientRequestId);
+      const existingRecords = yield* threadManagement
+        .getThreadRecords(threadId, ["turnItems"], {
+          turnItemTypes: ["permission_request"],
+          messageRoles: [],
+        })
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new OrchestratorMcpFailure({
+                code: "orchestration_error",
+                message: `Unable to check existing permission requests: ${errorMessage(error)}`,
+              }),
+          ),
+        );
+      const existing = existingRecords.turnItems.find(
+        (item) => item.id === existingTurnItemId && item.type === "permission_request",
+      );
+      if (existing !== undefined && existing.type === "permission_request") {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: `Permission request ${existing.grantId} already exists for clientRequestId ${input.clientRequestId} (status: ${existing.permissionStatus}); reuse the original claimSecret or pass a new clientRequestId.`,
+        });
+      }
+    }
+
     const ttlSeconds = input.ttlSeconds ?? DEFAULT_TTL_SECONDS;
     const hubUrl = trackerBaseUrl();
     const created = yield* Effect.tryPromise({
@@ -199,10 +226,15 @@ const make = Effect.gen(function* () {
             parsed = null;
           }
           if (!response.ok) {
-            const detail =
-              parsed && typeof parsed === "object" && "error" in parsed
-                ? String((parsed as { error?: unknown }).error ?? response.statusText)
-                : text || response.statusText;
+            let detail = text || response.statusText;
+            if (parsed && typeof parsed === "object" && "error" in parsed) {
+              const errVal = (parsed as { error?: unknown }).error;
+              if (typeof errVal === "string") {
+                detail = errVal;
+              } else if (errVal && typeof errVal === "object" && "detail" in errVal) {
+                detail = String((errVal as { detail?: unknown }).detail ?? response.statusText);
+              }
+            }
             throw new Error(`Tracker refused permission grant (${response.status}): ${detail}`);
           }
           if (
