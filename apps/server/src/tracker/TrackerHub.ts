@@ -1152,6 +1152,7 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
       const body = {
         schemaVersion: 1,
         app: "t3",
+        mode: "direct",
         host,
         key: input.key,
         ...(input.request === undefined || input.request.trim() === ""

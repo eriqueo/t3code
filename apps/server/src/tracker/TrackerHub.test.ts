@@ -860,6 +860,7 @@ describe("TrackerHub", () => {
       const body = {
         schemaVersion: 1,
         app: "t3",
+        mode: "direct",
         host: "hwc-laptop",
         key: "press-1",
         request: "Pick up P2",
