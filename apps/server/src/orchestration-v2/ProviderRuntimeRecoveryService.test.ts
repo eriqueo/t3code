@@ -543,9 +543,13 @@ it.effect.each([
   "queued",
   "preparing",
   "starting",
+  "starting-web",
   "starting-other-request",
   "starting-own-request",
   "starting-scheduled",
+  "starting-server",
+  "starting-server-wake",
+  "starting-system-wake",
   "starting-steered",
   "running",
   "running-delegated",
@@ -559,7 +563,12 @@ it.effect.each([
     : scenario.startsWith("running")
       ? "running"
       : scenario;
-  const resent = scenario === "starting-scheduled" || scenario === "running-delegated";
+  const resent =
+    scenario === "starting-scheduled" ||
+    scenario === "starting-server" ||
+    scenario === "starting-server-wake" ||
+    scenario === "starting-system-wake" ||
+    scenario === "running-delegated";
   const terminalized =
     status === "preparing" ||
     scenario === "starting-own-request" ||
@@ -691,6 +700,14 @@ it.effect.each([
                   ? { createdBy: "agent", creationSource: "server" }
                   : { createdBy: "user" }),
               ...(scenario === "starting-scheduled" ? { scheduledTaskId: "scheduled-task" } : {}),
+              ...(scenario === "starting-server" || scenario === "starting-server-wake"
+                ? { creationSource: "server" }
+                : scenario === "starting-web"
+                  ? { creationSource: "web" }
+                  : {}),
+              ...(scenario === "starting-server-wake" || scenario === "starting-system-wake"
+                ? { systemWake: true }
+                : {}),
             },
           ]
         : [],

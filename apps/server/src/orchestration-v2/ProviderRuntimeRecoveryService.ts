@@ -417,6 +417,8 @@ export const make = Effect.gen(function* () {
           .filter(
             (message) =>
               message.createdBy === "user" &&
+              message.creationSource !== "server" &&
+              message.systemWake !== true &&
               message.scheduledTaskId === undefined &&
               message.notification === undefined &&
               message.delegatedCompletion === undefined,
@@ -427,17 +429,23 @@ export const make = Effect.gen(function* () {
       const retryableRuns = unstartedRuns.filter((run) =>
         retryableMessageIds.has(run.userMessageId),
       );
-      // Nobody reviews a delegated, agent-sent or scheduled prompt, so it is sent again instead.
+      // Nobody reviews these automated prompts, so resend them instead.
       const unattendedRuns = continueAfterRestart
-        ? unstartedRuns.filter((run) =>
-            queuedMessages.some(
-              (message) =>
-                message.id === run.userMessageId &&
-                !retryableMessageIds.has(message.id) &&
-                message.notification === undefined &&
-                message.delegatedCompletion === undefined &&
-                (message.scheduledTaskId !== undefined || message.creationSource === "mcp"),
-            ),
+        ? unstartedRuns.filter(
+            (run) =>
+              // The limit worker re-arms its own auto-resumes below.
+              run.usageLimitContinuationOfRunId === undefined &&
+              queuedMessages.some(
+                (message) =>
+                  message.id === run.userMessageId &&
+                  !retryableMessageIds.has(message.id) &&
+                  message.notification === undefined &&
+                  message.delegatedCompletion === undefined &&
+                  (message.scheduledTaskId !== undefined ||
+                    message.creationSource === "mcp" ||
+                    message.creationSource === "server" ||
+                    message.systemWake === true),
+              ),
           )
         : [];
       const resentRuns: Array<OrchestrationV2ThreadProjection["runs"][number]> = [];

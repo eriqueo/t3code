@@ -805,6 +805,139 @@ it.effect.each([
     }),
 );
 
+it.effect.each([
+  { creationSource: "server" },
+  { creationSource: "server", systemWake: true },
+  { creationSource: "web", systemWake: true },
+] as const)("releases a held wake after a restart continuation: %j", (wake) =>
+  Effect.gen(function* () {
+    const { events, started, layer, startFirstTurn } =
+      yield* nextTurnSelectionHarness("restart-held-wake");
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = yield* startFirstTurn;
+      const source = started[0]!;
+      for (const [text, provenance] of [
+        ["human", { creationSource: "web" }],
+        ["wake", wake],
+      ] as const) {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(text),
+          threadId,
+          messageId: MessageId.make(`message:${text}`),
+          text,
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "user",
+          ...provenance,
+        });
+      }
+      const before = yield* orchestrator.getThreadProjection(threadId);
+      const now = yield* DateTime.now;
+      // Seed the rows restart recovery leaves behind before it dispatches the continuation.
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          ...before.runs.map((run) => ({
+            id: EventId.make(`restart:${run.id}`),
+            type: "run.updated" as const,
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload:
+              run.status === "queued"
+                ? { ...run, queueHeld: true }
+                : { ...run, status: "cancelled" as const, completedAt: now },
+          })),
+          ...before.providerTurns.map((turn) => ({
+            id: EventId.make(`restart:${turn.id}`),
+            type: "provider-turn.updated" as const,
+            threadId,
+            occurredAt: now,
+            payload: { ...turn, status: "cancelled" as const, completedAt: now },
+          })),
+        ],
+      });
+      const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
+        orchestrator.streamDomainEvents.pipe(
+          Stream.filter(predicate),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+      const continuationRunning = yield* watch(
+        (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+      );
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("continue"),
+        threadId,
+        messageId: MessageId.make("message:continue"),
+        text: "Continue where you left off.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "agent",
+        creationSource: "server",
+        restartContinuationOfRunId: source.runId,
+      });
+      yield* worker.drain();
+      yield* Fiber.join(continuationRunning);
+      assert.lengthOf(started, 2);
+      const continuation = started[1]!;
+      const running = yield* orchestrator.getThreadProjection(threadId);
+      const turn = running.providerTurns.find(
+        (row) => row.runAttemptId === continuation.attemptId,
+      )!;
+      assert.deepEqual(
+        running.runs.filter((run) => run.queueHeld).map((run) => run.userMessageId),
+        [MessageId.make("message:human"), MessageId.make("message:wake")],
+      );
+      const completed = yield* watch(
+        (event) =>
+          event.type === "run.updated" &&
+          event.runId === continuation.runId &&
+          event.payload.status === "completed",
+      );
+      yield* Queue.offer(events, {
+        type: "provider_turn.updated",
+        driver,
+        providerTurn: { ...turn, status: "completed", completedAt: yield* DateTime.now },
+      });
+      yield* Queue.offer(events, {
+        type: "turn.terminal",
+        driver,
+        providerThreadId: turn.providerThreadId,
+        providerTurnId: turn.id,
+        runOrdinal: continuation.runOrdinal,
+        status: "completed",
+        failure: null,
+        threadDisposition: "reusable",
+      });
+      yield* Fiber.join(completed);
+      yield* worker.drain();
+      yield* orchestrator.resumeQueuedRuns;
+      yield* worker.drain();
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepInclude(
+        after.runs.find((run) => run.userMessageId === "message:human"),
+        {
+          status: "queued",
+          queueHeld: true,
+        },
+      );
+      assert.equal(
+        after.runs.find((run) => run.userMessageId === "message:wake")?.queueHeld,
+        false,
+      );
+      assert.deepEqual(
+        started.slice(2).map((input) => input.message.text),
+        ["wake"],
+      );
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 it.effect("sends a selected held message once and preserves the remaining queue order", () =>
   Effect.gen(function* () {
     const { started, steered, layer, startFirstTurn } =
