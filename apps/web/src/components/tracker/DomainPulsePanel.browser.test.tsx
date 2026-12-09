@@ -23,10 +23,14 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("./trackerEricProxy", async (original) => {
-  const { withTrackerEricProxy } = await original<typeof import("./trackerEricProxy")>();
+  const proxy = await original<typeof import("./trackerEricProxy")>();
+  const { withTrackerEricProxy } = proxy;
   return {
-    withTrackerEricProxy: (operation: Parameters<typeof withTrackerEricProxy>[0]) =>
-      withTrackerEricProxy(operation, state.protocol),
+    ...proxy,
+    withTrackerEricProxy: (
+      operation: Parameters<typeof withTrackerEricProxy>[0],
+      options: Parameters<typeof withTrackerEricProxy>[1],
+    ) => withTrackerEricProxy(operation, { ...options, protocol: state.protocol }),
   };
 });
 

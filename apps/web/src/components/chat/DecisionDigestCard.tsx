@@ -237,7 +237,9 @@ function CurrentDecisionDigestCard(props: {
     const showSubmitError = (failure: unknown) =>
       setError(failure instanceof Error ? failure.message : gt("Could not submit your answers."));
     try {
-      const saved = await withTrackerEricProxy((proxy) => proxy.submitDigest(item, input));
+      const saved = await withTrackerEricProxy((proxy) => proxy.submitDigest(item, input), {
+        environmentId,
+      });
       const result = await submitDigest({
         environmentId,
         input: saved === true ? { ...input, trackerWrite: "client-confirmed" } : input,

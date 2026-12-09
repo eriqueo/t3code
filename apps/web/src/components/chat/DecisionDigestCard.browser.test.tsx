@@ -15,8 +15,10 @@ vi.mock(import("../tracker/trackerEricProxy"), async (importOriginal) => {
   const proxy = await importOriginal();
   return {
     ...proxy,
-    withTrackerEricProxy: (operation: Parameters<typeof proxy.withTrackerEricProxy>[0]) =>
-      proxy.withTrackerEricProxy(operation, state.protocol),
+    withTrackerEricProxy: (
+      operation: Parameters<typeof proxy.withTrackerEricProxy>[0],
+      options: Parameters<typeof proxy.withTrackerEricProxy>[1],
+    ) => proxy.withTrackerEricProxy(operation, { ...options, protocol: state.protocol }),
   } as typeof proxy;
 });
 

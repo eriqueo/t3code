@@ -1,6 +1,10 @@
+import { EnvironmentId } from "@t3tools/contracts";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
-import { withTrackerEricProxy } from "./trackerEricProxy";
+import { requestTrackerReleaseDecision, withTrackerEricProxy } from "./trackerEricProxy";
+
+const { readPreparedConnection } = vi.hoisted(() => ({ readPreparedConnection: vi.fn() }));
+vi.mock("../../state/session", () => ({ readPreparedConnection }));
 
 const input = {
   workId: "my-project",
@@ -8,7 +12,8 @@ const input = {
   status: "approved" as const,
   comment: "",
 };
-const answer = () => withTrackerEricProxy((proxy) => proxy.answerCard(input), "https:");
+const answer = () =>
+  withTrackerEricProxy((proxy) => proxy.answerCard(input), { protocol: "https:" });
 const mockFetch = () => {
   const fetch = vi.fn<typeof globalThis.fetch>();
   vi.stubGlobal("fetch", fetch);
@@ -18,7 +23,87 @@ const revision = (value: string) => Response.json({ revision: value });
 const project = (title = input.card.title) =>
   Response.json({ cards: [{ ...input.card, id: 1, title, comments: [] }] });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  readPreparedConnection.mockReset();
+});
+
+it.each(["http:", "file:"])("answers via desktop IPC from a %s renderer", async (protocol) => {
+  const environmentId = EnvironmentId.make("tracker-environment");
+  const origin = "https://t3-work.example.test";
+  readPreparedConnection.mockReturnValue({ httpBaseUrl: `${origin}/` });
+  const fetchTrackerEricProxy = vi
+    .fn()
+    .mockResolvedValueOnce({
+      status: 200,
+      ok: true,
+      proxyHeader: "1",
+      text: await revision("r1").text(),
+    })
+    .mockResolvedValueOnce({
+      status: 200,
+      ok: true,
+      proxyHeader: "1",
+      text: await project().text(),
+    })
+    .mockResolvedValueOnce({ status: 200, ok: true, proxyHeader: "1", text: "{}" });
+  vi.stubGlobal("window", { location: { protocol }, desktopBridge: { fetchTrackerEricProxy } });
+  const fetch = mockFetch();
+
+  await expect(
+    withTrackerEricProxy((proxy) => proxy.answerCard(input), { environmentId }),
+  ).resolves.toBe(true);
+  expect(readPreparedConnection).toHaveBeenCalledWith(environmentId);
+  expect(fetch).not.toHaveBeenCalled();
+  expect(fetchTrackerEricProxy.mock.calls).toEqual([
+    [{ origin, method: "GET", path: "/api/tracker-eric/v1/projects/my-project" }],
+    [{ origin, method: "GET", path: "/api/tracker-eric/projects/my-project" }],
+    [
+      {
+        origin,
+        method: "POST",
+        path: "/api/tracker-eric/v1/projects/my-project/cards/1/answer",
+        body: JSON.stringify({ schemaVersion: 1, expectedRevision: "r1", status: "approved" }),
+      },
+    ],
+  ]);
+});
+
+it("uses the linked HTTPS environment for releases from a loopback desktop renderer", async () => {
+  const primary = EnvironmentId.make("desktop-local");
+  const linked = EnvironmentId.make("work");
+  const origin = "https://t3-work.example.test";
+  readPreparedConnection.mockImplementation((environmentId) => ({
+    httpBaseUrl: environmentId === linked ? origin : "http://127.0.0.1:3773",
+  }));
+  const fetchTrackerEricProxy = vi.fn().mockResolvedValue({
+    status: 200,
+    ok: true,
+    proxyHeader: null,
+    text: "{}",
+  });
+  vi.stubGlobal("window", {
+    location: { protocol: "http:" },
+    desktopBridge: { fetchTrackerEricProxy },
+  });
+  const fetch = mockFetch();
+
+  await expect(
+    requestTrackerReleaseDecision(primary, "release-1", "approve"),
+  ).resolves.toBeUndefined();
+  await expect(
+    requestTrackerReleaseDecision(linked, "release-1", "approve"),
+  ).resolves.toMatchObject({ ok: true });
+  await expect(requestTrackerReleaseDecision(linked, "release-2", "reject")).resolves.toMatchObject(
+    { ok: true },
+  );
+
+  expect(fetchTrackerEricProxy.mock.calls).toEqual([
+    [{ origin, method: "POST", path: "/api/tracker-eric/v1/releases/release-1/approve" }],
+    [{ origin, method: "POST", path: "/api/tracker-eric/v1/releases/release-2/reject" }],
+  ]);
+  expect(fetch).not.toHaveBeenCalled();
+});
 
 it("rechecks the card before retrying a stale revision", async () => {
   const fetch = mockFetch()
@@ -55,7 +140,7 @@ it("keeps a changed card from being written", async () => {
 it("falls back on HTTP or a missing proxy and surfaces a Tracker 404", async () => {
   const fetch = mockFetch();
   await expect(
-    withTrackerEricProxy((proxy) => proxy.answerCard(input), "http:"),
+    withTrackerEricProxy((proxy) => proxy.answerCard(input), { protocol: "http:" }),
   ).resolves.toBeUndefined();
   expect(fetch).not.toHaveBeenCalled();
   fetch.mockResolvedValueOnce(new Response(null, { status: 404 }));
@@ -89,7 +174,7 @@ it("reports the handoff failure after a saved answer without falling back to RPC
           comment: "",
           autoHandoff: true,
         }),
-      "https:",
+      { protocol: "https:" },
     ),
   ).resolves.toEqual({ handoffError: "HTTP 405: Handoff endpoint unavailable" });
   expect(fetch.mock.calls[2]?.[1]?.body).toBe(

@@ -59,7 +59,9 @@ function ProjectDecisionCard(props: {
         description: errorText(error),
       });
     try {
-      const saved = await withTrackerEricProxy((proxy) => proxy.answerCard(input));
+      const saved = await withTrackerEricProxy((proxy) => proxy.answerCard(input), {
+        environmentId: props.environmentId,
+      });
       if (saved === true) {
         props.onDecisionSaved?.();
         return true;

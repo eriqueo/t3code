@@ -40,7 +40,7 @@ import { toastManager } from "../ui/toast";
 import { TrackerHubNotice } from "./TrackerPanel";
 import { UnifiedDecisionCard, type UnifiedImmediateSubmission } from "./UnifiedDecisionCard";
 import { UnifiedProjectTitle } from "./UnifiedProjectTitle";
-import { withTrackerEricProxy } from "./trackerEricProxy";
+import { requestTrackerReleaseDecision, withTrackerEricProxy } from "./trackerEricProxy";
 import { TRACKER_PUBLIC_URL } from "./tracker.logic";
 
 type ActiveProjectState = TrackerDomainPulseActiveProject["state"];
@@ -54,6 +54,7 @@ interface ReleaseDecisionOutcome {
 }
 
 function PendingReleaseApprovalList(props: {
+  readonly environmentId: EnvironmentId;
   readonly releases: ReadonlyArray<TrackerPendingRelease>;
   readonly decided: Readonly<Record<string, ReleaseDecisionOutcome>>;
   readonly onDecided: (releaseId: string, outcome: ReleaseDecisionOutcome) => void;
@@ -74,22 +75,20 @@ function PendingReleaseApprovalList(props: {
       delete next[release.id];
       return next;
     });
-    const url = `/api/tracker-eric/v1/releases/${encodeURIComponent(release.id)}/${kind}`;
     try {
-      const response = await fetch(url, {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { Accept: "application/json" },
-      });
-      if (response.ok) {
+      const response = await requestTrackerReleaseDecision(props.environmentId, release.id, kind);
+      if (response?.ok) {
         const label = kind === "approve" ? gt("Release approved") : gt("Release rejected");
         props.onDecided(release.id, { kind, label });
         toastManager.add({ type: "success", title: label });
         return;
       }
+      const status = response?.status ?? 404;
       let reason = "";
       try {
-        const payload = (await response.json()) as { readonly reason?: unknown };
+        const payload = response
+          ? (JSON.parse(await response.text()) as { readonly reason?: unknown })
+          : {};
         if (typeof payload.reason === "string" && payload.reason.trim() !== "") {
           reason = payload.reason.trim();
         }
@@ -97,19 +96,19 @@ function PendingReleaseApprovalList(props: {
         // Non-JSON error body (e.g. Caddy 403/404 or direct t3-serve 404).
       }
       const message =
-        response.status === 404 || response.status === 405
+        status === 404 || status === 405
           ? gt(
               "Direct release approval requires T3 Code over HTTPS via Caddy. Approve in the Projects hub instead.",
             )
           : reason !== ""
             ? gt("Release {action} refused ({status}): {reason}", {
                 action: kind,
-                status: response.status,
+                status,
                 reason,
               })
             : gt(
                 "Release {action} refused ({status}). Use T3 Code over HTTPS via Caddy or open the Projects hub.",
-                { action: kind, status: response.status },
+                { action: kind, status },
               );
       setErrors((current) => ({ ...current, [release.id]: message }));
       toastManager.add({
@@ -817,7 +816,9 @@ export function DomainPulsePanel(props: {
         description: errorText(error),
       });
     try {
-      const saved = await withTrackerEricProxy((proxy) => proxy.answerDomainCard(input));
+      const saved = await withTrackerEricProxy((proxy) => proxy.answerDomainCard(input), {
+        environmentId: props.environmentId,
+      });
       if (saved === undefined) {
         const result = await answerCard({ environmentId: props.environmentId, input });
         if (result._tag === "Success") {
@@ -860,7 +861,9 @@ export function DomainPulsePanel(props: {
   };
 
   const saveWait = async (input: TrackerAckDomainWaitInput) => {
-    const saved = await withTrackerEricProxy((proxy) => proxy.ackDomainWait(input));
+    const saved = await withTrackerEricProxy((proxy) => proxy.ackDomainWait(input), {
+      environmentId: props.environmentId,
+    });
     if (saved === true) {
       setFreshPulse(null);
       polled.refresh();
@@ -1120,6 +1123,7 @@ export function DomainPulsePanel(props: {
           ) : (
             <div className="flex min-w-0 flex-col gap-3">
               <PendingReleaseApprovalList
+                environmentId={props.environmentId}
                 releases={pendingReleases}
                 decided={decidedReleases}
                 onDecided={handleReleaseDecided}
@@ -1401,6 +1405,7 @@ export function DomainPulsePanel(props: {
 
         <Tabs.Panel value="trains" keepMounted className="min-w-0 space-y-3 pt-3">
           <PendingReleaseApprovalList
+            environmentId={props.environmentId}
             releases={pendingReleases}
             decided={decidedReleases}
             onDecided={handleReleaseDecided}

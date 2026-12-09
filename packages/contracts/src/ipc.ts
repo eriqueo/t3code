@@ -1109,6 +1109,22 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+export const DesktopTrackerEricProxyInput = Schema.Struct({
+  origin: Schema.String,
+  path: Schema.String,
+  method: Schema.Literals(["GET", "POST"]),
+  body: Schema.optionalKey(Schema.String),
+});
+export type DesktopTrackerEricProxyInput = typeof DesktopTrackerEricProxyInput.Type;
+
+export const DesktopTrackerEricProxyResult = Schema.Struct({
+  status: Schema.Number,
+  ok: Schema.Boolean,
+  proxyHeader: Schema.NullOr(Schema.String),
+  text: Schema.String,
+});
+export type DesktopTrackerEricProxyResult = typeof DesktopTrackerEricProxyResult.Type;
+
 export interface DesktopBridge {
   getAppBranding: () => DesktopAppBranding | null;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
@@ -1172,6 +1188,9 @@ export interface DesktopBridge {
     options?: { issuePairingToken?: boolean },
   ) => Promise<DesktopSshEnvironmentBootstrap>;
   disconnectSshEnvironment: (target: DesktopSshEnvironmentTarget) => Promise<void>;
+  fetchTrackerEricProxy: (
+    input: DesktopTrackerEricProxyInput,
+  ) => Promise<DesktopTrackerEricProxyResult>;
   fetchSshEnvironmentDescriptor: (httpBaseUrl: string) => Promise<ExecutionEnvironmentDescriptor>;
   bootstrapSshBearerSession: (
     httpBaseUrl: string,
