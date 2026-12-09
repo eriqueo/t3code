@@ -664,6 +664,28 @@ export const OrchestratorMcpModelOption = Schema.Struct({
 });
 export type OrchestratorMcpModelOption = typeof OrchestratorMcpModelOption.Type;
 
+/** One live usage window, as the usage-limits panel shows it. */
+export const OrchestratorMcpHeadroomWindow = Schema.Struct({
+  label: Schema.String,
+  kind: Schema.Literals(["session", "weekly", "monthly", "other"]),
+  usedPercent: Schema.Number,
+  resetsAt: Schema.optional(IsoDateTime),
+  /** Present when the window limits only these models. */
+  models: Schema.optional(Schema.Array(Schema.String)),
+});
+export type OrchestratorMcpHeadroomWindow = typeof OrchestratorMcpHeadroomWindow.Type;
+
+/** The provider's live usage, so an orchestrator can route work to the one with room. */
+export const OrchestratorMcpProviderHeadroom = Schema.Struct({
+  checkedAt: IsoDateTime,
+  /** The most used window that limits every model; omitted when none is read. */
+  usedPercent: Schema.optional(Schema.Number),
+  windows: Schema.Array(OrchestratorMcpHeadroomWindow),
+  /** Why no reading is shown, when there is none. */
+  unavailable: Schema.optional(Schema.String),
+});
+export type OrchestratorMcpProviderHeadroom = typeof OrchestratorMcpProviderHeadroom.Type;
+
 export const OrchestratorMcpProviderCapability = Schema.Struct({
   providerInstanceId: ProviderInstanceId,
   driverKind: ProviderDriverKind,
@@ -682,6 +704,8 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
   canRunChildTask: Schema.Boolean,
   canRunCrossProviderChildTask: Schema.Boolean,
   constraints: Schema.Array(Schema.String),
+  /** Omitted when the provider reports no usage limits. */
+  headroom: Schema.optional(OrchestratorMcpProviderHeadroom),
 });
 export type OrchestratorMcpProviderCapability = typeof OrchestratorMcpProviderCapability.Type;
 

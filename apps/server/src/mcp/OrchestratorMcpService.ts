@@ -37,6 +37,7 @@ import {
   type OrchestratorMcpUpdateScheduledTaskInput,
   type OrchestratorMcpListScheduledTasksInput,
   type ProjectId,
+  type OrchestratorMcpProviderHeadroom,
   type OrchestratorMcpThreadDetail,
   type OrchestratorMcpThreadInterruptInput,
   type OrchestratorMcpThreadInterruptResult,
@@ -71,6 +72,7 @@ import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3too
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
 import {
@@ -396,6 +398,29 @@ function capabilityModelOption(descriptor: ProviderOptionDescriptor): Orchestrat
     values:
       descriptor.type === "boolean" ? [false, true] : descriptor.options.map((choice) => choice.id),
     ...(defaultValue === undefined ? {} : { default: defaultValue }),
+  };
+}
+
+/** The provider's live usage in a few fields, so delegation can follow remaining room. */
+function providerHeadroom(provider: ServerProvider): OrchestratorMcpProviderHeadroom | undefined {
+  const limits = provider.usageLimits;
+  if (limits === undefined) return undefined;
+  const notice = limitsNotice(limits);
+  const windows = limits.unavailable === undefined ? limits.windows : [];
+  const whole = windows.filter((window) => window.modelIds === undefined);
+  return {
+    checkedAt: limits.checkedAt,
+    ...(whole.length === 0
+      ? {}
+      : { usedPercent: Math.round(Math.max(...whole.map((window) => window.usedPercent))) }),
+    windows: windows.map((window) => ({
+      label: window.label,
+      kind: window.kind,
+      usedPercent: Math.round(window.usedPercent),
+      ...(window.resetsAt === undefined ? {} : { resetsAt: window.resetsAt }),
+      ...(window.modelIds === undefined ? {} : { models: [...window.modelIds] }),
+    })),
+    ...(notice === null ? {} : { unavailable: notice }),
   };
 }
 
@@ -2900,6 +2925,7 @@ const make = Effect.gen(function* () {
                   favorite.provider === provider.instanceId && favorite.model === model.slug,
               ),
           });
+          const headroom = providerHeadroom(provider);
           return {
             providerInstanceId: provider.instanceId,
             driverKind: provider.driver,
@@ -2922,6 +2948,7 @@ const make = Effect.gen(function* () {
             canRunChildTask: constraints.length === 0,
             canRunCrossProviderChildTask: constraints.length === 0,
             constraints: [...constraints],
+            ...(headroom === undefined ? {} : { headroom }),
           };
         }),
         features: {

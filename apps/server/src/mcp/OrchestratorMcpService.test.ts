@@ -2365,6 +2365,20 @@ describe("OrchestratorMcpService provider resolution", () => {
           driver: ProviderDriverKind.make("codex"),
         }),
         displayName: "Codex",
+        usageLimits: {
+          checkedAt: "2026-12-09T20:00:00.000Z",
+          windows: [
+            {
+              id: "session",
+              kind: "session",
+              label: "5 hours",
+              usedPercent: 41.6,
+              resetsAt: "2026-12-09T22:00:00.000Z",
+            },
+            { id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 78.2 },
+            { id: "sol", kind: "weekly", label: "Sol", usedPercent: 90, modelIds: ["gpt-6"] },
+          ],
+        },
         models: [
           model("gpt-6", {
             name: "Sol",
@@ -2480,6 +2494,28 @@ describe("OrchestratorMcpService provider resolution", () => {
             },
           ]);
         }),
+    );
+
+    it.effect("reports each provider's live usage headroom beside its models", () =>
+      Effect.gen(function* () {
+        const [codex, opencode] = (yield* capabilitiesWith()).providers;
+        assert.deepEqual(codex?.headroom, {
+          checkedAt: "2026-12-09T20:00:00.000Z",
+          // The Sol-only window limits one model, so the provider-wide figure leaves it out.
+          usedPercent: 78,
+          windows: [
+            {
+              label: "5 hours",
+              kind: "session",
+              usedPercent: 42,
+              resetsAt: "2026-12-09T22:00:00.000Z",
+            },
+            { label: "Weekly", kind: "weekly", usedPercent: 78 },
+            { label: "Sol", kind: "weekly", usedPercent: 90, models: ["gpt-6"] },
+          ],
+        });
+        assert.isUndefined(opencode?.headroom);
+      }),
     );
 
     it.effect("search matches every word and caps each provider's matches", () =>
