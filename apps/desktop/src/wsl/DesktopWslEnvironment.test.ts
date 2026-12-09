@@ -71,10 +71,11 @@ const sh = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 const awaitHolder = (condition: string) =>
   `i=0; until ${condition}; do i=$((i + 1)); [ "$i" -lt 500 ] || exit 1; sleep 0.01; done`;
 
-// Use runtime-entry argv[0] for /proc detection; an open pipe keeps it alive only while this script runs.
+// Read from the pipe to stay alive with the runtime entry as argv[0].
+// Multicall cat binaries use argv[0] to select the command and would exit here.
 const holdRuntimeBusy = (entry: string) =>
   [
-    `exec 7> >(exec -a ${entry} cat >/dev/null 2>&1)`,
+    `exec 7> >(exec -a ${entry} "$BASH" -c 'read -r')`,
     awaitHolder(`grep -qF -- ${entry} /proc/[0-9]*/cmdline 2>/dev/null`),
   ].join("\n");
 
