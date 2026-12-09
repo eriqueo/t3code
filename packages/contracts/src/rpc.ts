@@ -432,6 +432,8 @@ import {
   TrackerPortfolio,
   TrackerRunTrainInput,
   TrackerSetTrainAutoStartInput,
+  TrackerInvestigateTicketsInput,
+  TrackerInvestigateTicketsResult,
   TrackerTrainRun,
   TrackerUpdateWatchInput,
   TrackerStartAgentInput,
@@ -678,6 +680,7 @@ export const WS_METHODS = {
   trackerCreateSubdomain: "tracker.createSubdomain",
   trackerRunTrain: "tracker.runTrain",
   trackerSetTrainAutoStart: "tracker.setTrainAutoStart",
+  trackerInvestigateTickets: "tracker.investigateTickets",
   trackerAnswerCard: "tracker.answerCard",
   trackerAnswerDomainCard: "tracker.answerDomainCard",
   trackerAckDomainWait: "tracker.ackDomainWait",
@@ -1281,6 +1284,12 @@ const WsTrackerRunTrainRpc = Rpc.make(WS_METHODS.trackerRunTrain, {
 const WsTrackerSetTrainAutoStartRpc = Rpc.make(WS_METHODS.trackerSetTrainAutoStart, {
   payload: TrackerSetTrainAutoStartInput,
   success: TrackerDomainPulse,
+  error: trackerRpcError,
+});
+
+const WsTrackerInvestigateTicketsRpc = Rpc.make(WS_METHODS.trackerInvestigateTickets, {
+  payload: TrackerInvestigateTicketsInput,
+  success: TrackerInvestigateTicketsResult,
   error: trackerRpcError,
 });
 
@@ -2716,6 +2725,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsTrackerCreateSubdomainRpc,
   WsTrackerRunTrainRpc,
   WsTrackerSetTrainAutoStartRpc,
+  WsTrackerInvestigateTicketsRpc,
   WsTrackerAnswerCardRpc,
   WsTrackerAnswerDomainCardRpc,
   WsTrackerAckDomainWaitRpc,

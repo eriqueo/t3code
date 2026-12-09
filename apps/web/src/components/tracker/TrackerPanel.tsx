@@ -244,7 +244,13 @@ function AgentActions(props: {
             <Button
               key={action.id}
               size={props.compact ? "xs" : "sm"}
-              variant={action.confirm !== null ? "destructive-outline" : props.compact ? "ghost" : "outline"}
+              variant={
+                action.confirm !== null
+                  ? "destructive-outline"
+                  : props.compact
+                    ? "ghost"
+                    : "outline"
+              }
               className={props.compact ? "min-h-11 justify-start sm:min-h-8" : undefined}
               disabled={sending !== null}
               onClick={() => void send(action)}
@@ -358,6 +364,7 @@ export function TrackerPanel(props: {
   const { threadRef } = props;
   const environmentId = threadRef.environmentId;
   const navigate = useNavigate();
+  const gt = useGT();
   const resolve = useMessages();
   const portfolio = useTrackerPortfolio(environmentId);
   const hubLinkedId = linkedWorkIdForThread(portfolio.value, threadRef.threadId);
@@ -425,8 +432,8 @@ export function TrackerPanel(props: {
     ) : null;
 
   return (
-    <div className="scrollbar-gutter-both h-full min-h-0 overflow-y-auto">
-      <div className="mx-auto flex max-w-2xl flex-col gap-4 p-4">
+    <div className="scrollbar-gutter-both h-full min-h-0 min-w-0 overflow-y-auto">
+      <div className="mx-auto flex w-full min-w-0 max-w-2xl flex-col gap-4 p-4">
         {error ? (
           <TrackerHubNotice error={error} stale={portfolio.value !== null || work.value !== null} />
         ) : null}
@@ -466,8 +473,10 @@ export function TrackerPanel(props: {
                 domainLabel={orchestratedDomain.label}
                 domainColour={orchestratedDomain.colour}
                 standingReason={
-                  portfolio.value?.works.find((entry) => entry.id === work.value?.id)?.standing === true
-                    ? (work.value.closeRefusal ?? "This orchestrator is standing and cannot be closed.")
+                  portfolio.value?.works.find((entry) => entry.id === work.value?.id)?.standing ===
+                  true
+                    ? (work.value.closeRefusal ??
+                      gt("This orchestrator is standing and cannot be closed."))
                     : null
                 }
                 onSendToConversation={
@@ -484,7 +493,7 @@ export function TrackerPanel(props: {
                           type="button"
                           size="xs"
                           variant="outline"
-                          aria-label="Orchestrator actions"
+                          aria-label={gt("Orchestrator actions")}
                           data-domain-actions-trigger="true"
                         />
                       }

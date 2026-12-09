@@ -16,6 +16,8 @@ import {
   type TrackerPlaceThreadInput,
   type TrackerRunTrainInput,
   type TrackerSetTrainAutoStartInput,
+  type TrackerInvestigateTicketsInput,
+  type TrackerInvestigateTicketsResult,
   type TrackerTrainRun,
   type TrackerLinkedThread,
   type TrackerLinkThreadInput,
@@ -134,6 +136,10 @@ export class TrackerHub extends Context.Service<
     readonly setTrainAutoStart: (
       input: TrackerSetTrainAutoStartInput,
     ) => Effect.Effect<TrackerDomainPulse, TrackerHubError>;
+    /** Triggers an immediate ticket-investigation sweep on a domain's orchestrator. */
+    readonly investigateTickets: (
+      input: TrackerInvestigateTicketsInput,
+    ) => Effect.Effect<TrackerInvestigateTicketsResult, TrackerHubError>;
     /** Adds a subdomain to the hub's structure; one already listed is reused. */
     readonly createSubdomain: (
       input: TrackerCreateSubdomainInput,
@@ -710,6 +716,7 @@ export const domainPulseFromHub = (
     hash: text(raw.hash),
     ...(typeof raw.attentionHash === "string" ? { attentionHash: raw.attentionHash } : {}),
     ...(typeof raw.trainAutoStart === "boolean" ? { trainAutoStart: raw.trainAutoStart } : {}),
+    ...(raw.sweepActive === true ? { sweepActive: true } : {}),
     ...(tickets === null ? {} : { tickets }),
     ...(raw.ticketsTruncated === true ? { ticketsTruncated: true } : {}),
     ...(raw.ticketsUnavailable === true ? { ticketsUnavailable: true } : {}),
@@ -725,6 +732,9 @@ export const domainPulseFromHub = (
               : {}),
             ...(typeof ticketCountsRaw.stalled === "number"
               ? { stalled: count(ticketCountsRaw.stalled) }
+              : {}),
+            ...(typeof ticketCountsRaw.urgent === "number"
+              ? { urgent: count(ticketCountsRaw.urgent) }
               : {}),
             ...(typeof ticketCountsRaw.total === "number"
               ? { total: count(ticketCountsRaw.total) }
@@ -1426,6 +1436,39 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
         });
       }
       return yield* domainPulse({ domain: input.domain });
+    }),
+    investigateTickets: Effect.fn("TrackerHub.investigateTickets")(function* (input) {
+      const reply = yield* post(
+        `/api/v1/domains/${encodeURIComponent(input.domain)}/tickets/investigate`,
+        {},
+      );
+      if (!reply.ok) {
+        const refusal = hubRefusal(reply.json, reply.text);
+        if ((reply.status === 404 || reply.status === 405) && refusal.code === "") {
+          return yield* new TrackerHubError({
+            reason: "refused",
+            detail: `This tracker hub does not support ticket investigation yet. Update the hub, then try again. ${formatHubFailure(reply)}`,
+          });
+        }
+        return yield* new TrackerHubError({
+          reason: reply.status === 404 ? "notFound" : "refused",
+          detail: `The tracker hub did not start ticket investigation for ${input.domain}: ${formatHubFailure(reply)}.`,
+        });
+      }
+      const body = record(reply.json);
+      const eligible = body.eligible === true;
+      const reason = textOrNull(body.reason);
+      const openCount = count(body.openCount);
+      const state = eligible
+        ? ("queued" as const)
+        : reason === "orchestrator-delivery-pending" || reason === "orchestrator-thread-busy"
+          ? ("alreadyRunning" as const)
+          : reason === "no-open-tickets"
+            ? ("noOpenTickets" as const)
+            : reason === "wake-cooldown"
+              ? ("coolingDown" as const)
+              : ("blocked" as const);
+      return { state, reason, openCount };
     }),
     createSubdomain: Effect.fn("TrackerHub.createSubdomain")(function* (input) {
       const id = subdomainIdFromLabel(input.label);

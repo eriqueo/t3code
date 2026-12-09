@@ -66,6 +66,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.trackerRunTrain]: AuthOrchestrationOperateScope,
   // Turning automatic trains off or on changes when every domain's work ships.
   [WS_METHODS.trackerSetTrainAutoStart]: AuthOrchestrationOperateScope,
+  // Triggering a domain ticket sweep wakes that domain's background orchestrator.
+  [WS_METHODS.trackerInvestigateTickets]: AuthOrchestrationOperateScope,
   // Starting an agent moves ownership too, and runs a provider on a host.
   [WS_METHODS.trackerStartAgent]: AuthOrchestrationOperateScope,
   [WS_METHODS.trackerAnswerCard]: AuthOrchestrationOperateScope,

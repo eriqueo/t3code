@@ -20,6 +20,12 @@ const state = vi.hoisted(() => ({
   ackCmd: { tag: "ack" },
   ownerCmd: { tag: "owner" },
   trainCmd: { tag: "train" },
+  investigateCmd: { tag: "investigate" },
+  investigateResult: {
+    state: "queued" as "queued" | "alreadyRunning" | "noOpenTickets" | "coolingDown" | "blocked",
+    reason: null as string | null,
+    openCount: 2,
+  },
 }));
 
 vi.mock("./trackerEricProxy", async (original) => {
@@ -55,6 +61,7 @@ vi.mock("~/state/server", async (original) => {
       trackerAckDomainWait: { ...state.ackCmd, permissionAtom: () => null },
       trackerThreadOwner: state.ownerCmd,
       trackerSetTrainAutoStart: { ...state.trainCmd, permissionAtom: () => null },
+      trackerInvestigateTickets: { ...state.investigateCmd, permissionAtom: () => null },
     },
   };
 });
@@ -65,6 +72,9 @@ vi.mock("~/state/use-atom-command", () => ({
       return { _tag: "Success", value: { workId: state.ownerWorkId } };
     }
     state.commands.push(payload);
+    if ((cmd as { tag?: string }).tag === "investigate") {
+      return { _tag: "Success", value: state.investigateResult };
+    }
     if ((cmd as { tag?: string }).tag === "train") {
       const autoStart = (payload as { input: { autoStart: boolean } }).input.autoStart;
       state.pulse = {
@@ -696,7 +706,7 @@ it("renders self-contained waits with drill-down, Tickets tab, compact Standing 
     },
   };
   const onSend = vi.fn(async () => {});
-  const screen = await render(
+  await using screen = await render(
     <DomainPulsePanel
       environmentId={environmentId}
       threadId={pulse.target!.threadId}
@@ -717,7 +727,9 @@ it("renders self-contained waits with drill-down, Tickets tab, compact Standing 
 
   // Self-contained wait renders why, command, URL, numbered steps, and inline drill-down.
   await expect
-    .element(screen.getByText("Locks the Firestore key to root so interactive agents cannot read it."))
+    .element(
+      screen.getByText("Locks the Firestore key to root so interactive agents cannot read it."),
+    )
     .toBeVisible();
   await expect.element(screen.getByText("bash /var/tmp/stage-wizard.sh")).toBeVisible();
   await expect
@@ -731,20 +743,286 @@ it("renders self-contained waits with drill-down, Tickets tab, compact Standing 
 
   // Decision card inline drill-down renders context.
   await screen.getByText("Context & background").click();
-  await expect.element(screen.getByText("Detailed background for inline drill-down.")).toBeVisible();
+  await expect
+    .element(screen.getByText("Detailed background for inline drill-down."))
+    .toBeVisible();
 
-  // Tickets tab shows urgent ticket first, expands inline, and asks orchestrator.
+  // Tickets tab groups Needs Triage before In Progress, expands inline, and asks orchestrator.
   const ticketsTab = screen.getByRole("tab", { name: /^Tickets/ });
   expect(ticketsTab.element().textContent).toBe("Tickets2");
   await ticketsTab.click();
   const rows = [...document.querySelectorAll("[data-ticket-id]")].map((el) =>
     el.getAttribute("data-ticket-id"),
   );
-  expect(rows).toEqual(["infra-168", "infra-212"]);
-  await screen.getByText("Inspect ticket").first().click();
+  expect(rows).toEqual(["infra-212", "infra-168"]);
+  await screen.getByText("Inspect ticket").nth(1).click();
   await expect
     .element(screen.getByText("domains/secrets/declarations/generated.nix"))
     .toBeVisible();
   await screen.getByRole("button", { name: "Ask orchestrator" }).first().click();
   expect(onSend).toHaveBeenCalledWith(expect.stringContaining("infra-168"));
+});
+
+it("groups, filters, collapses, investigates, and live-updates tickets across any domain", async () => {
+  const pulse = samplePulse();
+  state.commands = [];
+  state.refresh.mockClear();
+  state.investigateResult = { state: "queued", reason: null, openCount: 2 };
+  state.pulse = {
+    ...pulse,
+    domain: "datax",
+    orchestrator: "datax-orchestrator",
+    tickets: [
+      {
+        id: "datax-10",
+        status: "open",
+        title: "Open ingestion stall",
+        anchor: "src/ingest.ts",
+        check: "npm test",
+        host: "hwc-work",
+        urgent: true,
+      },
+      {
+        id: "datax-11",
+        status: "reopened",
+        title: "Reopened retry mismatch",
+        anchor: "src/retry.ts",
+        check: "npm test",
+        host: "hwc-xps",
+      },
+      {
+        id: "datax-12",
+        status: "owned",
+        title: "Owned billing worker",
+        owner: "delegate:fix-billing",
+        host: "hwc-work",
+      },
+      {
+        id: "datax-13",
+        status: "claimed",
+        title: "Claimed cache fix",
+        owner: "delegate:fix-cache",
+        revision: "deadbeef1234",
+        host: "hwc-xps",
+      },
+    ],
+    ticketCounts: { open: 1, reopened: 1, owned: 1, claimed: 1, urgent: 1, total: 4 },
+  };
+
+  const renderPanel = () => (
+    <DomainPulsePanel
+      environmentId={environmentId}
+      threadId={pulse.target!.threadId}
+      domainId="datax"
+      domainLabel="DataX"
+      domainColour="#81a1c1"
+      headerMenu={<button type="button">Actions</button>}
+      onSendToConversation={async () => {}}
+    />
+  );
+
+  await using screen = await render(renderPanel());
+  await screen.getByRole("tab", { name: /^Tickets/ }).click();
+
+  // Groups render with accurate headings and counts.
+  await expect.element(screen.getByRole("button", { name: /Needs Triage\s*2/ })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: /In Progress\s*1/ })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: /Ready to Verify\s*1/ })).toBeVisible();
+
+  // Collapsing Needs Triage hides its tickets while keeping other groups open.
+  const triageToggle = screen.getByRole("button", { name: /Needs Triage\s*2/ });
+  await triageToggle.click();
+  await expect.element(triageToggle).toHaveAttribute("aria-expanded", "false");
+  expect(document.querySelector('[data-ticket-id="datax-10"]')).toBeNull();
+  expect(document.querySelector('[data-ticket-id="datax-12"]')).not.toBeNull();
+  await triageToggle.click();
+  await expect.element(triageToggle).toHaveAttribute("aria-expanded", "true");
+
+  // Status + Urgent + Host + Search filters work cleanly.
+  await screen.getByRole("button", { name: /^Urgent/ }).click();
+  expect(
+    [...document.querySelectorAll("[data-ticket-id]")].map((el) =>
+      el.getAttribute("data-ticket-id"),
+    ),
+  ).toEqual(["datax-10"]);
+
+  await screen.getByRole("button", { name: /^All/ }).click();
+  await screen.getByRole("combobox", { name: "Filter by host" }).selectOptions("hwc-xps");
+  expect(
+    [...document.querySelectorAll("[data-ticket-id]")].map((el) =>
+      el.getAttribute("data-ticket-id"),
+    ),
+  ).toEqual(["datax-11", "datax-13"]);
+
+  await screen.getByRole("searchbox", { name: "Search tickets" }).fill("cache");
+  expect(
+    [...document.querySelectorAll("[data-ticket-id]")].map((el) =>
+      el.getAttribute("data-ticket-id"),
+    ),
+  ).toEqual(["datax-13"]);
+
+  await screen.getByRole("button", { name: "Clear filters" }).click();
+  expect(document.querySelectorAll("[data-ticket-id]").length).toBe(4);
+
+  // Investigate tickets button shows unassigned triage count, invokes RPC, refreshes pulse, and stays disabled until refreshed.
+  const investigateBtn = screen.getByRole("button", { name: "Investigate tickets (2)" });
+  await expect.element(investigateBtn).toBeEnabled();
+  await investigateBtn.click();
+  expect(state.commands).toEqual([{ environmentId, input: { domain: "datax" } }]);
+  expect(state.refresh).toHaveBeenCalledTimes(1);
+  await expect.element(screen.getByRole("button", { name: "Investigating…" })).toBeDisabled();
+  await expect.element(screen.getByText(/Started ticket investigation on DataX/)).toBeVisible();
+
+  // Live poll update: sweepActive keeps button disabled with Investigating… and ticket transitions reflect live.
+  state.pulse = {
+    ...state.pulse,
+    fetchedAt: "2026-12-07T12:05:00Z",
+    sweepActive: true,
+    tickets: [
+      {
+        id: "datax-10",
+        status: "owned",
+        title: "Open ingestion stall",
+        owner: "delegate:fix-ingest",
+        host: "hwc-work",
+        urgent: true,
+      },
+      {
+        id: "datax-12",
+        status: "claimed",
+        title: "Owned billing worker",
+        owner: "delegate:fix-billing",
+        revision: "cafebabe",
+        host: "hwc-work",
+      },
+    ],
+    ticketCounts: { open: 0, reopened: 0, owned: 1, claimed: 1, urgent: 1, total: 2 },
+  };
+  await screen.rerender(renderPanel());
+
+  await expect.element(screen.getByRole("button", { name: "Investigating…" })).toBeDisabled();
+  await expect.element(screen.getByText(/Sweep active on DataX orchestrator/)).toBeVisible();
+  expect(document.querySelector('[data-ticket-group="triage"]')).toBeNull();
+  expect(
+    [...document.querySelectorAll('[data-ticket-group="in-progress"] [data-ticket-id]')].map((el) =>
+      el.getAttribute("data-ticket-id"),
+    ),
+  ).toEqual(["datax-10"]);
+  expect(
+    [...document.querySelectorAll('[data-ticket-group="ready-to-verify"] [data-ticket-id]')].map(
+      (el) => el.getAttribute("data-ticket-id"),
+    ),
+  ).toEqual(["datax-12"]);
+
+  // Once the sweep finishes (sweepActive clears on a newer poll), the stale "Started" notice is gone.
+  state.pulse = {
+    ...state.pulse,
+    fetchedAt: "2026-12-07T12:06:00Z",
+    sweepActive: false,
+  };
+  await screen.rerender(renderPanel());
+  expect(screen.getByText(/Started ticket investigation on DataX/).query()).toBeNull();
+});
+
+it("keeps Tickets cards, titles, owners, filters, and expanded details within a narrow 378px desktop sidebar without horizontal overflow", async () => {
+  await page.viewport(1360, 900);
+  const pulse = samplePulse();
+  state.pulse = {
+    ...pulse,
+    tickets: [
+      {
+        id: "infra-168",
+        status: "open",
+        kind: "bug",
+        title: "Security: hwc-work agent UID can read the gauntlets’ Firestore private key",
+        anchor: "domains/secrets/declarations/generated.nix: sr-gauntlet-firestore",
+        check: "As UID 1001 on hwc-work, test ! -r /run/agenix/sr-gauntlet-firestore exits 0",
+        host: "hwc-work",
+        urgent: true,
+        updatedAt: "2026-12-09T12:02:29-07:00",
+      },
+      {
+        id: "infra-220",
+        status: "owned",
+        kind: "bug",
+        title: "SR gauntlet runner rejects the protected DataX source checkout",
+        anchor: "domains/automation/sr-gauntlet/index.nix",
+        check: "sr-gauntlet runs cleanly",
+        owner: "delegate:fix-gauntlet-protected-repos-extra-long-unbroken-name",
+        host: "hwc-work",
+        urgent: true,
+        updatedAt: "2026-12-09T12:37:00-07:00",
+      },
+      {
+        id: "infra-195",
+        status: "claimed",
+        kind: "bug",
+        title: "hwc-work nightly BorgBackup fails (worker-failed) after T3 isolation",
+        anchor:
+          "/var/lib/borg/hwc-work/very-long-unbroken-segment-with-no-spaces-whatsoever-1234567890",
+        check: "systemctl start borgbackup-job-hwc-work",
+        owner: "delegate:fix-hwc-work-borg-t3-isolation",
+        revision: "abcdef1234567890",
+        host: "hwc-work",
+        updatedAt: "2026-12-09T12:15:00-07:00",
+      },
+    ],
+    ticketCounts: { open: 1, owned: 1, claimed: 1, urgent: 2, total: 3 },
+  };
+  await using screen = await render(
+    <div style={{ width: 378, height: 878 }} className="flex min-h-0 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-right-panel-surface-content>
+        <div
+          data-testid="tracker-scrollport"
+          className="scrollbar-gutter-both h-full min-h-0 min-w-0 overflow-y-auto"
+        >
+          <div className="mx-auto flex w-full min-w-0 max-w-2xl flex-col gap-4 p-4">
+            <DomainPulsePanel
+              environmentId={environmentId}
+              threadId={pulse.target!.threadId}
+              domainId="infra"
+              domainLabel="Infra"
+              domainColour="#7e94a8"
+              headerMenu={<button type="button">Actions</button>}
+              onSendToConversation={async () => {}}
+            />
+          </div>
+        </div>
+      </div>
+    </div>,
+  );
+  await screen.getByRole("tab", { name: /^Tickets/ }).click();
+  // Expand the ticket with the long unbroken anchor path too.
+  await screen.getByText("Inspect ticket").nth(2).click();
+
+  const scrollport = screen.container.querySelector<HTMLElement>(
+    '[data-testid="tracker-scrollport"]',
+  )!;
+  const viewportRect = scrollport.getBoundingClientRect();
+  const cards = [...screen.container.querySelectorAll<HTMLElement>("[data-ticket-id]")];
+  const titles = [...screen.container.querySelectorAll<HTMLElement>("[data-ticket-id] > p")];
+  const tabs = [...screen.container.querySelectorAll<HTMLElement>('[role="tab"]')];
+  const diagnostics = {
+    scrollWidth: scrollport.scrollWidth,
+    clientWidth: scrollport.clientWidth,
+    viewportRight: viewportRect.right,
+    maxCardRight: Math.max(...cards.map((c) => c.getBoundingClientRect().right)),
+    maxTitleRight: Math.max(...titles.map((t) => t.getBoundingClientRect().right)),
+    maxTabRight: Math.max(...tabs.map((t) => t.getBoundingClientRect().right)),
+  };
+  expect(diagnostics.scrollWidth, JSON.stringify(diagnostics)).toBeLessThanOrEqual(
+    diagnostics.clientWidth + 1,
+  );
+  expect(diagnostics.maxCardRight, JSON.stringify(diagnostics)).toBeLessThanOrEqual(
+    diagnostics.viewportRight + 1,
+  );
+  expect(diagnostics.maxTitleRight, JSON.stringify(diagnostics)).toBeLessThanOrEqual(
+    diagnostics.viewportRight + 1,
+  );
+  expect(diagnostics.maxTabRight, JSON.stringify(diagnostics)).toBeLessThanOrEqual(
+    diagnostics.viewportRight + 1,
+  );
+  for (const title of titles) {
+    expect(title.scrollWidth).toBeLessThanOrEqual(title.clientWidth + 1);
+  }
 });

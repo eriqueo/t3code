@@ -2899,6 +2899,7 @@ export const layerWsRpc = (
         [WS_METHODS.trackerCreateSubdomain]: (input) => trackerHub.createSubdomain(input),
         [WS_METHODS.trackerRunTrain]: (input) => trackerHub.runTrain(input),
         [WS_METHODS.trackerSetTrainAutoStart]: (input) => trackerHub.setTrainAutoStart(input),
+        [WS_METHODS.trackerInvestigateTickets]: (input) => trackerHub.investigateTickets(input),
         [WS_METHODS.trackerAnswerCard]: (input) => trackerHub.answerCard(input),
         [WS_METHODS.trackerAnswerDomainCard]: (input) => trackerHub.answerDomainCard(input),
         [WS_METHODS.trackerAckDomainWait]: (input) => trackerHub.ackDomainWait(input),

@@ -522,6 +522,7 @@ export const TrackerDomainPulseTicketCounts = Schema.Struct({
   claimed: Schema.Number,
   reopened: Schema.optionalKey(Schema.Number),
   stalled: Schema.optionalKey(Schema.Number),
+  urgent: Schema.optionalKey(Schema.Number),
   total: Schema.optionalKey(Schema.Number),
 });
 export type TrackerDomainPulseTicketCounts = typeof TrackerDomainPulseTicketCounts.Type;
@@ -584,6 +585,8 @@ export const TrackerDomainPulse = Schema.Struct({
   trainAutoStart: Schema.optionalKey(Schema.Boolean),
   /** Pending risky-release approvals from `GET /api/v1/releases` (`status === "pending"`). */
   pendingReleases: Schema.optionalKey(Schema.Array(TrackerPendingRelease)),
+  /** True while the domain orchestrator's background sweep is pending delivery or actively running. */
+  sweepActive: Schema.optionalKey(Schema.Boolean),
   /** Active domain tickets (open/owned/claimed/reopened/stalled); absent on older hubs. */
   tickets: Schema.optionalKey(Schema.Array(TrackerDomainPulseTicket)),
   ticketCounts: Schema.optionalKey(TrackerDomainPulseTicketCounts),
@@ -626,6 +629,18 @@ export const TrackerSetTrainAutoStartInput = Schema.Struct({
   autoStart: Schema.Boolean,
 });
 export type TrackerSetTrainAutoStartInput = typeof TrackerSetTrainAutoStartInput.Type;
+
+export const TrackerInvestigateTicketsInput = Schema.Struct({
+  domain: TrimmedNonEmptyString.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,63}$/)),
+});
+export type TrackerInvestigateTicketsInput = typeof TrackerInvestigateTicketsInput.Type;
+
+export const TrackerInvestigateTicketsResult = Schema.Struct({
+  state: Schema.Literals(["queued", "alreadyRunning", "noOpenTickets", "coolingDown", "blocked"]),
+  reason: Schema.NullOr(Schema.String),
+  openCount: Schema.Number,
+});
+export type TrackerInvestigateTicketsResult = typeof TrackerInvestigateTicketsResult.Type;
 
 export const TrackerAnswerDomainCardInput = Schema.Struct({
   domain: TrimmedNonEmptyString.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,63}$/)),

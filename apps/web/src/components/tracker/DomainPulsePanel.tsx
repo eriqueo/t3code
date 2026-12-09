@@ -13,6 +13,7 @@ import {
   type TrackerDomainPulseCounts,
   type TrackerDomainPulseDecision,
   type TrackerDomainPulseTicket,
+  type TrackerDomainPulseTicketCounts,
   type TrackerDomainPulseWait,
   type TrackerPendingRelease,
 } from "@t3tools/contracts";
@@ -22,6 +23,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ClockIcon,
+  PlayIcon,
   SlidersHorizontalIcon,
 } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
@@ -692,6 +694,19 @@ function waitReceiptKey(wait: TrackerDomainPulseWait & { readonly key: string })
   return `${wait.key}\n${wait.text}\n${wait.due ?? ""}\n${wait.severity ?? ""}`;
 }
 
+type TicketFilterId = "all" | "open" | "owned" | "claimed" | "urgent";
+type TicketGroupId = "triage" | "in-progress" | "ready-to-verify";
+
+function isTriageStatus(status: string): boolean {
+  return status === "open" || status === "reopened" || status === "stalled";
+}
+
+function ticketGroupOf(status: string): TicketGroupId {
+  if (status === "owned") return "in-progress";
+  if (status === "claimed") return "ready-to-verify";
+  return "triage";
+}
+
 function ticketStatusOrder(status: string): number {
   switch (status) {
     case "stalled":
@@ -709,18 +724,61 @@ function ticketStatusOrder(status: string): number {
   }
 }
 
+function ticketMatchesFilter(ticket: TrackerDomainPulseTicket, filter: TicketFilterId): boolean {
+  switch (filter) {
+    case "all":
+      return true;
+    case "open":
+      return isTriageStatus(ticket.status);
+    case "owned":
+      return ticket.status === "owned";
+    case "claimed":
+      return ticket.status === "claimed";
+    case "urgent":
+      return ticket.urgent === true;
+  }
+}
+
+function ticketMatchesSearch(ticket: TrackerDomainPulseTicket, needle: string): boolean {
+  if (needle === "") return true;
+  const haystacks = [
+    ticket.id,
+    ticket.title,
+    ticket.status,
+    ticket.owner ?? "",
+    ticket.host ?? "",
+    ticket.anchor ?? "",
+    ticket.kind ?? "",
+  ];
+  return haystacks.some((value) => value.toLowerCase().includes(needle));
+}
+
 function DomainTicketList(props: {
   readonly environmentId: EnvironmentId;
   readonly domainId: string;
+  readonly domainLabel: string;
   readonly fallbackHubUrl: string;
   readonly tickets: ReadonlyArray<TrackerDomainPulseTicket>;
+  readonly ticketCounts: TrackerDomainPulseTicketCounts | undefined;
   readonly totalCount: number;
   readonly truncated: boolean;
   readonly unavailable: boolean;
+  readonly sweepActive: boolean;
+  readonly investigating: boolean;
+  readonly canInvestigate: boolean;
+  readonly investigateNotice: string | null;
+  readonly onInvestigateTickets: () => Promise<void>;
   readonly onAskOrchestrator?: ((message: string) => Promise<void>) | undefined;
 }) {
   const gt = useGT();
   const [askingId, setAskingId] = useState<string | null>(null);
+  const [filter, setFilter] = useState<TicketFilterId>("all");
+  const [query, setQuery] = useState("");
+  const [hostFilter, setHostFilter] = useState<string>("all");
+  const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<TicketGroupId>>(
+    () => new Set(),
+  );
+
   const sorted = [...props.tickets].sort(
     (a, b) =>
       Number(Boolean(b.urgent)) - Number(Boolean(a.urgent)) ||
@@ -728,21 +786,74 @@ function DomainTicketList(props: {
       a.id.localeCompare(b.id),
   );
 
-  if (props.unavailable) {
-    return (
-      <p className="text-destructive-foreground text-sm" role="alert">
-        <T>Could not load domain tickets from Tracker.</T>
-      </p>
-    );
-  }
+  const openTriageCount =
+    props.ticketCounts !== undefined
+      ? props.ticketCounts.open +
+        (props.ticketCounts.reopened ?? 0) +
+        (props.ticketCounts.stalled ?? 0)
+      : sorted.filter((ticket) => isTriageStatus(ticket.status)).length;
+  const ownedCount =
+    props.ticketCounts?.owned ?? sorted.filter((ticket) => ticket.status === "owned").length;
+  const claimedCount =
+    props.ticketCounts?.claimed ?? sorted.filter((ticket) => ticket.status === "claimed").length;
+  const urgentCount =
+    props.ticketCounts?.urgent ?? sorted.filter((ticket) => ticket.urgent === true).length;
 
-  if (sorted.length === 0) {
-    return (
-      <p className="text-muted-foreground text-sm">
-        <T>No active tickets in this domain.</T>
-      </p>
-    );
-  }
+  const distinctHosts = [
+    ...new Set(
+      sorted
+        .map((ticket) => ticket.host)
+        .filter((host): host is string => host !== undefined && host !== ""),
+    ),
+  ].sort((a, b) => a.localeCompare(b));
+  const activeHostFilter =
+    hostFilter !== "all" && distinctHosts.includes(hostFilter) ? hostFilter : "all";
+  const normalizedQuery = query.trim().toLowerCase();
+  const hasActiveFilters = filter !== "all" || normalizedQuery !== "" || activeHostFilter !== "all";
+
+  const filtered = sorted.filter(
+    (ticket) =>
+      ticketMatchesFilter(ticket, filter) &&
+      (activeHostFilter === "all" || ticket.host === activeHostFilter) &&
+      ticketMatchesSearch(ticket, normalizedQuery),
+  );
+
+  const groups: ReadonlyArray<{
+    readonly id: TicketGroupId;
+    readonly title: string;
+    readonly tickets: ReadonlyArray<TrackerDomainPulseTicket>;
+  }> = [
+    {
+      id: "triage" as const,
+      title: gt("Needs Triage"),
+      tickets: filtered.filter((ticket) => ticketGroupOf(ticket.status) === "triage"),
+    },
+    {
+      id: "in-progress" as const,
+      title: gt("In Progress"),
+      tickets: filtered.filter((ticket) => ticketGroupOf(ticket.status) === "in-progress"),
+    },
+    {
+      id: "ready-to-verify" as const,
+      title: gt("Ready to Verify"),
+      tickets: filtered.filter((ticket) => ticketGroupOf(ticket.status) === "ready-to-verify"),
+    },
+  ].filter((group) => group.tickets.length > 0);
+
+  const toggleGroup = (groupId: TicketGroupId) => {
+    setCollapsedGroups((current) => {
+      const next = new Set(current);
+      if (next.has(groupId)) next.delete(groupId);
+      else next.add(groupId);
+      return next;
+    });
+  };
+
+  const clearFilters = () => {
+    setFilter("all");
+    setQuery("");
+    setHostFilter("all");
+  };
 
   const askAbout = async (ticket: TrackerDomainPulseTicket) => {
     if (!props.onAskOrchestrator) return;
@@ -766,140 +877,371 @@ function DomainTicketList(props: {
     }
   };
 
+  if (props.unavailable) {
+    return (
+      <p className="text-destructive-foreground text-sm" role="alert">
+        <T>Could not load domain tickets from Tracker.</T>
+      </p>
+    );
+  }
+
+  const isRunning = props.investigating || props.sweepActive;
+  const investigateDisabled = isRunning || openTriageCount === 0 || !props.canInvestigate;
+
+  const filterButtons: ReadonlyArray<{
+    readonly id: TicketFilterId;
+    readonly label: string;
+    readonly count: number;
+  }> = [
+    { id: "all", label: gt("All"), count: props.totalCount },
+    { id: "open", label: gt("Open"), count: openTriageCount },
+    { id: "owned", label: gt("Owned"), count: ownedCount },
+    { id: "claimed", label: gt("Claimed"), count: claimedCount },
+    { id: "urgent", label: gt("Urgent"), count: urgentCount },
+  ];
+
   return (
-    <ul className="flex min-w-0 flex-col gap-2" data-domain-tickets="true">
-      {sorted.map((ticket) => (
-        <li
-          key={ticket.id}
-          data-ticket-id={ticket.id}
-          className="flex min-w-0 flex-col gap-1.5 border border-border bg-card p-3"
-        >
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="font-mono text-xs font-medium text-foreground">{ticket.id}</span>
-            <Badge
-              variant={
-                ticket.status === "claimed"
-                  ? "info"
-                  : ticket.status === "owned"
-                    ? "outline"
-                    : "warning"
-              }
-              size="sm"
-            >
-              {ticket.status}
-            </Badge>
-            {ticket.urgent ? (
-              <Badge variant="error" size="sm">
-                <T>Urgent</T>
-              </Badge>
-            ) : null}
-            {ticket.host !== undefined ? (
-              <span className="font-mono text-xs text-muted-foreground">{ticket.host}</span>
-            ) : null}
-          </div>
-
-          <p className="text-sm font-medium leading-snug wrap-anywhere text-foreground">
-            {ticket.title}
-          </p>
-
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-            {ticket.owner !== undefined ? (
-              ticket.ownerLink !== undefined ? (
-                <UnifiedProjectTitle
-                  environmentId={props.environmentId}
-                  title={ticket.owner}
-                  link={ticket.ownerLink}
-                  hubProject={ticket.owner}
-                />
-              ) : (
-                <span className="font-mono">{ticket.owner}</span>
-              )
-            ) : (
-              <span>
-                <T>Unassigned</T>
-              </span>
-            )}
-            {ticket.updatedAt !== undefined ? (
-              <span>{formatMonthDayTime(ticket.updatedAt) || ticket.updatedAt}</span>
-            ) : null}
-          </div>
-
-          <details
-            name="ticket-drilldown"
-            className="text-xs text-muted-foreground"
-            data-ticket-drilldown="true"
+    <div className="flex min-w-0 flex-col gap-3" data-domain-tickets="true">
+      <div className="flex min-w-0 flex-col gap-2" data-tickets-toolbar="true">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant={openTriageCount > 0 && !isRunning ? "default" : "outline"}
+            disabled={investigateDisabled}
+            data-investigate-tickets="true"
+            onClick={() => void props.onInvestigateTickets()}
           >
-            <summary className="flex min-h-9 cursor-pointer select-none items-center py-1 text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:min-h-6">
-              <T>Inspect ticket</T>
-            </summary>
-            <div className="mt-1.5 flex flex-col gap-1.5 leading-relaxed">
-              {ticket.anchor !== undefined ? (
-                <div>
-                  <span className="font-mono text-foreground">
-                    <T>Affected:</T>{" "}
-                  </span>
-                  <span className="wrap-anywhere">{ticket.anchor}</span>
-                </div>
-              ) : null}
-              {ticket.check !== undefined ? (
-                <div>
-                  <span className="font-mono text-foreground">
-                    <T>Pass check:</T>{" "}
-                  </span>
-                  <span className="wrap-anywhere">{ticket.check}</span>
-                </div>
-              ) : null}
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                {ticket.revision !== undefined ? (
-                  <span className="font-mono">
-                    <T>
-                      Rev <Var>{ticket.revision.slice(0, 7)}</Var>
-                    </T>
-                  </span>
-                ) : null}
-                {ticket.attempts !== undefined && ticket.attempts > 0 ? (
-                  <span className="font-mono">
-                    {gt("{count, plural, one {# attempt} other {# attempts}}", {
-                      count: ticket.attempts,
-                    })}
-                  </span>
-                ) : null}
-                <a
-                  href={ticket.url ?? props.fallbackHubUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-foreground underline underline-offset-4"
-                >
-                  <T>Open in Hub</T>
-                  <ArrowUpRightIcon className="size-3" aria-hidden />
-                </a>
-              </div>
-              {props.onAskOrchestrator ? (
-                <div className="pt-1">
-                  <Button
+            {isRunning ? <ClockIcon aria-hidden /> : <PlayIcon aria-hidden />}
+            {isRunning
+              ? gt("Investigating…")
+              : openTriageCount > 0
+                ? gt("Investigate tickets ({count})", { count: openTriageCount })
+                : gt("Investigate tickets")}
+          </Button>
+          {openTriageCount === 0 && sorted.length > 0 ? (
+            <span className="text-muted-foreground text-xs">
+              <T>All active tickets assigned</T>
+            </span>
+          ) : null}
+        </div>
+
+        {props.sweepActive ? (
+          <p
+            role="status"
+            data-tickets-sweep-status="active"
+            className="text-xs leading-relaxed wrap-anywhere text-foreground"
+          >
+            {gt("Sweep active on {domain} orchestrator. Ticket updates appear automatically.", {
+              domain: props.domainLabel,
+            })}
+          </p>
+        ) : props.investigateNotice !== null ? (
+          <p
+            role="status"
+            data-tickets-sweep-status="notice"
+            className="text-xs leading-relaxed wrap-anywhere text-foreground"
+          >
+            {props.investigateNotice}
+          </p>
+        ) : null}
+      </div>
+
+      {sorted.length === 0 ? (
+        <p className="text-muted-foreground text-sm">
+          <T>No active tickets in this domain.</T>
+        </p>
+      ) : (
+        <>
+          <div className="flex min-w-0 flex-col gap-2" data-ticket-filters="true">
+            <div
+              role="group"
+              aria-label={gt("Filter tickets by status")}
+              className="flex min-w-0 flex-wrap items-center gap-1.5"
+            >
+              {filterButtons.map((item) => {
+                const pressed = filter === item.id;
+                return (
+                  <button
+                    key={item.id}
                     type="button"
-                    size="xs"
-                    variant="outline"
-                    disabled={askingId !== null}
-                    onClick={() => void askAbout(ticket)}
+                    aria-pressed={pressed}
+                    data-ticket-filter={item.id}
+                    onClick={() => setFilter(item.id)}
+                    className={cn(
+                      "inline-flex min-h-11 items-center gap-1 border px-2 py-1 text-xs font-medium text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:min-h-7",
+                      pressed
+                        ? "border-foreground bg-secondary font-semibold"
+                        : "border-border bg-background hover:bg-accent/50",
+                    )}
                   >
-                    {askingId === ticket.id ? <T>Asking…</T> : <T>Ask orchestrator</T>}
-                  </Button>
-                </div>
+                    <span>{item.label}</span>
+                    <span className="font-mono tabular-nums">{item.count}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.currentTarget.value)}
+                placeholder={gt("Filter tickets…")}
+                aria-label={gt("Search tickets")}
+                data-ticket-search="true"
+                className="h-11 min-w-0 flex-1 border border-input bg-background px-2.5 text-base text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring sm:h-8 sm:text-sm"
+              />
+              {distinctHosts.length > 1 ? (
+                <select
+                  aria-label={gt("Filter by host")}
+                  data-ticket-host-filter="true"
+                  value={activeHostFilter}
+                  onChange={(event) => setHostFilter(event.currentTarget.value)}
+                  className="h-11 min-w-0 max-w-full border border-input bg-background px-2 text-base text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:h-8 sm:text-xs"
+                >
+                  <option value="all">{gt("All hosts")}</option>
+                  {distinctHosts.map((host) => (
+                    <option key={host} value={host}>
+                      {host}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+              {hasActiveFilters ? (
+                <Button type="button" size="xs" variant="ghost" onClick={clearFilters}>
+                  <T>Clear filters</T>
+                </Button>
               ) : null}
             </div>
-          </details>
-        </li>
-      ))}
-      {props.truncated ? (
-        <li className="text-muted-foreground text-xs">
-          {gt("Showing top {shown} of {total} active tickets.", {
-            shown: sorted.length,
-            total: props.totalCount,
-          })}
-        </li>
-      ) : null}
-    </ul>
+          </div>
+
+          {groups.length === 0 ? (
+            <div className="flex min-w-0 flex-col gap-2 border border-border bg-card p-3 text-sm text-muted-foreground">
+              <p>
+                <T>No tickets match the current filter.</T>
+              </p>
+              {props.truncated ? (
+                <p className="text-xs leading-relaxed">
+                  {gt(
+                    "Showing top {shown} of {total} active tickets. Matching tickets may be outside this window.",
+                    { shown: sorted.length, total: props.totalCount },
+                  )}{" "}
+                  <a
+                    href={props.fallbackHubUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-foreground underline underline-offset-4"
+                  >
+                    <T>Open in Hub</T>
+                    <ArrowUpRightIcon className="size-3" aria-hidden />
+                  </a>
+                </p>
+              ) : null}
+            </div>
+          ) : (
+            <div className="flex min-w-0 flex-col gap-3">
+              {groups.map((group) => {
+                const isOpen = !collapsedGroups.has(group.id);
+                return (
+                  <section
+                    key={group.id}
+                    data-ticket-group={group.id}
+                    className="flex min-w-0 flex-col gap-2"
+                  >
+                    <button
+                      type="button"
+                      aria-expanded={isOpen}
+                      data-ticket-group-toggle={group.id}
+                      onClick={() => toggleGroup(group.id)}
+                      className="flex min-h-11 w-full min-w-0 items-center justify-between gap-2 border-b border-border pb-1 text-left focus-visible:outline-2 focus-visible:outline-ring sm:min-h-8"
+                    >
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <ChevronDownIcon
+                          aria-hidden
+                          className={cn(
+                            "size-3.5 shrink-0 text-foreground",
+                            !isOpen && "-rotate-90",
+                          )}
+                        />
+                        <span className="font-serif text-base wrap-anywhere text-foreground">
+                          {group.title}
+                        </span>
+                      </span>
+                      <span className="shrink-0 font-mono text-sm tabular-nums text-foreground">
+                        {group.tickets.length}
+                      </span>
+                    </button>
+
+                    {isOpen ? (
+                      <ul className="flex min-w-0 flex-col gap-2">
+                        {group.tickets.map((ticket) => (
+                          <li
+                            key={ticket.id}
+                            data-ticket-id={ticket.id}
+                            className="flex min-w-0 flex-col gap-1.5 border border-border bg-card p-3"
+                          >
+                            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                              <span className="font-mono text-xs font-medium text-foreground">
+                                {ticket.id}
+                              </span>
+                              <Badge
+                                variant={
+                                  ticket.status === "claimed"
+                                    ? "info"
+                                    : ticket.status === "owned"
+                                      ? "outline"
+                                      : ticket.status === "stalled"
+                                        ? "error"
+                                        : "warning"
+                                }
+                                size="sm"
+                              >
+                                {ticket.status}
+                              </Badge>
+                              {ticket.urgent ? (
+                                <Badge variant="error" size="sm">
+                                  <T>Urgent</T>
+                                </Badge>
+                              ) : null}
+                              {ticket.host !== undefined ? (
+                                <span className="min-w-0 font-mono text-xs wrap-anywhere text-muted-foreground">
+                                  {ticket.host}
+                                </span>
+                              ) : null}
+                            </div>
+
+                            <p className="min-w-0 text-sm font-medium leading-snug wrap-anywhere text-foreground">
+                              {ticket.title}
+                            </p>
+
+                            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                              {ticket.owner !== undefined ? (
+                                ticket.ownerLink !== undefined ? (
+                                  <span className="min-w-0 max-w-full">
+                                    <UnifiedProjectTitle
+                                      environmentId={props.environmentId}
+                                      title={ticket.owner}
+                                      link={ticket.ownerLink}
+                                      hubProject={ticket.owner}
+                                    />
+                                  </span>
+                                ) : (
+                                  <span className="min-w-0 font-mono wrap-anywhere">
+                                    {ticket.owner}
+                                  </span>
+                                )
+                              ) : (
+                                <span>
+                                  <T>Unassigned</T>
+                                </span>
+                              )}
+                              {ticket.updatedAt !== undefined ? (
+                                <span className="shrink-0">
+                                  {formatMonthDayTime(ticket.updatedAt) || ticket.updatedAt}
+                                </span>
+                              ) : null}
+                            </div>
+
+                            <details
+                              name={`ticket-drilldown-${props.domainId}`}
+                              className="min-w-0 text-xs text-muted-foreground"
+                              data-ticket-drilldown="true"
+                            >
+                              <summary className="flex min-h-11 cursor-pointer select-none items-center py-1 text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:min-h-6">
+                                <T>Inspect ticket</T>
+                              </summary>
+                              <div className="mt-1.5 flex min-w-0 flex-col gap-1.5 leading-relaxed">
+                                {ticket.anchor !== undefined ? (
+                                  <div className="min-w-0">
+                                    <span className="font-mono text-foreground">
+                                      <T>Affected:</T>{" "}
+                                    </span>
+                                    <span className="wrap-anywhere">{ticket.anchor}</span>
+                                  </div>
+                                ) : null}
+                                {ticket.check !== undefined ? (
+                                  <div className="min-w-0">
+                                    <span className="font-mono text-foreground">
+                                      <T>Pass check:</T>{" "}
+                                    </span>
+                                    <span className="wrap-anywhere">{ticket.check}</span>
+                                  </div>
+                                ) : null}
+                                <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                                  {ticket.revision !== undefined ? (
+                                    <span className="font-mono">
+                                      <T>
+                                        Rev <Var>{ticket.revision.slice(0, 7)}</Var>
+                                      </T>
+                                    </span>
+                                  ) : null}
+                                  {ticket.attempts !== undefined && ticket.attempts > 0 ? (
+                                    <span className="font-mono">
+                                      {gt("{count, plural, one {# attempt} other {# attempts}}", {
+                                        count: ticket.attempts,
+                                      })}
+                                    </span>
+                                  ) : null}
+                                  <a
+                                    href={ticket.url ?? props.fallbackHubUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex items-center gap-1 text-foreground underline underline-offset-4"
+                                  >
+                                    <T>Open in Hub</T>
+                                    <ArrowUpRightIcon className="size-3" aria-hidden />
+                                  </a>
+                                </div>
+                                {props.onAskOrchestrator ? (
+                                  <div className="pt-1">
+                                    <Button
+                                      type="button"
+                                      size="xs"
+                                      variant="outline"
+                                      disabled={askingId !== null}
+                                      onClick={() => void askAbout(ticket)}
+                                    >
+                                      {askingId === ticket.id ? (
+                                        <T>Asking…</T>
+                                      ) : (
+                                        <T>Ask orchestrator</T>
+                                      )}
+                                    </Button>
+                                  </div>
+                                ) : null}
+                              </div>
+                            </details>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </section>
+                );
+              })}
+            </div>
+          )}
+
+          {props.truncated && groups.length > 0 ? (
+            <p className="text-muted-foreground text-xs leading-relaxed">
+              {gt("Showing top {shown} of {total} active tickets.", {
+                shown: sorted.length,
+                total: props.totalCount,
+              })}{" "}
+              <a
+                href={props.fallbackHubUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-foreground underline underline-offset-4"
+              >
+                <T>Open in Hub</T>
+                <ArrowUpRightIcon className="size-3" aria-hidden />
+              </a>
+            </p>
+          ) : null}
+        </>
+      )}
+    </div>
   );
 }
 
@@ -943,8 +1285,20 @@ export function DomainPulsePanel(props: {
   const canSetTrainAutoStart = useAtomValue(
     serverEnvironment.trackerSetTrainAutoStart.permissionAtom(props.environmentId),
   );
+  const investigateTickets = useAtomCommand(serverEnvironment.trackerInvestigateTickets, {
+    reportFailure: false,
+  });
+  const canInvestigateTickets = useAtomValue(
+    serverEnvironment.trackerInvestigateTickets.permissionAtom(props.environmentId),
+  );
   // The value being saved; null once the hub answered, so a failure shows the prior state.
   const [pendingTrainAutoStart, setPendingTrainAutoStart] = useState<boolean | null>(null);
+  const [investigatingTickets, setInvestigatingTickets] = useState(false);
+  const [queuedAtFetch, setQueuedAtFetch] = useState<string | null>(null);
+  const [investigateNotice, setInvestigateNotice] = useState<{
+    readonly text: string;
+    readonly queuedAtFetch: string | null;
+  } | null>(null);
 
   // Hold the freshest write response until the 5-second poll catches up.
   const [freshPulse, setFreshPulse] = useState<TrackerDomainPulse | null>(null);
@@ -1171,6 +1525,79 @@ export function DomainPulsePanel(props: {
         type: "error",
         title: gt("Could not change automatic trains"),
         description: errorText(squashAtomCommandFailure(result)),
+      });
+    }
+  };
+
+  const handleInvestigateTickets = async () => {
+    const fetchBefore = pulse.fetchedAt;
+    setInvestigatingTickets(true);
+    setInvestigateNotice(null);
+    const result = await investigateTickets({
+      environmentId: props.environmentId,
+      input: { domain: props.domainId },
+    });
+    setInvestigatingTickets(false);
+    if (result._tag === "Success") {
+      const { state, reason, openCount } = result.value;
+      polled.refresh();
+      if (state === "queued") {
+        setQueuedAtFetch(fetchBefore);
+        const message = gt(
+          "Started ticket investigation on {domain} ({count, plural, one {# open ticket} other {# open tickets}}).",
+          { domain: props.domainLabel, count: openCount },
+        );
+        setInvestigateNotice({ text: message, queuedAtFetch: fetchBefore });
+        toastManager.add({
+          type: "success",
+          title: gt("Ticket investigation started"),
+          description: message,
+        });
+      } else if (state === "alreadyRunning") {
+        const message = gt("{domain} orchestrator is already running a sweep.", {
+          domain: props.domainLabel,
+        });
+        setInvestigateNotice({ text: message, queuedAtFetch: null });
+        toastManager.add({
+          type: "info",
+          title: gt("Sweep already running"),
+          description: message,
+        });
+      } else if (state === "noOpenTickets") {
+        const message = gt("No unassigned tickets to investigate in {domain}.", {
+          domain: props.domainLabel,
+        });
+        setInvestigateNotice({ text: message, queuedAtFetch: null });
+        toastManager.add({ type: "info", title: gt("No open tickets"), description: message });
+      } else if (state === "coolingDown") {
+        const message = gt(
+          "A sweep was just delivered to {domain}. Wait a moment before triggering again.",
+          { domain: props.domainLabel },
+        );
+        setInvestigateNotice({ text: message, queuedAtFetch: null });
+        toastManager.add({
+          type: "info",
+          title: gt("Sweep recently delivered"),
+          description: message,
+        });
+      } else {
+        const message = reason
+          ? gt("Could not start ticket investigation ({reason}).", { reason })
+          : gt("Could not start ticket investigation.");
+        setInvestigateNotice({ text: message, queuedAtFetch: null });
+        toastManager.add({
+          type: "warning",
+          title: gt("Ticket investigation deferred"),
+          description: message,
+        });
+      }
+    } else if (!isAtomCommandInterrupted(result)) {
+      const detail = errorText(squashAtomCommandFailure(result));
+      setInvestigateNotice({ text: detail, queuedAtFetch: null });
+      toastManager.add({
+        type: "error",
+        title: gt("Could not start ticket investigation"),
+        description: detail,
       });
     }
   };
@@ -1470,11 +1897,26 @@ export function DomainPulsePanel(props: {
           <DomainTicketList
             environmentId={props.environmentId}
             domainId={props.domainId}
+            domainLabel={props.domainLabel}
             fallbackHubUrl={domainHubUrl}
             tickets={activeTickets}
+            ticketCounts={pulse.ticketCounts}
             totalCount={totalTickets}
             truncated={pulse.ticketsTruncated === true}
             unavailable={pulse.ticketsUnavailable === true}
+            sweepActive={pulse.sweepActive === true}
+            investigating={
+              investigatingTickets || (queuedAtFetch !== null && pulse.fetchedAt === queuedAtFetch)
+            }
+            canInvestigate={canInvestigateTickets}
+            investigateNotice={
+              investigateNotice !== null &&
+              (investigateNotice.queuedAtFetch === null ||
+                pulse.fetchedAt === investigateNotice.queuedAtFetch)
+                ? investigateNotice.text
+                : null
+            }
+            onInvestigateTickets={handleInvestigateTickets}
             onAskOrchestrator={canSendToConversation ? props.onSendToConversation : undefined}
           />
         </Tabs.Panel>

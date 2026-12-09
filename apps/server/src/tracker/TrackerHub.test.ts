@@ -1725,4 +1725,97 @@ describe("TrackerHub", () => {
       );
     }).pipe(Effect.provide(hub.layer));
   });
+
+  it("parses sweepActive and ticketCounts.urgent on domainPulse", () => {
+    const pulse = TrackerHub.domainPulseFromHub(
+      {
+        domain: "datax",
+        decisionSurface: "t3",
+        orchestrator: "datax-orchestrator",
+        target: { host: "hwc-work", threadId: "t-datax" },
+        hash: "h-1",
+        sweepActive: true,
+        tickets: [{ id: "datax-1", status: "open", title: "Urgent defect", urgent: true }],
+        ticketCounts: { open: 1, owned: 0, claimed: 0, urgent: 1, total: 1 },
+        held: [],
+        digest: {
+          groupKey: "domain-pulse:datax",
+          title: "DataX pulse",
+          decisions: [],
+          waits: [],
+          acknowledgedWaits: [],
+          activeProjects: [],
+          moved: [],
+          watching: [],
+        },
+        cursor: null,
+      },
+      context,
+    );
+    assert.ok(pulse !== null);
+    assert.strictEqual(pulse.sweepActive, true);
+    assert.strictEqual(pulse.ticketCounts?.urgent, 1);
+  });
+
+  it.effect(
+    "investigateTickets maps queued, busy, empty, cooldown, blocked, and 404 outcomes",
+    () => {
+      const replies: Array<Response> = [
+        Response.json({ eligible: true, reason: null, openCount: 4, wake: { key: "w1" } }),
+        Response.json({ eligible: false, reason: "orchestrator-delivery-pending", openCount: 4 }),
+        Response.json({ eligible: false, reason: "orchestrator-thread-busy", openCount: 4 }),
+        Response.json({ eligible: false, reason: "no-open-tickets", openCount: 0 }),
+        Response.json({ eligible: false, reason: "wake-cooldown", openCount: 2 }),
+        Response.json({ eligible: false, reason: "host-capacity-exhausted", openCount: 3 }),
+        Response.json(
+          { error: { code: "no-such-domain", detail: "no-such-domain" } },
+          { status: 404 },
+        ),
+        new Response("", { status: 404 }),
+      ];
+      let index = 0;
+      const hub = hubWith({
+        "POST /api/v1/domains/scout/tickets/investigate": () => replies[index++]!,
+      });
+
+      return Effect.gen(function* () {
+        const tracker = yield* TrackerHub.TrackerHub;
+        assert.deepStrictEqual(yield* tracker.investigateTickets({ domain: "scout" }), {
+          state: "queued",
+          reason: null,
+          openCount: 4,
+        });
+        assert.deepStrictEqual(yield* tracker.investigateTickets({ domain: "scout" }), {
+          state: "alreadyRunning",
+          reason: "orchestrator-delivery-pending",
+          openCount: 4,
+        });
+        assert.deepStrictEqual(yield* tracker.investigateTickets({ domain: "scout" }), {
+          state: "alreadyRunning",
+          reason: "orchestrator-thread-busy",
+          openCount: 4,
+        });
+        assert.deepStrictEqual(yield* tracker.investigateTickets({ domain: "scout" }), {
+          state: "noOpenTickets",
+          reason: "no-open-tickets",
+          openCount: 0,
+        });
+        assert.deepStrictEqual(yield* tracker.investigateTickets({ domain: "scout" }), {
+          state: "coolingDown",
+          reason: "wake-cooldown",
+          openCount: 2,
+        });
+        assert.deepStrictEqual(yield* tracker.investigateTickets({ domain: "scout" }), {
+          state: "blocked",
+          reason: "host-capacity-exhausted",
+          openCount: 3,
+        });
+        const missingDomain = yield* Effect.flip(tracker.investigateTickets({ domain: "scout" }));
+        assert.strictEqual(missingDomain.reason, "notFound");
+        const olderHub = yield* Effect.flip(tracker.investigateTickets({ domain: "scout" }));
+        assert.strictEqual(olderHub.reason, "refused");
+        assert.include(olderHub.detail, "does not support ticket investigation yet");
+      }).pipe(Effect.provide(hub.layer));
+    },
+  );
 });
