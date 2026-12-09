@@ -527,10 +527,11 @@ describe("AntigravityAdapterV2 client file system", () => {
 });
 
 describe("AntigravityAdapterV2 workspace changes", () => {
-  it.live.each([false, true])(
-    "preserves a saved directory if it still exists (exists: %s)",
-    (exists) =>
+  it.live.each(["missing", "exists", "unreachable"] as const)(
+    "preserves a saved directory only if it is still usable (%s)",
+    (saved) =>
       Effect.gen(function* () {
+        const exists = saved === "exists";
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -539,7 +540,12 @@ describe("AntigravityAdapterV2 workspace changes", () => {
           prefix: "t3-ag-resume-",
         });
         const restoredRoot = path.join(profileDirectory, "current-root");
-        const savedCwd = path.join(profileDirectory, "old-root");
+        // "unreachable": the directory is there, inside a parent this user cannot enter.
+        const lockedParent = path.join(profileDirectory, "locked-home");
+        const savedCwd =
+          saved === "unreachable"
+            ? path.join(lockedParent, "old-root")
+            : path.join(profileDirectory, "old-root");
         const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
         const nativeId = "047c62f6-607b-44db-bfbe-f83b67e9e8b1";
         const requestLog = path.join(profileDirectory, "requests.ndjson");
@@ -548,6 +554,14 @@ describe("AntigravityAdapterV2 workspace changes", () => {
         );
         yield* fileSystem.makeDirectory(restoredRoot);
         if (exists) yield* fileSystem.makeDirectory(savedCwd);
+        if (saved === "unreachable") {
+          yield* fileSystem.makeDirectory(savedCwd, { recursive: true });
+          yield* fileSystem.chmod(lockedParent, 0o000);
+          // Restore access first so the scoped temp directory can be removed.
+          yield* Effect.addFinalizer(() =>
+            fileSystem.chmod(lockedParent, 0o700).pipe(Effect.ignore),
+          );
+        }
         yield* fileSystem.makeDirectory(conversations, { recursive: true });
         yield* fileSystem.writeFileString(
           path.join(conversations, `${nativeId}.meta`),

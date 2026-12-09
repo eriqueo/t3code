@@ -470,9 +470,15 @@ export const makeAntigravityAdapterV2 = Effect.fn("makeAntigravityAdapterV2")(fu
       ).pipe(Effect.provideService(FileSystem.FileSystem, services.fileSystem));
       const cwd = input.runtimePolicy.cwd;
       if (!savedCwd || cwd === null || savedCwd === cwd) return session;
+      // A saved workspace this user cannot enter is as unusable as a missing one: hwc-work's
+      // agent isolation moved sessions out of a home the agent account can no longer read.
       const savedDirectoryMissing = yield* services.fileSystem.stat(savedCwd).pipe(
         Effect.map((stat) => stat.type !== "Directory"),
-        Effect.catch((cause) => Effect.succeed(cause.reason._tag === "NotFound")),
+        Effect.catch((cause) =>
+          Effect.succeed(
+            cause.reason._tag === "NotFound" || cause.reason._tag === "PermissionDenied",
+          ),
+        ),
       );
       if (!savedDirectoryMissing) return session;
 
