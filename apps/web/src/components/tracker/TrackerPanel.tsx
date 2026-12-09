@@ -245,7 +245,7 @@ function AgentActions(props: {
               key={action.id}
               size={props.compact ? "xs" : "sm"}
               variant={action.confirm !== null ? "destructive-outline" : props.compact ? "ghost" : "outline"}
-              className={props.compact ? "justify-start" : undefined}
+              className={props.compact ? "min-h-11 justify-start sm:min-h-8" : undefined}
               disabled={sending !== null}
               onClick={() => void send(action)}
             >
@@ -465,7 +465,11 @@ export function TrackerPanel(props: {
                 domainId={orchestratedDomain.id}
                 domainLabel={orchestratedDomain.label}
                 domainColour={orchestratedDomain.colour}
-                standingReason={work.value.closeRefusal}
+                standingReason={
+                  portfolio.value?.works.find((entry) => entry.id === work.value?.id)?.standing === true
+                    ? (work.value.closeRefusal ?? "This orchestrator is standing and cannot be closed.")
+                    : null
+                }
                 onSendToConversation={
                   props.onSendToConversation !== undefined &&
                   trackerActionRefusal(work.value, threadRef.threadId, resolve) === null

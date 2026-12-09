@@ -22,7 +22,6 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ClockIcon,
-  CopyIcon,
   SlidersHorizontalIcon,
 } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
@@ -35,14 +34,15 @@ import { formatMonthDayTime } from "../../timestampFormat";
 
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { TrackerHubNotice } from "./TrackerPanel";
 import { UnifiedDecisionCard, type UnifiedImmediateSubmission } from "./UnifiedDecisionCard";
 import { UnifiedProjectTitle } from "./UnifiedProjectTitle";
+import { WaitActionBody } from "./WaitActionBody";
 import { requestTrackerReleaseDecision, withTrackerEricProxy } from "./trackerEricProxy";
 import { TRACKER_PUBLIC_URL } from "./tracker.logic";
 
@@ -401,19 +401,6 @@ function PulseWaitRow(props: {
   const [mode, setMode] = useState<WaitConverseKind | null>(null);
   const [comment, setComment] = useState("");
   const [sending, setSending] = useState(false);
-  const [copied, setCopied] = useState(false);
-
-  const copyCommand = async () => {
-    if (!wait.command) return;
-    try {
-      await navigator.clipboard.writeText(wait.command);
-      setCopied(true);
-      toastManager.add({ type: "success", title: gt("Command copied") });
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      toastManager.add({ type: "error", title: gt("Could not copy command") });
-    }
-  };
 
   const submitConverse = async () => {
     if (mode === null) return;
@@ -427,8 +414,6 @@ function PulseWaitRow(props: {
       setComment("");
     }
   };
-
-  const hasDrilldown = Boolean(wait.context || wait.url || wait.phase);
 
   return (
     <li
@@ -457,88 +442,12 @@ function PulseWaitRow(props: {
         />
       </div>
 
-      {wait.why !== undefined ? (
-        <p className="text-xs leading-relaxed wrap-anywhere text-muted-foreground">{wait.why}</p>
-      ) : null}
-
-      {wait.command !== undefined ? (
-        <div
-          data-wait-command="true"
-          className="flex min-w-0 items-center justify-between gap-2 border border-border bg-background px-2.5 py-1.5"
-        >
-          <code className="min-w-0 flex-1 overflow-x-auto font-mono text-xs text-foreground">
-            {wait.command}
-          </code>
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            onClick={() => void copyCommand()}
-            aria-label={gt("Copy command")}
-          >
-            <CopyIcon className="size-3" aria-hidden />
-            {copied ? <T>Copied</T> : <T>Copy</T>}
-          </Button>
-        </div>
-      ) : null}
-
-      {wait.actionUrl !== undefined || (wait.steps !== undefined && wait.steps.length > 0) ? (
-        <div data-wait-ui-steps="true" className="flex min-w-0 flex-col gap-1 text-xs">
-          {wait.actionUrl !== undefined ? (
-            <a
-              href={wait.actionUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex w-fit items-center gap-1 font-medium text-foreground underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              <span className="break-all">{wait.actionUrl}</span>
-              <ArrowUpRightIcon className="size-3 shrink-0" aria-hidden />
-            </a>
-          ) : null}
-          {wait.steps !== undefined && wait.steps.length > 0 ? (
-            <ol className="flex list-decimal flex-col gap-0.5 pl-4 text-foreground">
-              {wait.steps.map((step, index) => (
-                <li key={`${index}:${step}`} className="wrap-anywhere">
-                  {step}
-                </li>
-              ))}
-            </ol>
-          ) : null}
-        </div>
-      ) : null}
-
-      {hasDrilldown ? (
-        <details className="text-xs text-muted-foreground" data-wait-drilldown="true">
-          <summary className="cursor-pointer select-none text-foreground focus-visible:outline-2 focus-visible:outline-ring">
-            <T>Context & details</T>
-          </summary>
-          <div className="mt-1.5 flex flex-col gap-1.5 leading-relaxed">
-            {wait.context !== undefined ? (
-              <p className="whitespace-pre-wrap wrap-anywhere">{wait.context}</p>
-            ) : null}
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              {wait.phase !== undefined ? (
-                <span className="font-mono">
-                  <T>
-                    Phase <Var>{wait.phase}</Var>
-                  </T>
-                </span>
-              ) : null}
-              {wait.url !== undefined ? (
-                <a
-                  href={wait.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-foreground underline underline-offset-4"
-                >
-                  <T>Open in Hub</T>
-                  <ArrowUpRightIcon className="size-3" aria-hidden />
-                </a>
-              ) : null}
-            </div>
-          </div>
-        </details>
-      ) : null}
+      <WaitActionBody
+        action={wait.action}
+        phase={wait.phase}
+        hubUrl={wait.url}
+        groupName="pulse-wait-drilldown"
+      />
 
       {props.sentLabel !== null ? (
         <p className="flex items-center gap-1.5 text-xs text-success-foreground">
@@ -785,21 +694,29 @@ function waitReceiptKey(wait: TrackerDomainPulseWait & { readonly key: string })
 
 function ticketStatusOrder(status: string): number {
   switch (status) {
-    case "open":
+    case "stalled":
       return 0;
-    case "owned":
+    case "reopened":
       return 1;
-    case "claimed":
+    case "open":
       return 2;
-    default:
+    case "owned":
       return 3;
+    case "claimed":
+      return 4;
+    default:
+      return 5;
   }
 }
 
 function DomainTicketList(props: {
   readonly environmentId: EnvironmentId;
   readonly domainId: string;
+  readonly fallbackHubUrl: string;
   readonly tickets: ReadonlyArray<TrackerDomainPulseTicket>;
+  readonly totalCount: number;
+  readonly truncated: boolean;
+  readonly unavailable: boolean;
   readonly onAskOrchestrator?: ((message: string) => Promise<void>) | undefined;
 }) {
   const gt = useGT();
@@ -810,6 +727,14 @@ function DomainTicketList(props: {
       ticketStatusOrder(a.status) - ticketStatusOrder(b.status) ||
       a.id.localeCompare(b.id),
   );
+
+  if (props.unavailable) {
+    return (
+      <p className="text-destructive-foreground text-sm" role="alert">
+        <T>Could not load domain tickets from Tracker.</T>
+      </p>
+    );
+  }
 
   if (sorted.length === 0) {
     return (
@@ -899,8 +824,12 @@ function DomainTicketList(props: {
             ) : null}
           </div>
 
-          <details className="text-xs text-muted-foreground" data-ticket-drilldown="true">
-            <summary className="cursor-pointer select-none text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+          <details
+            name="ticket-drilldown"
+            className="text-xs text-muted-foreground"
+            data-ticket-drilldown="true"
+          >
+            <summary className="flex min-h-9 cursor-pointer select-none items-center py-1 text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:min-h-6">
               <T>Inspect ticket</T>
             </summary>
             <div className="mt-1.5 flex flex-col gap-1.5 leading-relaxed">
@@ -936,7 +865,7 @@ function DomainTicketList(props: {
                   </span>
                 ) : null}
                 <a
-                  href={`${TRACKER_PUBLIC_URL}/d/${encodeURIComponent(props.domainId)}`}
+                  href={ticket.url ?? props.fallbackHubUrl}
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center gap-1 text-foreground underline underline-offset-4"
@@ -962,6 +891,14 @@ function DomainTicketList(props: {
           </details>
         </li>
       ))}
+      {props.truncated ? (
+        <li className="text-muted-foreground text-xs">
+          {gt("Showing top {shown} of {total} active tickets.", {
+            shown: sorted.length,
+            total: props.totalCount,
+          })}
+        </li>
+      ) : null}
     </ul>
   );
 }
@@ -1043,10 +980,15 @@ export function DomainPulsePanel(props: {
     return (
       <div className="flex flex-col gap-4" data-domain-pulse={props.domainId}>
         {polled.error ? <TrackerHubNotice error={polled.error} stale={false} /> : null}
-        <div>{refreshButton}</div>
+        <div className="flex items-center justify-between gap-2">
+          {refreshButton}
+          {props.headerMenu}
+        </div>
         {polled.loading ? <Skeleton className="h-64 w-full" /> : null}
-        {props.agentActions}
-        {props.actions ? <div className="flex flex-wrap gap-2">{props.actions}</div> : null}
+        {props.headerMenu === undefined ? props.agentActions : null}
+        {props.headerMenu === undefined && props.actions ? (
+          <div className="flex flex-wrap gap-2">{props.actions}</div>
+        ) : null}
       </div>
     );
   }
@@ -1065,7 +1007,9 @@ export function DomainPulsePanel(props: {
     pulse.target.threadId === props.threadId &&
     pulse.target.host === pulse.host;
   const canSendToConversation = props.onSendToConversation !== undefined && targetMatchesThisThread;
-  const domainHubUrl = `${TRACKER_PUBLIC_URL}/?domain=${encodeURIComponent(props.domainId)}`;
+  const domainHubUrl = `${TRACKER_PUBLIC_URL}/d/${encodeURIComponent(props.domainId)}`;
+  const activeTickets = pulse.tickets ?? [];
+  const totalTickets = pulse.ticketCounts?.total ?? activeTickets.length;
 
   const pendingReleases = (pulse.pendingReleases ?? []).filter(
     (release) => release.status === "pending",
@@ -1343,17 +1287,24 @@ export function DomainPulsePanel(props: {
               {props.domainLabel}
             </span>
             {props.standingReason ? (
-              <Tooltip>
-                <TooltipTrigger
-                  tabIndex={0}
+              <Popover>
+                <PopoverTrigger
                   render={
-                    <Badge variant="outline" size="sm" data-standing-badge="true">
-                      <T>Standing</T>
-                    </Badge>
+                    <button
+                      type="button"
+                      data-standing-badge="true"
+                      className="inline-flex min-h-8 items-center focus-visible:outline-2 focus-visible:outline-ring sm:min-h-6"
+                    />
                   }
-                />
-                <TooltipPopup>{props.standingReason}</TooltipPopup>
-              </Tooltip>
+                >
+                  <Badge variant="outline" size="sm">
+                    <T>Standing</T>
+                  </Badge>
+                </PopoverTrigger>
+                <PopoverPopup align="start" width="sm" padding="compact">
+                  <p className="text-xs leading-relaxed text-foreground">{props.standingReason}</p>
+                </PopoverPopup>
+              </Popover>
             ) : null}
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -1410,7 +1361,7 @@ export function DomainPulsePanel(props: {
           </Tabs.Tab>
           <Tabs.Tab value="tickets" className={PULSE_TAB_CLASS}>
             <T>Tickets</T>
-            <span className="font-mono text-sm tabular-nums">{(pulse.tickets ?? []).length}</span>
+            <span className="font-mono text-sm tabular-nums">{totalTickets}</span>
           </Tabs.Tab>
           <Tabs.Tab value="projects" className={PULSE_TAB_CLASS}>
             <T>Projects</T>
@@ -1519,8 +1470,12 @@ export function DomainPulsePanel(props: {
           <DomainTicketList
             environmentId={props.environmentId}
             domainId={props.domainId}
-            tickets={pulse.tickets ?? []}
-            onAskOrchestrator={props.onSendToConversation}
+            fallbackHubUrl={domainHubUrl}
+            tickets={activeTickets}
+            totalCount={totalTickets}
+            truncated={pulse.ticketsTruncated === true}
+            unavailable={pulse.ticketsUnavailable === true}
+            onAskOrchestrator={canSendToConversation ? props.onSendToConversation : undefined}
           />
         </Tabs.Panel>
 

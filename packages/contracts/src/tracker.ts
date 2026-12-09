@@ -450,6 +450,36 @@ export const TrackerDomainPulseDecision = Schema.Struct({
 });
 export type TrackerDomainPulseDecision = typeof TrackerDomainPulseDecision.Type;
 
+export const TrackerWaitActionTerminal = Schema.Struct({
+  kind: Schema.Literal("terminal"),
+  command: Schema.String,
+  why: Schema.String,
+  url: Schema.optionalKey(Schema.String),
+  steps: Schema.optionalKey(Schema.Array(Schema.String)),
+  context: Schema.optionalKey(Schema.String),
+});
+
+export const TrackerWaitActionBrowser = Schema.Struct({
+  kind: Schema.Literal("browser"),
+  url: Schema.String,
+  steps: Schema.Array(Schema.String),
+  why: Schema.String,
+  context: Schema.optionalKey(Schema.String),
+});
+
+export const TrackerWaitActionErrand = Schema.Struct({
+  kind: Schema.Literal("errand"),
+  why: Schema.String,
+  context: Schema.optionalKey(Schema.String),
+});
+
+export const TrackerWaitAction = Schema.Union([
+  TrackerWaitActionTerminal,
+  TrackerWaitActionBrowser,
+  TrackerWaitActionErrand,
+]);
+export type TrackerWaitAction = typeof TrackerWaitAction.Type;
+
 export const TrackerDomainPulseWait = Schema.Struct({
   key: Schema.optionalKey(Schema.String),
   project: Schema.optionalKey(Schema.String),
@@ -458,11 +488,7 @@ export const TrackerDomainPulseWait = Schema.Struct({
   on: Schema.optionalKey(Schema.String),
   need: Schema.optionalKey(Schema.String),
   where: Schema.optionalKey(Schema.String),
-  why: Schema.optionalKey(Schema.String),
-  command: Schema.optionalKey(Schema.String),
-  actionUrl: Schema.optionalKey(Schema.String),
-  steps: Schema.optionalKey(Schema.Array(Schema.String)),
-  context: Schema.optionalKey(Schema.String),
+  action: Schema.optionalKey(TrackerWaitAction),
   text: Schema.String,
   due: Schema.optionalKey(Schema.String),
   severity: Schema.optionalKey(Schema.Literals(["red", "amber"])),
@@ -482,6 +508,7 @@ export const TrackerDomainPulseTicket = Schema.Struct({
   owner: Schema.optionalKey(Schema.String),
   ownerLink: Schema.optionalKey(Schema.String),
   host: Schema.optionalKey(Schema.String),
+  url: Schema.optionalKey(Schema.String),
   urgent: Schema.optionalKey(Schema.Boolean),
   revision: Schema.optionalKey(Schema.String),
   attempts: Schema.optionalKey(Schema.Number),
@@ -493,6 +520,9 @@ export const TrackerDomainPulseTicketCounts = Schema.Struct({
   open: Schema.Number,
   owned: Schema.Number,
   claimed: Schema.Number,
+  reopened: Schema.optionalKey(Schema.Number),
+  stalled: Schema.optionalKey(Schema.Number),
+  total: Schema.optionalKey(Schema.Number),
 });
 export type TrackerDomainPulseTicketCounts = typeof TrackerDomainPulseTicketCounts.Type;
 
@@ -554,9 +584,11 @@ export const TrackerDomainPulse = Schema.Struct({
   trainAutoStart: Schema.optionalKey(Schema.Boolean),
   /** Pending risky-release approvals from `GET /api/v1/releases` (`status === "pending"`). */
   pendingReleases: Schema.optionalKey(Schema.Array(TrackerPendingRelease)),
-  /** Active domain tickets (open/owned/claimed); absent on older hubs. */
+  /** Active domain tickets (open/owned/claimed/reopened/stalled); absent on older hubs. */
   tickets: Schema.optionalKey(Schema.Array(TrackerDomainPulseTicket)),
   ticketCounts: Schema.optionalKey(TrackerDomainPulseTicketCounts),
+  ticketsTruncated: Schema.optionalKey(Schema.Boolean),
+  ticketsUnavailable: Schema.optionalKey(Schema.Boolean),
   digest: Schema.Struct({
     groupKey: Schema.String,
     title: Schema.String,

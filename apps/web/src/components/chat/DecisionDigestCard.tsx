@@ -29,6 +29,7 @@ import { formatMonthDayTime } from "../../timestampFormat";
 import { withTrackerEricProxy } from "../tracker/trackerEricProxy";
 import { UnifiedDecisionCard, type UnifiedDecisionDraft } from "../tracker/UnifiedDecisionCard";
 import { UnifiedProjectTitle } from "../tracker/UnifiedProjectTitle";
+import { WaitActionBody } from "../tracker/WaitActionBody";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Radio, RadioGroup } from "../ui/radio-group";
@@ -520,6 +521,11 @@ function WaitRow(props: {
         <span id={textId} className="min-w-0 text-sm font-medium wrap-break-word text-foreground">
           {wait.text}
         </span>
+        {wait.where !== undefined ? (
+          <Badge variant="outline" size="sm">
+            {wait.where}
+          </Badge>
+        ) : null}
         {wait.due !== undefined ? (
           <Badge variant={wait.severity === "red" ? "warning" : "outline"} size="sm">
             {gt("Due {date}", { date: wait.due })}
@@ -535,6 +541,12 @@ function WaitRow(props: {
           </span>
         ) : null}
       </div>
+      <WaitActionBody
+        action={wait.action}
+        phase={wait.phase}
+        hubUrl={wait.url}
+        groupName="digest-wait-drilldown"
+      />
       {action !== undefined ? (
         <div className="flex min-w-0 flex-col gap-0.5 text-sm" data-acted="true">
           <p className="flex min-w-0 items-center gap-1.5 text-foreground">

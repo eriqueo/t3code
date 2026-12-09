@@ -1,5 +1,6 @@
 import { OrchestrationMessageContext } from "./composerContext.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
+import { TrackerWaitAction } from "./tracker.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -1970,6 +1971,9 @@ export const OrchestrationV2DecisionDigestWait = Schema.Struct({
   /** The project's waiting phase. */
   phase: Schema.optional(Schema.String),
   on: Schema.optional(Schema.String),
+  need: Schema.optional(Schema.String),
+  where: Schema.optional(Schema.String),
+  action: Schema.optional(TrackerWaitAction),
   /** `YYYY-MM-DD` due date when the wait has a deadline. */
   due: Schema.optional(Schema.String),
   severity: Schema.optional(Schema.Literals(["red", "amber"])),

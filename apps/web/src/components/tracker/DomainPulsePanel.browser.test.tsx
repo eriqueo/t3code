@@ -217,7 +217,7 @@ it("navigates Pulse, Projects and Trains with live counts and answers decisions 
   await expect.element(screen.getByText("Waiting for host choice")).not.toBeVisible();
   await expect
     .element(screen.getByRole("link", { name: "Hub" }))
-    .toHaveAttribute("href", "https://projects.hwc.iheartwoodcraft.com/?domain=infra");
+    .toHaveAttribute("href", "https://projects.hwc.iheartwoodcraft.com/d/infra");
 
   await projectsTab.click();
   await expect.element(screen.getByText("Waiting for host choice")).toBeVisible();
@@ -680,11 +680,14 @@ it("renders self-contained waits with drill-down, Tickets tab, compact Standing 
           need: "in-person",
           where: "hwc-work terminal",
           text: "Run staging wizard on hwc-work",
-          why: "Locks the Firestore key to root so interactive agents cannot read it.",
-          command: "bash /var/tmp/stage-wizard.sh",
-          actionUrl: "https://console.firebase.google.com/project/demo/settings",
-          steps: ["Open Service Accounts", "Click Generate new private key"],
-          context: "Agent UID 1001 is sandboxed out of sudo and GCP admin.",
+          action: {
+            kind: "terminal",
+            why: "Locks the Firestore key to root so interactive agents cannot read it.",
+            command: "bash /var/tmp/stage-wizard.sh",
+            url: "https://console.firebase.google.com/project/demo/settings",
+            steps: ["Open Service Accounts", "Click Generate new private key"],
+            context: "Agent UID 1001 is sandboxed out of sudo and GCP admin.",
+          },
           due: "2026-12-16",
           severity: "amber",
           url: "https://projects.hwc.iheartwoodcraft.com/p/broker/roadmap",
@@ -696,7 +699,7 @@ it("renders self-contained waits with drill-down, Tickets tab, compact Standing 
   const screen = await render(
     <DomainPulsePanel
       environmentId={environmentId}
-      threadId="t-infra"
+      threadId={pulse.target!.threadId}
       domainId="infra"
       domainLabel="Infra"
       domainColour="#7e94a8"

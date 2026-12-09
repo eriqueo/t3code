@@ -536,6 +536,55 @@ const isPulseDecisionKind = (
 ): value is TrackerDomainPulse["digest"]["decisions"][number]["kind"] =>
   value === "choice" || value === "question" || value === "hub";
 
+const waitActionFromHub = (
+  value: unknown,
+): TrackerDomainPulse["digest"]["waits"][number]["action"] | null => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const raw = record(value);
+  const kind = text(raw.kind);
+  const why = text(raw.why);
+  if (why === "") return null;
+  const context = textOrNull(raw.context);
+  if (kind === "terminal") {
+    const command = text(raw.command);
+    if (command === "") return null;
+    const url = textOrNull(raw.url);
+    const steps = list(raw.steps)
+      .map(text)
+      .filter((step) => step !== "");
+    return {
+      kind: "terminal",
+      command,
+      why,
+      ...(url === null ? {} : { url }),
+      ...(steps.length === 0 ? {} : { steps }),
+      ...(context === null ? {} : { context }),
+    };
+  }
+  if (kind === "browser") {
+    const url = text(raw.url);
+    const steps = list(raw.steps)
+      .map(text)
+      .filter((step) => step !== "");
+    if (url === "" || steps.length === 0) return null;
+    return {
+      kind: "browser",
+      url,
+      steps,
+      why,
+      ...(context === null ? {} : { context }),
+    };
+  }
+  if (kind === "errand") {
+    return {
+      kind: "errand",
+      why,
+      ...(context === null ? {} : { context }),
+    };
+  }
+  return null;
+};
+
 const pulseWaitFromHub = (raw: Json): TrackerDomainPulse["digest"]["waits"][number] => {
   const key = textOrNull(raw.key);
   const project = textOrNull(raw.project);
@@ -544,13 +593,7 @@ const pulseWaitFromHub = (raw: Json): TrackerDomainPulse["digest"]["waits"][numb
   const on = textOrNull(raw.on);
   const need = textOrNull(raw.need);
   const where = textOrNull(raw.where);
-  const why = textOrNull(raw.why);
-  const command = textOrNull(raw.command);
-  const actionUrl = textOrNull(raw.actionUrl);
-  const steps = list(raw.steps)
-    .map(text)
-    .filter((step) => step !== "");
-  const context = textOrNull(raw.context);
+  const action = waitActionFromHub(raw.action);
   const due = textOrNull(raw.due);
   const severity = raw.severity === "red" || raw.severity === "amber" ? raw.severity : null;
   const acknowledgedUntil = textOrNull(raw.acknowledgedUntil);
@@ -565,11 +608,7 @@ const pulseWaitFromHub = (raw: Json): TrackerDomainPulse["digest"]["waits"][numb
     ...(on === null ? {} : { on }),
     ...(need === null ? {} : { need }),
     ...(where === null ? {} : { where }),
-    ...(why === null ? {} : { why }),
-    ...(command === null ? {} : { command }),
-    ...(actionUrl === null ? {} : { actionUrl }),
-    ...(steps.length === 0 ? {} : { steps }),
-    ...(context === null ? {} : { context }),
+    ...(action === null ? {} : { action }),
     ...(due === null ? {} : { due }),
     ...(severity === null ? {} : { severity }),
     ...(acknowledgedUntil === null ? {} : { acknowledgedUntil }),
@@ -641,6 +680,7 @@ export const domainPulseFromHub = (
           const owner = textOrNull(entry.owner);
           const ownerLink = textOrNull(entry.ownerLink);
           const host = textOrNull(entry.host);
+          const url = textOrNull(entry.url);
           const revision = textOrNull(entry.revision);
           const updatedAt = textOrNull(entry.updatedAt);
           return {
@@ -653,6 +693,7 @@ export const domainPulseFromHub = (
             ...(owner === null ? {} : { owner }),
             ...(ownerLink === null ? {} : { ownerLink }),
             ...(host === null ? {} : { host }),
+            ...(url === null ? {} : { url }),
             ...(entry.urgent === true ? { urgent: true } : {}),
             ...(revision === null ? {} : { revision }),
             ...(typeof entry.attempts === "number" ? { attempts: entry.attempts } : {}),
@@ -670,6 +711,8 @@ export const domainPulseFromHub = (
     ...(typeof raw.attentionHash === "string" ? { attentionHash: raw.attentionHash } : {}),
     ...(typeof raw.trainAutoStart === "boolean" ? { trainAutoStart: raw.trainAutoStart } : {}),
     ...(tickets === null ? {} : { tickets }),
+    ...(raw.ticketsTruncated === true ? { ticketsTruncated: true } : {}),
+    ...(raw.ticketsUnavailable === true ? { ticketsUnavailable: true } : {}),
     ...(ticketCountsRaw === null
       ? {}
       : {
@@ -677,6 +720,15 @@ export const domainPulseFromHub = (
             open: count(ticketCountsRaw.open),
             owned: count(ticketCountsRaw.owned),
             claimed: count(ticketCountsRaw.claimed),
+            ...(typeof ticketCountsRaw.reopened === "number"
+              ? { reopened: count(ticketCountsRaw.reopened) }
+              : {}),
+            ...(typeof ticketCountsRaw.stalled === "number"
+              ? { stalled: count(ticketCountsRaw.stalled) }
+              : {}),
+            ...(typeof ticketCountsRaw.total === "number"
+              ? { total: count(ticketCountsRaw.total) }
+              : {}),
           },
         }),
     ...(raw.cardHashes !== null &&
