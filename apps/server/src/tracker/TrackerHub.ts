@@ -542,6 +542,15 @@ const pulseWaitFromHub = (raw: Json): TrackerDomainPulse["digest"]["waits"][numb
   const projectTitle = textOrNull(raw.projectTitle);
   const phase = textOrNull(raw.phase);
   const on = textOrNull(raw.on);
+  const need = textOrNull(raw.need);
+  const where = textOrNull(raw.where);
+  const why = textOrNull(raw.why);
+  const command = textOrNull(raw.command);
+  const actionUrl = textOrNull(raw.actionUrl);
+  const steps = list(raw.steps)
+    .map(text)
+    .filter((step) => step !== "");
+  const context = textOrNull(raw.context);
   const due = textOrNull(raw.due);
   const severity = raw.severity === "red" || raw.severity === "amber" ? raw.severity : null;
   const acknowledgedUntil = textOrNull(raw.acknowledgedUntil);
@@ -554,6 +563,13 @@ const pulseWaitFromHub = (raw: Json): TrackerDomainPulse["digest"]["waits"][numb
     ...(projectTitle === null ? {} : { projectTitle }),
     ...(phase === null ? {} : { phase }),
     ...(on === null ? {} : { on }),
+    ...(need === null ? {} : { need }),
+    ...(where === null ? {} : { where }),
+    ...(why === null ? {} : { why }),
+    ...(command === null ? {} : { command }),
+    ...(actionUrl === null ? {} : { actionUrl }),
+    ...(steps.length === 0 ? {} : { steps }),
+    ...(context === null ? {} : { context }),
     ...(due === null ? {} : { due }),
     ...(severity === null ? {} : { severity }),
     ...(acknowledgedUntil === null ? {} : { acknowledgedUntil }),
@@ -608,6 +624,42 @@ export const domainPulseFromHub = (
     typeof raw.counts === "object" && raw.counts !== null && !Array.isArray(raw.counts)
       ? record(raw.counts)
       : null;
+  const ticketCountsRaw =
+    typeof raw.ticketCounts === "object" &&
+    raw.ticketCounts !== null &&
+    !Array.isArray(raw.ticketCounts)
+      ? record(raw.ticketCounts)
+      : null;
+  const tickets = Array.isArray(raw.tickets)
+    ? list(raw.tickets)
+        .map(record)
+        .filter((entry) => text(entry.id) !== "")
+        .map((entry) => {
+          const kind = textOrNull(entry.kind);
+          const anchor = textOrNull(entry.anchor);
+          const check = textOrNull(entry.check);
+          const owner = textOrNull(entry.owner);
+          const ownerLink = textOrNull(entry.ownerLink);
+          const host = textOrNull(entry.host);
+          const revision = textOrNull(entry.revision);
+          const updatedAt = textOrNull(entry.updatedAt);
+          return {
+            id: text(entry.id),
+            status: text(entry.status) || "open",
+            title: text(entry.title),
+            ...(kind === null ? {} : { kind }),
+            ...(anchor === null ? {} : { anchor }),
+            ...(check === null ? {} : { check }),
+            ...(owner === null ? {} : { owner }),
+            ...(ownerLink === null ? {} : { ownerLink }),
+            ...(host === null ? {} : { host }),
+            ...(entry.urgent === true ? { urgent: true } : {}),
+            ...(revision === null ? {} : { revision }),
+            ...(typeof entry.attempts === "number" ? { attempts: entry.attempts } : {}),
+            ...(updatedAt === null ? {} : { updatedAt }),
+          };
+        })
+    : null;
   return {
     ...context,
     domain,
@@ -617,6 +669,16 @@ export const domainPulseFromHub = (
     hash: text(raw.hash),
     ...(typeof raw.attentionHash === "string" ? { attentionHash: raw.attentionHash } : {}),
     ...(typeof raw.trainAutoStart === "boolean" ? { trainAutoStart: raw.trainAutoStart } : {}),
+    ...(tickets === null ? {} : { tickets }),
+    ...(ticketCountsRaw === null
+      ? {}
+      : {
+          ticketCounts: {
+            open: count(ticketCountsRaw.open),
+            owned: count(ticketCountsRaw.owned),
+            claimed: count(ticketCountsRaw.claimed),
+          },
+        }),
     ...(raw.cardHashes !== null &&
     typeof raw.cardHashes === "object" &&
     !Array.isArray(raw.cardHashes)
@@ -663,6 +725,7 @@ export const domainPulseFromHub = (
         .filter((entry) => text(entry.key) !== "" && text(entry.project) !== "")
         .map((entry) => {
           const kindRaw = text(entry.kind);
+          const decisionContext = textOrNull(entry.context);
           const link = textOrNull(entry.link);
           const url = textOrNull(entry.url);
           const createdAt = textOrNull(entry.createdAt);
@@ -673,6 +736,7 @@ export const domainPulseFromHub = (
             cardId: text(entry.cardId),
             title: text(entry.title),
             question: text(entry.question),
+            ...(decisionContext === null ? {} : { context: decisionContext }),
             kind: isPulseDecisionKind(kindRaw) ? kindRaw : "choice",
             options: list(entry.options)
               .map(record)

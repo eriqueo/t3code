@@ -634,3 +634,114 @@ it("uses the HTTPS proxy for domain decisions and waits and reports Tracker refu
     );
   expect(state.commands).toHaveLength(0);
 });
+
+it("renders self-contained waits with drill-down, Tickets tab, compact Standing badge, and header actions menu", async () => {
+  const pulse = samplePulse();
+  state.pulse = {
+    ...pulse,
+    tickets: [
+      {
+        id: "infra-212",
+        status: "open",
+        kind: "bug",
+        title: "Caddy X-Real-IP includes client port",
+        anchor: "domains/networking/reverseProxy/index.nix:98",
+        check: "rg -c 'X-Real-IP' /etc/caddy/caddy_config prints 0",
+        host: "hwc-work",
+      },
+      {
+        id: "infra-168",
+        status: "owned",
+        kind: "bug",
+        title: "Agent UID can read gauntlets Firestore private key",
+        anchor: "domains/secrets/declarations/generated.nix",
+        check: "As UID 1001: test ! -r /run/agenix/sr-gauntlet-firestore",
+        owner: "datax-firestore-readonly-broker",
+        host: "hwc-work",
+        urgent: true,
+      },
+    ],
+    ticketCounts: { open: 1, owned: 1, claimed: 0 },
+    digest: {
+      ...pulse.digest,
+      decisions: [
+        {
+          ...pulse.digest.decisions[0]!,
+          context: "Detailed background for inline drill-down.",
+        },
+      ],
+      waits: [
+        {
+          key: "wait:broker/P1",
+          project: "broker",
+          projectTitle: "Firestore Broker",
+          phase: "P1",
+          on: "eric",
+          need: "in-person",
+          where: "hwc-work terminal",
+          text: "Run staging wizard on hwc-work",
+          why: "Locks the Firestore key to root so interactive agents cannot read it.",
+          command: "bash /var/tmp/stage-wizard.sh",
+          actionUrl: "https://console.firebase.google.com/project/demo/settings",
+          steps: ["Open Service Accounts", "Click Generate new private key"],
+          context: "Agent UID 1001 is sandboxed out of sudo and GCP admin.",
+          due: "2026-12-16",
+          severity: "amber",
+          url: "https://projects.hwc.iheartwoodcraft.com/p/broker/roadmap",
+        },
+      ],
+    },
+  };
+  const onSend = vi.fn(async () => {});
+  const screen = await render(
+    <DomainPulsePanel
+      environmentId={environmentId}
+      threadId="t-infra"
+      domainId="infra"
+      domainLabel="Infra"
+      domainColour="#7e94a8"
+      standingReason="infra-orchestrator is standing, so it cannot be closed."
+      headerMenu={<button type="button">Actions</button>}
+      onSendToConversation={onSend}
+      agentActions={<div>Legacy bottom actions should not render</div>}
+    />,
+  );
+
+  // Compact standing badge + header menu present, legacy bottom pile suppressed.
+  await expect.element(screen.getByText("Standing")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Actions" })).toBeVisible();
+  expect(screen.getByText("Legacy bottom actions should not render").query()).toBeNull();
+
+  // Self-contained wait renders why, command, URL, numbered steps, and inline drill-down.
+  await expect
+    .element(screen.getByText("Locks the Firestore key to root so interactive agents cannot read it."))
+    .toBeVisible();
+  await expect.element(screen.getByText("bash /var/tmp/stage-wizard.sh")).toBeVisible();
+  await expect
+    .element(screen.getByRole("link", { name: /console\.firebase\.google\.com/ }))
+    .toBeVisible();
+  await expect.element(screen.getByText("Open Service Accounts")).toBeVisible();
+  await screen.getByText("Context & details").click();
+  await expect
+    .element(screen.getByText("Agent UID 1001 is sandboxed out of sudo and GCP admin."))
+    .toBeVisible();
+
+  // Decision card inline drill-down renders context.
+  await screen.getByText("Context & background").click();
+  await expect.element(screen.getByText("Detailed background for inline drill-down.")).toBeVisible();
+
+  // Tickets tab shows urgent ticket first, expands inline, and asks orchestrator.
+  const ticketsTab = screen.getByRole("tab", { name: /^Tickets/ });
+  expect(ticketsTab.element().textContent).toBe("Tickets2");
+  await ticketsTab.click();
+  const rows = [...document.querySelectorAll("[data-ticket-id]")].map((el) =>
+    el.getAttribute("data-ticket-id"),
+  );
+  expect(rows).toEqual(["infra-168", "infra-212"]);
+  await screen.getByText("Inspect ticket").first().click();
+  await expect
+    .element(screen.getByText("domains/secrets/declarations/generated.nix"))
+    .toBeVisible();
+  await screen.getByRole("button", { name: "Ask orchestrator" }).first().click();
+  expect(onSend).toHaveBeenCalledWith(expect.stringContaining("infra-168"));
+});

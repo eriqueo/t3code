@@ -439,6 +439,7 @@ export const TrackerDomainPulseDecision = Schema.Struct({
   cardId: Schema.String,
   title: Schema.String,
   question: Schema.String,
+  context: Schema.optionalKey(Schema.String),
   kind: Schema.Literals(["choice", "question", "hub"]),
   options: Schema.Array(TrackerDomainPulseDecisionOption),
   urgency: Schema.Literals(["blocking", "normal"]),
@@ -455,6 +456,13 @@ export const TrackerDomainPulseWait = Schema.Struct({
   projectTitle: Schema.optionalKey(Schema.String),
   phase: Schema.optionalKey(Schema.String),
   on: Schema.optionalKey(Schema.String),
+  need: Schema.optionalKey(Schema.String),
+  where: Schema.optionalKey(Schema.String),
+  why: Schema.optionalKey(Schema.String),
+  command: Schema.optionalKey(Schema.String),
+  actionUrl: Schema.optionalKey(Schema.String),
+  steps: Schema.optionalKey(Schema.Array(Schema.String)),
+  context: Schema.optionalKey(Schema.String),
   text: Schema.String,
   due: Schema.optionalKey(Schema.String),
   severity: Schema.optionalKey(Schema.Literals(["red", "amber"])),
@@ -463,6 +471,30 @@ export const TrackerDomainPulseWait = Schema.Struct({
   url: Schema.optionalKey(Schema.String),
 });
 export type TrackerDomainPulseWait = typeof TrackerDomainPulseWait.Type;
+
+export const TrackerDomainPulseTicket = Schema.Struct({
+  id: Schema.String,
+  status: Schema.String,
+  kind: Schema.optionalKey(Schema.String),
+  title: Schema.String,
+  anchor: Schema.optionalKey(Schema.String),
+  check: Schema.optionalKey(Schema.String),
+  owner: Schema.optionalKey(Schema.String),
+  ownerLink: Schema.optionalKey(Schema.String),
+  host: Schema.optionalKey(Schema.String),
+  urgent: Schema.optionalKey(Schema.Boolean),
+  revision: Schema.optionalKey(Schema.String),
+  attempts: Schema.optionalKey(Schema.Number),
+  updatedAt: Schema.optionalKey(Schema.String),
+});
+export type TrackerDomainPulseTicket = typeof TrackerDomainPulseTicket.Type;
+
+export const TrackerDomainPulseTicketCounts = Schema.Struct({
+  open: Schema.Number,
+  owned: Schema.Number,
+  claimed: Schema.Number,
+});
+export type TrackerDomainPulseTicketCounts = typeof TrackerDomainPulseTicketCounts.Type;
 
 export const TrackerDomainPulseActiveProject = Schema.Struct({
   project: Schema.String,
@@ -522,6 +554,9 @@ export const TrackerDomainPulse = Schema.Struct({
   trainAutoStart: Schema.optionalKey(Schema.Boolean),
   /** Pending risky-release approvals from `GET /api/v1/releases` (`status === "pending"`). */
   pendingReleases: Schema.optionalKey(Schema.Array(TrackerPendingRelease)),
+  /** Active domain tickets (open/owned/claimed); absent on older hubs. */
+  tickets: Schema.optionalKey(Schema.Array(TrackerDomainPulseTicket)),
+  ticketCounts: Schema.optionalKey(TrackerDomainPulseTicketCounts),
   digest: Schema.Struct({
     groupKey: Schema.String,
     title: Schema.String,

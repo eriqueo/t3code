@@ -196,7 +196,18 @@ export function UnifiedDecisionCard(props: UnifiedDecisionCardProps) {
 
       {!decided && !isStaged ? (
         <>
-          <CardField label={gt("Background")} text={props.context} />
+          {props.compact && props.context ? (
+            <details className="text-xs text-muted-foreground">
+              <summary className="cursor-pointer select-none text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+                <T>Context & background</T>
+              </summary>
+              <p className="mt-1.5 whitespace-pre-wrap wrap-anywhere leading-relaxed text-muted-foreground">
+                {props.context}
+              </p>
+            </details>
+          ) : (
+            <CardField label={gt("Background")} text={props.context} />
+          )}
           <CardField
             label={isQuestion || hasOptions ? gt("What your answer changes") : gt("If you approve")}
             text={props.plan}

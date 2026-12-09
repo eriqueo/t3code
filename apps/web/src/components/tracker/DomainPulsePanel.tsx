@@ -12,6 +12,7 @@ import {
   type TrackerDomainPulseActiveProject,
   type TrackerDomainPulseCounts,
   type TrackerDomainPulseDecision,
+  type TrackerDomainPulseTicket,
   type TrackerDomainPulseWait,
   type TrackerPendingRelease,
 } from "@t3tools/contracts";
@@ -21,6 +22,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ClockIcon,
+  CopyIcon,
   SlidersHorizontalIcon,
 } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
@@ -37,6 +39,7 @@ import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { TrackerHubNotice } from "./TrackerPanel";
 import { UnifiedDecisionCard, type UnifiedImmediateSubmission } from "./UnifiedDecisionCard";
 import { UnifiedProjectTitle } from "./UnifiedProjectTitle";
@@ -398,6 +401,19 @@ function PulseWaitRow(props: {
   const [mode, setMode] = useState<WaitConverseKind | null>(null);
   const [comment, setComment] = useState("");
   const [sending, setSending] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const copyCommand = async () => {
+    if (!wait.command) return;
+    try {
+      await navigator.clipboard.writeText(wait.command);
+      setCopied(true);
+      toastManager.add({ type: "success", title: gt("Command copied") });
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      toastManager.add({ type: "error", title: gt("Could not copy command") });
+    }
+  };
 
   const submitConverse = async () => {
     if (mode === null) return;
@@ -412,6 +428,8 @@ function PulseWaitRow(props: {
     }
   };
 
+  const hasDrilldown = Boolean(wait.context || wait.url || wait.phase);
+
   return (
     <li
       data-pulse-wait-key={wait.key}
@@ -421,6 +439,11 @@ function PulseWaitRow(props: {
         <span className="min-w-0 text-sm font-medium wrap-anywhere text-foreground">
           {wait.text}
         </span>
+        {wait.where !== undefined ? (
+          <Badge variant="outline" size="sm">
+            {wait.where}
+          </Badge>
+        ) : null}
         {wait.due !== undefined ? (
           <Badge variant={wait.severity === "red" ? "error" : "warning"} size="sm">
             {gt("Due {date}", { date: wait.due })}
@@ -433,6 +456,89 @@ function PulseWaitRow(props: {
           hubProject={wait.project}
         />
       </div>
+
+      {wait.why !== undefined ? (
+        <p className="text-xs leading-relaxed wrap-anywhere text-muted-foreground">{wait.why}</p>
+      ) : null}
+
+      {wait.command !== undefined ? (
+        <div
+          data-wait-command="true"
+          className="flex min-w-0 items-center justify-between gap-2 border border-border bg-background px-2.5 py-1.5"
+        >
+          <code className="min-w-0 flex-1 overflow-x-auto font-mono text-xs text-foreground">
+            {wait.command}
+          </code>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            onClick={() => void copyCommand()}
+            aria-label={gt("Copy command")}
+          >
+            <CopyIcon className="size-3" aria-hidden />
+            {copied ? <T>Copied</T> : <T>Copy</T>}
+          </Button>
+        </div>
+      ) : null}
+
+      {wait.actionUrl !== undefined || (wait.steps !== undefined && wait.steps.length > 0) ? (
+        <div data-wait-ui-steps="true" className="flex min-w-0 flex-col gap-1 text-xs">
+          {wait.actionUrl !== undefined ? (
+            <a
+              href={wait.actionUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex w-fit items-center gap-1 font-medium text-foreground underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <span className="break-all">{wait.actionUrl}</span>
+              <ArrowUpRightIcon className="size-3 shrink-0" aria-hidden />
+            </a>
+          ) : null}
+          {wait.steps !== undefined && wait.steps.length > 0 ? (
+            <ol className="flex list-decimal flex-col gap-0.5 pl-4 text-foreground">
+              {wait.steps.map((step, index) => (
+                <li key={`${index}:${step}`} className="wrap-anywhere">
+                  {step}
+                </li>
+              ))}
+            </ol>
+          ) : null}
+        </div>
+      ) : null}
+
+      {hasDrilldown ? (
+        <details className="text-xs text-muted-foreground" data-wait-drilldown="true">
+          <summary className="cursor-pointer select-none text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+            <T>Context & details</T>
+          </summary>
+          <div className="mt-1.5 flex flex-col gap-1.5 leading-relaxed">
+            {wait.context !== undefined ? (
+              <p className="whitespace-pre-wrap wrap-anywhere">{wait.context}</p>
+            ) : null}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              {wait.phase !== undefined ? (
+                <span className="font-mono">
+                  <T>
+                    Phase <Var>{wait.phase}</Var>
+                  </T>
+                </span>
+              ) : null}
+              {wait.url !== undefined ? (
+                <a
+                  href={wait.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-foreground underline underline-offset-4"
+                >
+                  <T>Open in Hub</T>
+                  <ArrowUpRightIcon className="size-3" aria-hidden />
+                </a>
+              ) : null}
+            </div>
+          </div>
+        </details>
+      ) : null}
 
       {props.sentLabel !== null ? (
         <p className="flex items-center gap-1.5 text-xs text-success-foreground">
@@ -677,6 +783,189 @@ function waitReceiptKey(wait: TrackerDomainPulseWait & { readonly key: string })
   return `${wait.key}\n${wait.text}\n${wait.due ?? ""}\n${wait.severity ?? ""}`;
 }
 
+function ticketStatusOrder(status: string): number {
+  switch (status) {
+    case "open":
+      return 0;
+    case "owned":
+      return 1;
+    case "claimed":
+      return 2;
+    default:
+      return 3;
+  }
+}
+
+function DomainTicketList(props: {
+  readonly environmentId: EnvironmentId;
+  readonly domainId: string;
+  readonly tickets: ReadonlyArray<TrackerDomainPulseTicket>;
+  readonly onAskOrchestrator?: ((message: string) => Promise<void>) | undefined;
+}) {
+  const gt = useGT();
+  const [askingId, setAskingId] = useState<string | null>(null);
+  const sorted = [...props.tickets].sort(
+    (a, b) =>
+      Number(Boolean(b.urgent)) - Number(Boolean(a.urgent)) ||
+      ticketStatusOrder(a.status) - ticketStatusOrder(b.status) ||
+      a.id.localeCompare(b.id),
+  );
+
+  if (sorted.length === 0) {
+    return (
+      <p className="text-muted-foreground text-sm">
+        <T>No active tickets in this domain.</T>
+      </p>
+    );
+  }
+
+  const askAbout = async (ticket: TrackerDomainPulseTicket) => {
+    if (!props.onAskOrchestrator) return;
+    setAskingId(ticket.id);
+    try {
+      await props.onAskOrchestrator(
+        `Give me a concise status update on ticket ${ticket.id} (${ticket.title}): what is broken, who owns it now, and what happens next?`,
+      );
+      toastManager.add({
+        type: "success",
+        title: gt("Asked orchestrator about {id}", { id: ticket.id }),
+      });
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: gt("Could not send ticket question"),
+        description: errorText(error),
+      });
+    } finally {
+      setAskingId(null);
+    }
+  };
+
+  return (
+    <ul className="flex min-w-0 flex-col gap-2" data-domain-tickets="true">
+      {sorted.map((ticket) => (
+        <li
+          key={ticket.id}
+          data-ticket-id={ticket.id}
+          className="flex min-w-0 flex-col gap-1.5 border border-border bg-card p-3"
+        >
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="font-mono text-xs font-medium text-foreground">{ticket.id}</span>
+            <Badge
+              variant={
+                ticket.status === "claimed"
+                  ? "info"
+                  : ticket.status === "owned"
+                    ? "outline"
+                    : "warning"
+              }
+              size="sm"
+            >
+              {ticket.status}
+            </Badge>
+            {ticket.urgent ? (
+              <Badge variant="error" size="sm">
+                <T>Urgent</T>
+              </Badge>
+            ) : null}
+            {ticket.host !== undefined ? (
+              <span className="font-mono text-xs text-muted-foreground">{ticket.host}</span>
+            ) : null}
+          </div>
+
+          <p className="text-sm font-medium leading-snug wrap-anywhere text-foreground">
+            {ticket.title}
+          </p>
+
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+            {ticket.owner !== undefined ? (
+              ticket.ownerLink !== undefined ? (
+                <UnifiedProjectTitle
+                  environmentId={props.environmentId}
+                  title={ticket.owner}
+                  link={ticket.ownerLink}
+                  hubProject={ticket.owner}
+                />
+              ) : (
+                <span className="font-mono">{ticket.owner}</span>
+              )
+            ) : (
+              <span>
+                <T>Unassigned</T>
+              </span>
+            )}
+            {ticket.updatedAt !== undefined ? (
+              <span>{formatMonthDayTime(ticket.updatedAt) || ticket.updatedAt}</span>
+            ) : null}
+          </div>
+
+          <details className="text-xs text-muted-foreground" data-ticket-drilldown="true">
+            <summary className="cursor-pointer select-none text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+              <T>Inspect ticket</T>
+            </summary>
+            <div className="mt-1.5 flex flex-col gap-1.5 leading-relaxed">
+              {ticket.anchor !== undefined ? (
+                <div>
+                  <span className="font-mono text-foreground">
+                    <T>Affected:</T>{" "}
+                  </span>
+                  <span className="wrap-anywhere">{ticket.anchor}</span>
+                </div>
+              ) : null}
+              {ticket.check !== undefined ? (
+                <div>
+                  <span className="font-mono text-foreground">
+                    <T>Pass check:</T>{" "}
+                  </span>
+                  <span className="wrap-anywhere">{ticket.check}</span>
+                </div>
+              ) : null}
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                {ticket.revision !== undefined ? (
+                  <span className="font-mono">
+                    <T>
+                      Rev <Var>{ticket.revision.slice(0, 7)}</Var>
+                    </T>
+                  </span>
+                ) : null}
+                {ticket.attempts !== undefined && ticket.attempts > 0 ? (
+                  <span className="font-mono">
+                    {gt("{count, plural, one {# attempt} other {# attempts}}", {
+                      count: ticket.attempts,
+                    })}
+                  </span>
+                ) : null}
+                <a
+                  href={`${TRACKER_PUBLIC_URL}/d/${encodeURIComponent(props.domainId)}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-foreground underline underline-offset-4"
+                >
+                  <T>Open in Hub</T>
+                  <ArrowUpRightIcon className="size-3" aria-hidden />
+                </a>
+              </div>
+              {props.onAskOrchestrator ? (
+                <div className="pt-1">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={askingId !== null}
+                    onClick={() => void askAbout(ticket)}
+                  >
+                    {askingId === ticket.id ? <T>Asking…</T> : <T>Ask orchestrator</T>}
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          </details>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /**
  * Live domain status and pending-decision surface for standing orchestrator threads,
  * in the T3 Tracker right sidebar.
@@ -687,6 +976,8 @@ export function DomainPulsePanel(props: {
   readonly domainId: string;
   readonly domainLabel: string;
   readonly domainColour: string | null;
+  readonly standingReason?: string | null;
+  readonly headerMenu?: ReactNode;
   /** Defined only when this thread is the orchestrator record's own linked conversation. */
   readonly onSendToConversation: ((text: string) => Promise<void>) | undefined;
   readonly agentActions?: ReactNode;
@@ -1051,6 +1342,19 @@ export function DomainPulsePanel(props: {
             <span className="font-mono text-muted-foreground text-sm uppercase tracking-wide">
               {props.domainLabel}
             </span>
+            {props.standingReason ? (
+              <Tooltip>
+                <TooltipTrigger
+                  tabIndex={0}
+                  render={
+                    <Badge variant="outline" size="sm" data-standing-badge="true">
+                      <T>Standing</T>
+                    </Badge>
+                  }
+                />
+                <TooltipPopup>{props.standingReason}</TooltipPopup>
+              </Tooltip>
+            ) : null}
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {refreshButton}
@@ -1063,6 +1367,7 @@ export function DomainPulsePanel(props: {
               <T>Hub</T>
               <ArrowUpRightIcon className="size-3" aria-hidden />
             </a>
+            {props.headerMenu}
           </div>
         </div>
 
@@ -1097,11 +1402,15 @@ export function DomainPulsePanel(props: {
       <Tabs.Root defaultValue="pulse" className="min-w-0">
         <Tabs.List
           aria-label={gt("Domain sections")}
-          className="sticky top-0 z-10 grid min-w-0 grid-cols-3 border-b border-border bg-background"
+          className="sticky top-0 z-10 grid min-w-0 grid-cols-4 border-b border-border bg-background"
         >
           <Tabs.Tab value="pulse" className={PULSE_TAB_CLASS}>
             <T>Pulse</T>
             <span className="font-mono text-sm tabular-nums">{pulseCount}</span>
+          </Tabs.Tab>
+          <Tabs.Tab value="tickets" className={PULSE_TAB_CLASS}>
+            <T>Tickets</T>
+            <span className="font-mono text-sm tabular-nums">{(pulse.tickets ?? []).length}</span>
           </Tabs.Tab>
           <Tabs.Tab value="projects" className={PULSE_TAB_CLASS}>
             <T>Projects</T>
@@ -1146,6 +1455,7 @@ export function DomainPulsePanel(props: {
                         }
                         title={decision.title}
                         question={decision.question}
+                        context={decision.context}
                         cardKind={decision.kind}
                         options={decision.options}
                         hubUrl={`${TRACKER_PUBLIC_URL}/p/${encodeURIComponent(decision.project)}/decisions?card=${encodeURIComponent(decision.cardId)}`}
@@ -1203,6 +1513,15 @@ export function DomainPulsePanel(props: {
               ) : null}
             </div>
           )}
+        </Tabs.Panel>
+
+        <Tabs.Panel value="tickets" keepMounted className="min-w-0 space-y-3 pt-3">
+          <DomainTicketList
+            environmentId={props.environmentId}
+            domainId={props.domainId}
+            tickets={pulse.tickets ?? []}
+            onAskOrchestrator={props.onSendToConversation}
+          />
         </Tabs.Panel>
 
         <Tabs.Panel value="projects" keepMounted className="min-w-0 space-y-3 pt-3">
@@ -1419,9 +1738,11 @@ export function DomainPulsePanel(props: {
         </Tabs.Panel>
       </Tabs.Root>
 
-      {props.agentActions}
+      {props.headerMenu === undefined ? props.agentActions : null}
 
-      {props.actions ? <div className="flex flex-wrap gap-2">{props.actions}</div> : null}
+      {props.headerMenu === undefined && props.actions ? (
+        <div className="flex flex-wrap gap-2">{props.actions}</div>
+      ) : null}
     </div>
   );
 }

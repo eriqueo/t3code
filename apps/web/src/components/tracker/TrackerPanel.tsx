@@ -12,6 +12,7 @@ import type {
 import { useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
+  EllipsisIcon,
   FolderPlusIcon,
   LinkIcon,
   PanelTopOpenIcon,
@@ -27,6 +28,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Skeleton } from "../ui/skeleton";
 import { toastManager } from "../ui/toast";
 import {
@@ -180,6 +182,7 @@ function AgentActions(props: {
   threadRef: ScopedThreadRef;
   work: TrackerWorkDetail;
   onSend: (text: string) => Promise<void>;
+  compact?: boolean;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -222,7 +225,13 @@ function AgentActions(props: {
 
   return (
     <section className="flex flex-col gap-2">
-      <h3 className="border-border border-b pb-1 font-serif text-base">
+      <h3
+        className={
+          props.compact
+            ? "font-mono text-muted-foreground text-xs uppercase tracking-wide"
+            : "border-border border-b pb-1 font-serif text-base"
+        }
+      >
         <T>Ask the Agent</T>
       </h3>
       {actions === undefined ? (
@@ -230,12 +239,13 @@ function AgentActions(props: {
           <T>This tracker hub lists no actions yet. Update the hub to use these buttons.</T>
         </p>
       ) : (
-        <div className="flex flex-wrap gap-2">
+        <div className={props.compact ? "flex flex-col gap-1" : "flex flex-wrap gap-2"}>
           {actions.map((action) => (
             <Button
               key={action.id}
-              size="sm"
-              variant={action.confirm !== null ? "destructive-outline" : "outline"}
+              size={props.compact ? "xs" : "sm"}
+              variant={action.confirm !== null ? "destructive-outline" : props.compact ? "ghost" : "outline"}
+              className={props.compact ? "justify-start" : undefined}
               disabled={sending !== null}
               onClick={() => void send(action)}
             >
@@ -249,7 +259,7 @@ function AgentActions(props: {
           {refusal}
         </p>
       ) : null}
-      {props.work.closeRefusal !== null ? (
+      {!props.compact && props.work.closeRefusal !== null ? (
         // The hub's own sentence for a standing record, in place of Close Out.
         <p className="text-muted-foreground text-xs">{props.work.closeRefusal}</p>
       ) : null}
@@ -455,14 +465,66 @@ export function TrackerPanel(props: {
                 domainId={orchestratedDomain.id}
                 domainLabel={orchestratedDomain.label}
                 domainColour={orchestratedDomain.colour}
+                standingReason={work.value.closeRefusal}
                 onSendToConversation={
                   props.onSendToConversation !== undefined &&
                   trackerActionRefusal(work.value, threadRef.threadId, resolve) === null
                     ? props.onSendToConversation
                     : undefined
                 }
-                agentActions={workAgentActions}
-                actions={workActions}
+                headerMenu={
+                  <Popover>
+                    <PopoverTrigger
+                      render={
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          aria-label="Orchestrator actions"
+                          data-domain-actions-trigger="true"
+                        />
+                      }
+                    >
+                      <EllipsisIcon className="size-3.5" aria-hidden />
+                      <T>Actions</T>
+                    </PopoverTrigger>
+                    <PopoverPopup align="end" width="sm" padding="compact">
+                      <div className="flex flex-col gap-3">
+                        {props.onSendToConversation ? (
+                          <AgentActions
+                            key={work.value.id}
+                            threadRef={threadRef}
+                            work={work.value}
+                            onSend={props.onSendToConversation}
+                            compact
+                          />
+                        ) : null}
+                        <div className="flex flex-col gap-1.5 border-t border-border pt-2">
+                          {linkedId === null ? (
+                            <LinkThisConversation
+                              threadRef={threadRef}
+                              work={work.value}
+                              onLinked={() => {
+                                setJustUnlinkedId(null);
+                                setJustLinkedId(shownId);
+                              }}
+                            />
+                          ) : work.value.thread?.threadId === threadRef.threadId ? (
+                            <UnlinkThisConversation
+                              threadRef={threadRef}
+                              work={work.value}
+                              onUnlinked={() => {
+                                setJustLinkedId(null);
+                                setJustUnlinkedId(linkedId);
+                                setBrowsingId(null);
+                              }}
+                            />
+                          ) : null}
+                        </div>
+                      </div>
+                    </PopoverPopup>
+                  </Popover>
+                }
               />
             ) : (
               <TrackerWorkView
