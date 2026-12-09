@@ -71,8 +71,17 @@ function readTrackerCallerKey(): string | null {
   if (inline) return inline;
   const keyFile = process.env.HWC_TRACKER_CALLER_KEY_FILE?.trim() || DEFAULT_CALLER_KEY_FILE;
   try {
-    const raw = fs.readFileSync(keyFile, "utf8").trim();
-    return raw.length > 0 ? raw : null;
+    const raw = fs.readFileSync(keyFile, "utf8");
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const value = trimmed.includes("=")
+        ? trimmed.slice(trimmed.indexOf("=") + 1).trim()
+        : trimmed;
+      const unquoted = value.replace(/^["']|["']$/g, "");
+      if (unquoted.length > 0) return unquoted;
+    }
+    return null;
   } catch {
     return null;
   }
