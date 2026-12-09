@@ -32,13 +32,13 @@ import * as Layer from "effect/Layer";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 
-const DEFAULT_TRACKER_URL = "http://127.0.0.1:8765";
+const DEFAULT_TRACKER_URL = "http://hwc-work:8765";
 const DEFAULT_CALLER_KEY_FILE = "/run/agenix/tracker-agent-caller-key";
-const DEFAULT_TTL_SECONDS = 3600;
+const DEFAULT_TTL_SECONDS = 14400;
 const TRACKER_TIMEOUT_MS = 8_000;
 
-interface TrackerGrantRecord {
-  readonly id: string;
+interface TrackerCreateGrantResponse {
+  readonly grantId: string;
   readonly enforcer: string;
   readonly action: string;
   readonly resource: string;
@@ -46,16 +46,21 @@ interface TrackerGrantRecord {
   readonly ttlSeconds: number;
   readonly maxUses?: number | null;
   readonly reason: string;
-  readonly status: "pending" | "approved" | "denied" | "revoked" | "expired";
-  readonly expiresAt?: string | null;
+  readonly status: "pending" | "approved" | "denied" | "revoked" | "expired" | "exhausted";
+  readonly expiresAt?: number | string | null;
   readonly decidedBy?: string | null;
-  readonly decidedAt?: string | null;
-  readonly revokedAt?: string | null;
+  readonly approvedAt?: number | string | null;
+  readonly deniedAt?: number | string | null;
+  readonly revokedAt?: number | string | null;
+  readonly claimSecret: string;
 }
 
-interface TrackerCreateGrantResponse {
-  readonly grant: TrackerGrantRecord;
-  readonly claimSecret: string;
+function toIsoTimestamp(value: number | string | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return new Date(value * 1000).toISOString();
+  }
+  return typeof value === "string" && value.trim().length > 0 ? value : null;
 }
 
 const errorMessage = (error: unknown) =>
@@ -89,6 +94,8 @@ function readTrackerCallerKey(): string | null {
 
 function trackerBaseUrl(): string {
   const raw =
+    process.env.T3CODE_TRACKER_HUB_URL?.trim() ||
+    process.env.TRACKER_URL?.trim() ||
     process.env.HWC_TRACKER_URL?.trim() ||
     process.env.TRACKER_HUB_URL?.trim() ||
     DEFAULT_TRACKER_URL;
@@ -201,14 +208,19 @@ const make = Effect.gen(function* () {
           if (
             !parsed ||
             typeof parsed !== "object" ||
-            !("grant" in parsed) ||
+            !("grantId" in parsed) ||
             !("claimSecret" in parsed)
           ) {
             throw new Error("Tracker returned an unexpected permission grant payload.");
           }
           const payload = parsed as TrackerCreateGrantResponse;
-          if (!payload.grant?.id || typeof payload.claimSecret !== "string" || !payload.claimSecret) {
-            throw new Error("Tracker response is missing grant id or claimSecret.");
+          if (
+            typeof payload.grantId !== "string" ||
+            !payload.grantId ||
+            typeof payload.claimSecret !== "string" ||
+            !payload.claimSecret
+          ) {
+            throw new Error("Tracker response is missing grantId or claimSecret.");
           }
           return payload;
         } finally {
@@ -222,7 +234,7 @@ const make = Effect.gen(function* () {
         }),
     });
 
-    const key = input.clientRequestId ?? created.grant.id ?? (yield* random.uuidV4());
+    const key = input.clientRequestId ?? created.grantId ?? (yield* random.uuidV4());
     const turnItemId = cardId(threadId, scope.requestNamespace, key);
 
     yield* threadManagement
@@ -233,41 +245,41 @@ const make = Effect.gen(function* () {
         runId: run.id,
         nodeId: run.rootNodeId,
         turnItemId,
-        grantId: created.grant.id,
-        enforcer: created.grant.enforcer,
-        action: created.grant.action,
-        resource: created.grant.resource,
-        scopeHash: created.grant.scopeHash,
-        ttlSeconds: created.grant.ttlSeconds,
-        ...(created.grant.maxUses === undefined ? {} : { maxUses: created.grant.maxUses }),
-        reason: created.grant.reason,
-        permissionStatus: created.grant.status,
-        ...(created.grant.expiresAt === undefined ? {} : { expiresAt: created.grant.expiresAt }),
-        ...(created.grant.decidedBy === undefined ? {} : { decidedBy: created.grant.decidedBy }),
-        ...(created.grant.decidedAt === undefined ? {} : { decidedAt: created.grant.decidedAt }),
-        ...(created.grant.revokedAt === undefined ? {} : { revokedAt: created.grant.revokedAt }),
+        grantId: created.grantId,
+        enforcer: created.enforcer,
+        action: created.action,
+        resource: created.resource,
+        scopeHash: created.scopeHash,
+        ttlSeconds: created.ttlSeconds,
+        ...(created.maxUses === undefined ? {} : { maxUses: created.maxUses }),
+        reason: created.reason,
+        permissionStatus: created.status,
+        expiresAt: toIsoTimestamp(created.expiresAt),
+        ...(created.decidedBy === undefined ? {} : { decidedBy: created.decidedBy }),
+        decidedAt: toIsoTimestamp(created.approvedAt ?? created.deniedAt),
+        revokedAt: toIsoTimestamp(created.revokedAt),
       })
       .pipe(
         Effect.mapError(
           (error) =>
             new OrchestratorMcpFailure({
               code: "orchestration_error",
-              message: `Created grant ${created.grant.id} in Tracker, but failed to record chat card: ${errorMessage(error)}`,
+              message: `Created grant ${created.grantId} in Tracker, but failed to record chat card: ${errorMessage(error)}`,
             }),
         ),
       );
 
     return {
       status: "pending",
-      grantId: created.grant.id,
+      grantId: created.grantId,
       claimSecret: created.claimSecret,
-      scopeHash: created.grant.scopeHash,
+      scopeHash: created.scopeHash,
       turnItemId,
-      enforcer: created.grant.enforcer,
-      action: created.grant.action,
-      resource: created.grant.resource,
-      ttlSeconds: created.grant.ttlSeconds,
-      ...(created.grant.maxUses === undefined ? {} : { maxUses: created.grant.maxUses }),
+      enforcer: created.enforcer,
+      action: created.action,
+      resource: created.resource,
+      ttlSeconds: created.ttlSeconds,
+      ...(created.maxUses === undefined ? {} : { maxUses: created.maxUses }),
     } as const;
   });
 

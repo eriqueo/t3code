@@ -78,6 +78,12 @@ function statusMeta(status: OrchestrationV2PermissionRequestStatus): {
         toneClass: "border-border bg-muted text-muted-foreground",
         Icon: ShieldOffIcon,
       };
+    case "exhausted":
+      return {
+        label: "Uses exhausted",
+        toneClass: "border-border bg-muted text-muted-foreground",
+        Icon: ShieldOffIcon,
+      };
   }
 }
 
@@ -146,11 +152,14 @@ export function PermissionRequestCard(props: {
     setBusyAction(decision);
     setError(null);
     try {
+      const expectedScopeHash = liveGrant?.scopeHash ?? item.scopeHash;
       const updated = await requestTrackerGrantDecision(
         environmentId,
         item.grantId,
         decision,
-        decision === "approve" ? { ttlSeconds: selectedTtl } : undefined,
+        decision === "approve"
+          ? { expectedScopeHash, ttlSeconds: selectedTtl }
+          : undefined,
       );
       setLiveGrant(updated);
     } catch (err) {
@@ -316,7 +325,9 @@ export function PermissionRequestCard(props: {
             ? `Revoked${revokedText ? ` at ${revokedText}` : ""}. Future enforcer checks will be refused.`
             : status === "denied"
               ? `Denied${decidedText ? ` at ${decidedText}` : ""}.`
-              : `Expired${expiryText ? ` at ${expiryText}` : ""}.`}
+              : status === "exhausted"
+                ? `Use cap reached (${uses}/${maxUses ?? uses}).`
+                : `Expired${expiryText ? ` at ${expiryText}` : ""}.`}
         </p>
       )}
     </section>

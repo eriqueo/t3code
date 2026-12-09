@@ -108,7 +108,7 @@ export interface TrackerPermissionGrant {
   readonly maxUses: number | null;
   readonly uses: number;
   readonly reason: string;
-  readonly status: "pending" | "approved" | "denied" | "revoked" | "expired";
+  readonly status: "pending" | "approved" | "denied" | "revoked" | "expired" | "exhausted";
   readonly createdAt: string;
   readonly expiresAt: string | null;
   readonly decidedBy: string | null;
@@ -117,6 +117,16 @@ export interface TrackerPermissionGrant {
 }
 
 export type TrackerGrantDecisionKind = "approve" | "deny" | "revoke";
+
+function normalizeTimestamp(value: unknown): string | null {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return new Date(value * 1000).toISOString();
+  }
+  if (typeof value === "string" && value.trim().length > 0) {
+    return value;
+  }
+  return null;
+}
 
 async function sendTrackerGrantRequest(
   environmentId: EnvironmentId,
@@ -187,14 +197,48 @@ function parseTrackerGrantResponse(response: {
         : `HTTP ${response.status}`;
     throw new Error(detail);
   }
-  if (!parsed || typeof parsed !== "object" || !("grant" in parsed)) {
+  if (!parsed || typeof parsed !== "object") {
     throw new Error("Tracker returned an unexpected grant response.");
   }
-  const grant = (parsed as { grant?: unknown }).grant;
-  if (!grant || typeof grant !== "object" || typeof (grant as { id?: unknown }).id !== "string") {
-    throw new Error("Tracker grant payload is missing grant id.");
+  const raw = parsed as Record<string, unknown>;
+  const id = typeof raw.grantId === "string" && raw.grantId ? raw.grantId : null;
+  const enforcer = typeof raw.enforcer === "string" ? raw.enforcer : null;
+  const action = typeof raw.action === "string" ? raw.action : null;
+  const resource = typeof raw.resource === "string" ? raw.resource : null;
+  const scopeHash = typeof raw.scopeHash === "string" ? raw.scopeHash : null;
+  const status = raw.status;
+  if (
+    !id ||
+    !enforcer ||
+    !action ||
+    !resource ||
+    !scopeHash ||
+    (status !== "pending" &&
+      status !== "approved" &&
+      status !== "denied" &&
+      status !== "revoked" &&
+      status !== "expired" &&
+      status !== "exhausted")
+  ) {
+    throw new Error("Tracker grant payload is missing required fields.");
   }
-  return grant as TrackerPermissionGrant;
+  return {
+    id,
+    enforcer,
+    action,
+    resource,
+    scopeHash,
+    ttlSeconds: typeof raw.ttlSeconds === "number" ? raw.ttlSeconds : 14400,
+    maxUses: typeof raw.maxUses === "number" ? raw.maxUses : null,
+    uses: typeof raw.uses === "number" ? raw.uses : 0,
+    reason: typeof raw.reason === "string" ? raw.reason : "",
+    status,
+    createdAt: normalizeTimestamp(raw.createdAt) ?? "",
+    expiresAt: normalizeTimestamp(raw.expiresAt),
+    decidedBy: typeof raw.decidedBy === "string" ? raw.decidedBy : null,
+    decidedAt: normalizeTimestamp(raw.approvedAt ?? raw.deniedAt ?? raw.decidedAt),
+    revokedAt: normalizeTimestamp(raw.revokedAt),
+  };
 }
 
 /**
@@ -220,14 +264,19 @@ export async function requestTrackerGrantDecision(
   grantId: string,
   decision: TrackerGrantDecisionKind,
   options?: {
+    readonly expectedScopeHash?: string;
     readonly ttlSeconds?: number;
     readonly maxUses?: number;
-    readonly comment?: string;
+    readonly note?: string;
   },
 ): Promise<TrackerPermissionGrant> {
   const path = `/api/tracker-eric/v1/grants/${encodeURIComponent(grantId)}/${decision}`;
   const body =
-    options && (options.ttlSeconds !== undefined || options.maxUses !== undefined || options.comment)
+    options &&
+    (options.expectedScopeHash !== undefined ||
+      options.ttlSeconds !== undefined ||
+      options.maxUses !== undefined ||
+      options.note)
       ? options
       : {};
   try {

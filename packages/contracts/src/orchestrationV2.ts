@@ -1913,6 +1913,7 @@ export const OrchestrationV2PermissionRequestStatus = Schema.Literals([
   "denied",
   "revoked",
   "expired",
+  "exhausted",
 ]);
 export type OrchestrationV2PermissionRequestStatus =
   typeof OrchestrationV2PermissionRequestStatus.Type;
