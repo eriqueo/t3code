@@ -1,0 +1,268 @@
+/**
+ * Scoped expiring permission grants requested by an agent in chat.
+ *
+ * The T3 server runs as the untrusted agent user and NEVER approves grants.
+ * This service only:
+ *   1. Derives the caller's environmentId, threadId, and host from T3's trusted
+ *      MCP invocation scope (never trusting agent arguments for identity).
+ *   2. Creates a pending grant in Tracker via POST /api/v1/grants using the
+ *      agent caller key.
+ *   3. Records a `permission_request` turn item in the thread so the inline card
+ *      renders immediately. Claim secrets and grant tokens are NEVER stored on
+ *      turn items or logged.
+ *   4. Returns `{ status: "pending", grantId, claimSecret, scopeHash, turnItemId }`
+ *      immediately so provider CLIs never time out waiting for Eric.
+ */
+import * as fs from "node:fs";
+import * as os from "node:os";
+
+import {
+  CommandId,
+  type OrchestratorMcpRequestPermissionInput,
+  type OrchestratorMcpRequestPermissionResult,
+  OrchestratorMcpFailure,
+  type ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+
+const DEFAULT_TRACKER_URL = "http://127.0.0.1:8765";
+const DEFAULT_CALLER_KEY_FILE = "/run/agenix/tracker-agent-caller-key";
+const DEFAULT_TTL_SECONDS = 3600;
+const TRACKER_TIMEOUT_MS = 8_000;
+
+interface TrackerGrantRecord {
+  readonly id: string;
+  readonly enforcer: string;
+  readonly action: string;
+  readonly resource: string;
+  readonly scopeHash: string;
+  readonly ttlSeconds: number;
+  readonly maxUses?: number | null;
+  readonly reason: string;
+  readonly status: "pending" | "approved" | "denied" | "revoked" | "expired";
+  readonly expiresAt?: string | null;
+  readonly decidedBy?: string | null;
+  readonly decidedAt?: string | null;
+  readonly revokedAt?: string | null;
+}
+
+interface TrackerCreateGrantResponse {
+  readonly grant: TrackerGrantRecord;
+  readonly claimSecret: string;
+}
+
+const errorMessage = (error: unknown) =>
+  error instanceof Error ? error.message : typeof error === "string" ? error : "unknown error";
+
+const cardId = (threadId: ThreadId, requestNamespace: string, key: string): TurnItemId =>
+  TurnItemId.make(
+    `turn-item:permission-request:${encodeURIComponent(threadId)}:${encodeURIComponent(requestNamespace)}:${encodeURIComponent(key)}`,
+  );
+
+function readTrackerCallerKey(): string | null {
+  const inline = process.env.HWC_TRACKER_CALLER_KEY?.trim();
+  if (inline) return inline;
+  const keyFile = process.env.HWC_TRACKER_CALLER_KEY_FILE?.trim() || DEFAULT_CALLER_KEY_FILE;
+  try {
+    const raw = fs.readFileSync(keyFile, "utf8").trim();
+    return raw.length > 0 ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function trackerBaseUrl(): string {
+  const raw =
+    process.env.HWC_TRACKER_URL?.trim() ||
+    process.env.TRACKER_HUB_URL?.trim() ||
+    DEFAULT_TRACKER_URL;
+  return raw.replace(/\/+$/, "");
+}
+
+function localHostName(): string {
+  return process.env.HWC_HOST_NAME?.trim() || os.hostname().split(".")[0] || "hwc-work";
+}
+
+export class PermissionRequests extends Context.Service<
+  PermissionRequests,
+  {
+    readonly request: (
+      scope: McpInvocationContext.McpInvocationScope,
+      input: OrchestratorMcpRequestPermissionInput,
+    ) => Effect.Effect<OrchestratorMcpRequestPermissionResult, OrchestratorMcpFailure>;
+  }
+>()("t3/tracker/PermissionRequests") {}
+
+const make = Effect.gen(function* () {
+  const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  const random = yield* SecureRandom.SecureRandom;
+
+  const request: PermissionRequests["Service"]["request"] = Effect.fn(
+    "PermissionRequests.request",
+  )(function* (scope, input) {
+    const threadScope = yield* McpInvocationContext.requireThreadScope(
+      scope,
+      "t3_request_permission",
+    );
+    const threadId = threadScope.thread.threadId;
+    const environmentId = scope.environmentId;
+    const host = localHostName();
+
+    const callerKey = readTrackerCallerKey();
+    if (callerKey === null) {
+      return yield* new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message:
+          "Tracker agent caller key is unavailable on this host; cannot create permission grants.",
+      });
+    }
+
+    const parent = yield* threadManagement
+      .getThreadRecords(threadId, ["runs"], { messageRoles: [] })
+      .pipe(
+        Effect.mapError(
+          (error) =>
+            new OrchestratorMcpFailure({
+              code: "orchestration_error",
+              message: `Unable to read thread state: ${errorMessage(error)}`,
+            }),
+        ),
+      );
+    const run = ThreadManagementService.latestActiveRun(parent);
+    if (
+      run === undefined ||
+      run.rootNodeId === null ||
+      run.providerInstanceId !== threadScope.thread.providerInstanceId
+    ) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "Permission requests require an active run in the calling thread.",
+      });
+    }
+
+    const ttlSeconds = input.ttlSeconds ?? DEFAULT_TTL_SECONDS;
+    const hubUrl = trackerBaseUrl();
+    const created = yield* Effect.tryPromise({
+      try: async () => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), TRACKER_TIMEOUT_MS);
+        try {
+          // @effect-diagnostics-next-line globalFetchInEffect:off - loopback/tailnet call to Tracker grant API.
+          const response = await fetch(`${hubUrl}/api/v1/grants`, {
+            method: "POST",
+            headers: {
+              Accept: "application/json",
+              "Content-Type": "application/json",
+              "X-Hwc-Caller-Key": callerKey,
+            },
+            body: JSON.stringify({
+              enforcer: input.enforcer,
+              action: input.action,
+              resource: input.resource,
+              ttlSeconds,
+              ...(input.maxUses === undefined ? {} : { maxUses: input.maxUses }),
+              reason: input.reason,
+              threadId,
+              environmentId,
+              host,
+            }),
+            signal: controller.signal,
+          });
+          const text = await response.text();
+          let parsed: unknown = null;
+          try {
+            parsed = text ? JSON.parse(text) : null;
+          } catch {
+            parsed = null;
+          }
+          if (!response.ok) {
+            const detail =
+              parsed && typeof parsed === "object" && "error" in parsed
+                ? String((parsed as { error?: unknown }).error ?? response.statusText)
+                : text || response.statusText;
+            throw new Error(`Tracker refused permission grant (${response.status}): ${detail}`);
+          }
+          if (
+            !parsed ||
+            typeof parsed !== "object" ||
+            !("grant" in parsed) ||
+            !("claimSecret" in parsed)
+          ) {
+            throw new Error("Tracker returned an unexpected permission grant payload.");
+          }
+          const payload = parsed as TrackerCreateGrantResponse;
+          if (!payload.grant?.id || typeof payload.claimSecret !== "string" || !payload.claimSecret) {
+            throw new Error("Tracker response is missing grant id or claimSecret.");
+          }
+          return payload;
+        } finally {
+          clearTimeout(timer);
+        }
+      },
+      catch: (error) =>
+        new OrchestratorMcpFailure({
+          code: "orchestration_error",
+          message: errorMessage(error),
+        }),
+    });
+
+    const key = input.clientRequestId ?? created.grant.id ?? (yield* random.uuidV4());
+    const turnItemId = cardId(threadId, scope.requestNamespace, key);
+
+    yield* threadManagement
+      .dispatch({
+        type: "permission_request.record",
+        commandId: CommandId.make(`permission-request:${turnItemId}:create`),
+        threadId,
+        runId: run.id,
+        nodeId: run.rootNodeId,
+        turnItemId,
+        grantId: created.grant.id,
+        enforcer: created.grant.enforcer,
+        action: created.grant.action,
+        resource: created.grant.resource,
+        scopeHash: created.grant.scopeHash,
+        ttlSeconds: created.grant.ttlSeconds,
+        ...(created.grant.maxUses === undefined ? {} : { maxUses: created.grant.maxUses }),
+        reason: created.grant.reason,
+        permissionStatus: created.grant.status,
+        ...(created.grant.expiresAt === undefined ? {} : { expiresAt: created.grant.expiresAt }),
+        ...(created.grant.decidedBy === undefined ? {} : { decidedBy: created.grant.decidedBy }),
+        ...(created.grant.decidedAt === undefined ? {} : { decidedAt: created.grant.decidedAt }),
+        ...(created.grant.revokedAt === undefined ? {} : { revokedAt: created.grant.revokedAt }),
+      })
+      .pipe(
+        Effect.mapError(
+          (error) =>
+            new OrchestratorMcpFailure({
+              code: "orchestration_error",
+              message: `Created grant ${created.grant.id} in Tracker, but failed to record chat card: ${errorMessage(error)}`,
+            }),
+        ),
+      );
+
+    return {
+      status: "pending",
+      grantId: created.grant.id,
+      claimSecret: created.claimSecret,
+      scopeHash: created.grant.scopeHash,
+      turnItemId,
+      enforcer: created.grant.enforcer,
+      action: created.grant.action,
+      resource: created.grant.resource,
+      ttlSeconds: created.grant.ttlSeconds,
+      ...(created.grant.maxUses === undefined ? {} : { maxUses: created.grant.maxUses }),
+    } as const;
+  });
+
+  return PermissionRequests.of({ request });
+});
+
+export const layer = Layer.effect(PermissionRequests, make);

@@ -98,6 +98,157 @@ export async function requestTrackerReleaseDecision(
   });
 }
 
+export interface TrackerPermissionGrant {
+  readonly id: string;
+  readonly enforcer: string;
+  readonly action: string;
+  readonly resource: string;
+  readonly scopeHash: string;
+  readonly ttlSeconds: number;
+  readonly maxUses: number | null;
+  readonly uses: number;
+  readonly reason: string;
+  readonly status: "pending" | "approved" | "denied" | "revoked" | "expired";
+  readonly createdAt: string;
+  readonly expiresAt: string | null;
+  readonly decidedBy: string | null;
+  readonly decidedAt: string | null;
+  readonly revokedAt: string | null;
+}
+
+export type TrackerGrantDecisionKind = "approve" | "deny" | "revoke";
+
+async function sendTrackerGrantRequest(
+  environmentId: EnvironmentId,
+  path: string,
+  method: "GET" | "POST",
+  body?: unknown,
+): Promise<{
+  readonly status: number;
+  readonly ok: boolean;
+  readonly proxyHeader: string | null;
+  readonly text: string;
+}> {
+  const payload = body === undefined ? undefined : JSON.stringify(body);
+  if (window.location.protocol !== "https:" && window.desktopBridge) {
+    const connection = desktopProxyConnection(environmentId);
+    if (!connection) {
+      throw new Error("No HTTPS Tracker Eric proxy route is available for this environment.");
+    }
+    const response = await connection.fetch(`${connection.origin}${path}`, {
+      method,
+      ...(payload === undefined ? {} : { body: payload }),
+    });
+    return {
+      status: response.status,
+      ok: response.ok,
+      proxyHeader: response.headers.get("X-Hwc-Tracker-Proxy"),
+      text: await response.text(),
+    };
+  }
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (payload !== undefined) headers["Content-Type"] = "application/json";
+  const response = await fetch(path, {
+    method,
+    credentials: "same-origin",
+    headers,
+    redirect: "error",
+    ...(payload === undefined ? {} : { body: payload }),
+  });
+  return {
+    status: response.status,
+    ok: response.ok,
+    proxyHeader: response.headers.get("X-Hwc-Tracker-Proxy"),
+    text: await response.text(),
+  };
+}
+
+function parseTrackerGrantResponse(response: {
+  readonly status: number;
+  readonly ok: boolean;
+  readonly proxyHeader: string | null;
+  readonly text: string;
+}): TrackerPermissionGrant {
+  if (response.proxyHeader !== "1") {
+    throw new Error(
+      `Tracker Eric proxy marker missing (HTTP ${response.status}). Refusing unverified response.`,
+    );
+  }
+  let parsed: unknown = null;
+  try {
+    parsed = response.text ? JSON.parse(response.text) : null;
+  } catch {
+    parsed = null;
+  }
+  if (!response.ok) {
+    const detail =
+      parsed && typeof parsed === "object" && "error" in parsed
+        ? String((parsed as { error?: unknown }).error ?? `HTTP ${response.status}`)
+        : `HTTP ${response.status}`;
+    throw new Error(detail);
+  }
+  if (!parsed || typeof parsed !== "object" || !("grant" in parsed)) {
+    throw new Error("Tracker returned an unexpected grant response.");
+  }
+  const grant = (parsed as { grant?: unknown }).grant;
+  if (!grant || typeof grant !== "object" || typeof (grant as { id?: unknown }).id !== "string") {
+    throw new Error("Tracker grant payload is missing grant id.");
+  }
+  return grant as TrackerPermissionGrant;
+}
+
+/**
+ * Reads authoritative grant state directly from Tracker through the Caddy Eric proxy.
+ * Never falls back to t3-serve.
+ */
+export async function fetchTrackerGrant(
+  environmentId: EnvironmentId,
+  grantId: string,
+): Promise<TrackerPermissionGrant> {
+  const path = `/api/tracker-eric/v1/grants/${encodeURIComponent(grantId)}`;
+  const response = await sendTrackerGrantRequest(environmentId, path, "GET");
+  return parseTrackerGrantResponse(response);
+}
+
+/**
+ * Submits an Approve, Deny, or Revoke decision directly through the Caddy Eric proxy.
+ * Requires `X-Hwc-Tracker-Proxy: 1` with zero fallback. On an ambiguous transport or
+ * 5xx error, reconciles once against Tracker so an applied decision is never stranded.
+ */
+export async function requestTrackerGrantDecision(
+  environmentId: EnvironmentId,
+  grantId: string,
+  decision: TrackerGrantDecisionKind,
+  options?: {
+    readonly ttlSeconds?: number;
+    readonly maxUses?: number;
+    readonly comment?: string;
+  },
+): Promise<TrackerPermissionGrant> {
+  const path = `/api/tracker-eric/v1/grants/${encodeURIComponent(grantId)}/${decision}`;
+  const body =
+    options && (options.ttlSeconds !== undefined || options.maxUses !== undefined || options.comment)
+      ? options
+      : {};
+  try {
+    const response = await sendTrackerGrantRequest(environmentId, path, "POST", body);
+    return parseTrackerGrantResponse(response);
+  } catch (error) {
+    // Re-read authoritative state once so an ambiguous POST does not strand an already-applied grant.
+    try {
+      const latest = await fetchTrackerGrant(environmentId, grantId);
+      const expected =
+        decision === "approve" ? "approved" : decision === "deny" ? "denied" : "revoked";
+      if (latest.status === expected) {
+        return latest;
+      }
+    } catch {
+      // Preserve the original decision failure below.
+    }
+    throw error;
+  }
+}
+
 function projectPath(workId: string) {
   return `/v1/projects/${encodeURIComponent(workId)}`;
 }

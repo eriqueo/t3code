@@ -127,6 +127,7 @@ export function deriveSuppressedQuietRunIds(
       item.type === "user_input_request" ||
       item.type === "secret_request" ||
       item.type === "link_request" ||
+      item.type === "permission_request" ||
       item.type === "feedback_request" ||
       (item.type === "decision_digest" &&
         item.digestStatus !== "superseded" &&

@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
+import * as PermissionRequests from "../../../tracker/PermissionRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import { readCaller } from "../../threadAccess.ts";
@@ -227,6 +228,13 @@ const handlers = {
           ),
         );
       return { environmentId, ...result };
+    }),
+  ),
+  t3_request_permission: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const requests = yield* PermissionRequests.PermissionRequests;
+      return yield* requests.request(scope, input);
     }),
   ),
   t3_thread_interrupt: McpToolAccess.writesThreads(

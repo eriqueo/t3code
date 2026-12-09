@@ -1000,6 +1000,52 @@ export const OrchestratorMcpEnvironmentUnlinkResult = Schema.Struct({
 export type OrchestratorMcpEnvironmentUnlinkResult =
   typeof OrchestratorMcpEnvironmentUnlinkResult.Type;
 
+export const OrchestratorMcpRequestPermissionInput = Schema.Struct({
+  enforcer: TrimmedNonEmptyString.check(Schema.isMaxLength(120)).annotate({
+    description:
+      "Enforcer name (e.g. 'firestore-broker', 'hwc-mcp-gateway', 'mailflow-door').",
+  }),
+  action: TrimmedNonEmptyString.check(Schema.isMaxLength(120)).annotate({
+    description: "Action requested on the enforcer (e.g. 'write', 'create', 'delete', 'send').",
+  }),
+  resource: TrimmedNonEmptyString.check(Schema.isMaxLength(512)).annotate({
+    description:
+      "Exact resource scope (e.g. 'projects/p/databases/(default)/documents/jobs/123').",
+  }),
+  ttlSeconds: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 60, maximum: 14400 }))).annotate({
+    description: "Requested duration in seconds (60 to 14400; default 3600).",
+  }),
+  maxUses: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 }))).annotate({
+    description: "Optional maximum number of verified uses before expiry.",
+  }),
+  reason: Schema.String.check(Schema.isMaxLength(1000)).annotate({
+    description: "Short plain-English explanation of why this blocked action is needed.",
+  }),
+  clientRequestId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(128))).annotate({
+    description: "Optional idempotency key for retrying the same request.",
+  }),
+});
+export type OrchestratorMcpRequestPermissionInput =
+  typeof OrchestratorMcpRequestPermissionInput.Type;
+
+export const OrchestratorMcpRequestPermissionResult = Schema.Struct({
+  status: Schema.Literal("pending"),
+  grantId: TrimmedNonEmptyString,
+  claimSecret: TrimmedNonEmptyString.annotate({
+    description:
+      "One-time claim secret to exchange via Tracker /api/v1/grants/{grantId}/claim after approval. Never echo in chat or logs.",
+  }),
+  scopeHash: TrimmedNonEmptyString,
+  turnItemId: TurnItemId,
+  enforcer: TrimmedNonEmptyString,
+  action: TrimmedNonEmptyString,
+  resource: TrimmedNonEmptyString,
+  ttlSeconds: Schema.Int,
+  maxUses: Schema.optional(Schema.NullOr(Schema.Int)),
+});
+export type OrchestratorMcpRequestPermissionResult =
+  typeof OrchestratorMcpRequestPermissionResult.Type;
+
 export const OrchestratorMcpDeleteScheduledTaskInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   scheduledTaskId: ScheduledTaskId,

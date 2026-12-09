@@ -1907,6 +1907,38 @@ const OrchestrationV2LinkRequestFields = {
   failure: Schema.optional(Schema.String),
 } as const;
 
+export const OrchestrationV2PermissionRequestStatus = Schema.Literals([
+  "pending",
+  "approved",
+  "denied",
+  "revoked",
+  "expired",
+]);
+export type OrchestrationV2PermissionRequestStatus =
+  typeof OrchestrationV2PermissionRequestStatus.Type;
+
+/**
+ * An agent asked Eric for a narrowly scoped expiring permission grant in chat.
+ * Tracker is the sole authority for grant decisions; claim secrets and grant
+ * tokens are NEVER stored on turn items.
+ */
+const OrchestrationV2PermissionRequestFields = {
+  type: Schema.Literal("permission_request"),
+  grantId: TrimmedNonEmptyString,
+  enforcer: TrimmedNonEmptyString,
+  action: TrimmedNonEmptyString,
+  resource: TrimmedNonEmptyString,
+  scopeHash: TrimmedNonEmptyString,
+  ttlSeconds: Schema.Int,
+  maxUses: Schema.optional(Schema.NullOr(Schema.Int)),
+  reason: Schema.String,
+  permissionStatus: OrchestrationV2PermissionRequestStatus,
+  expiresAt: Schema.optional(Schema.NullOr(Schema.String)),
+  decidedBy: Schema.optional(Schema.NullOr(Schema.String)),
+  decidedAt: Schema.optional(Schema.NullOr(Schema.String)),
+  revokedAt: Schema.optional(Schema.NullOr(Schema.String)),
+} as const;
+
 /**
  * A report the user asked the agent to send to the T3 team, shown for approval. Send stores and
  * sends exactly `preview`, with `conversationTrace` as its trace if the user included the
@@ -2352,6 +2384,10 @@ export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
     ...OrchestrationV2LinkRequestFields,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2TurnItemBaseFields,
+    ...OrchestrationV2PermissionRequestFields,
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -3269,6 +3305,10 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
     ...OrchestrationV2LinkRequestFields,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2TurnItemJsonBaseFields,
+    ...OrchestrationV2PermissionRequestFields,
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
@@ -4439,6 +4479,31 @@ const OrchestrationV2InternalCommand = Schema.Union([
         notification: OrchestrationV2Notification,
       }),
     ),
+  }),
+  /**
+   * Records a permission grant card requested by an agent in this thread.
+   * Internal so clients cannot forge permission_request turn items.
+   */
+  Schema.Struct({
+    type: Schema.Literal("permission_request.record"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
+    nodeId: NodeId,
+    turnItemId: TurnItemId,
+    grantId: TrimmedNonEmptyString,
+    enforcer: TrimmedNonEmptyString,
+    action: TrimmedNonEmptyString,
+    resource: TrimmedNonEmptyString,
+    scopeHash: TrimmedNonEmptyString,
+    ttlSeconds: Schema.Int,
+    maxUses: Schema.optional(Schema.NullOr(Schema.Int)),
+    reason: Schema.String,
+    permissionStatus: OrchestrationV2PermissionRequestStatus,
+    expiresAt: Schema.optional(Schema.NullOr(Schema.String)),
+    decidedBy: Schema.optional(Schema.NullOr(Schema.String)),
+    decidedAt: Schema.optional(Schema.NullOr(Schema.String)),
+    revokedAt: Schema.optional(Schema.NullOr(Schema.String)),
   }),
 ]);
 export type OrchestrationV2InternalCommand = typeof OrchestrationV2InternalCommand.Type;

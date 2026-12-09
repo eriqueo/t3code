@@ -15,6 +15,7 @@ import { EnvironmentSubagentAvatar, SubagentElapsed, V2LifecycleRow } from "./V2
 import { DecisionDigestCard } from "./DecisionDigestCard";
 import { FeedbackRequestCard } from "./FeedbackRequestCard";
 import { LinkRequestCard } from "./LinkRequestCard";
+import { PermissionRequestCard } from "./PermissionRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { TimelineRowCtx, type TimelineRow } from "./timelineRowContext";
 import { subagentGroupTiming } from "./TimelineV2EventRow.logic";
@@ -52,6 +53,14 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
         environmentId={ctx.activeThreadEnvironmentId}
         item={item}
         visibility={visibility}
+      />
+    );
+  }
+  if (item.type === "permission_request") {
+    return (
+      <PermissionRequestCard
+        environmentId={ctx.activeThreadEnvironmentId}
+        item={item}
       />
     );
   }

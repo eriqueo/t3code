@@ -14,6 +14,8 @@ import {
   OrchestratorMcpDeleteScheduledTaskInput,
   OrchestratorMcpDeleteScheduledTaskResult,
   OrchestratorMcpEnvironmentTarget,
+  OrchestratorMcpRequestPermissionInput,
+  OrchestratorMcpRequestPermissionResult,
   OrchestratorMcpRequestSecretInput,
   OrchestratorMcpRequestSecretResult,
   OrchestratorMcpFailure,
@@ -45,6 +47,7 @@ import * as Struct from "effect/Struct";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
+import * as PermissionRequests from "../../../tracker/PermissionRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -362,6 +365,21 @@ const EnvironmentUnlinkTool = Tool.make("t3_environment_unlink", {
   .annotate(Tool.Idempotent, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileLinksOff);
 
+const permissionDependencies = [...dependencies, PermissionRequests.PermissionRequests];
+
+const RequestPermissionTool = Tool.make("t3_request_permission", {
+  description:
+    "Request a narrowly scoped, expiring permission grant from Eric in this chat (for a blocked brokered API, MCP tool, or guarded door). Returns `pending` with `grantId` and `claimSecret` immediately; do not poll. End your turn and wait for the Tracker approval wake, then claim the token via Tracker /api/v1/grants/{grantId}/claim. Never echo `claimSecret` or the claimed token in chat or logs.",
+  parameters: OrchestratorMcpRequestPermissionInput,
+  success: OrchestratorMcpRequestPermissionResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: permissionDependencies,
+})
+  .annotate(Tool.Title, "Request permission grant")
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.OpenWorld, true);
+
 export const OrchestratorToolkit = Toolkit.make(
   OrchestratorCapabilitiesTool,
   DelegateTaskTool,
@@ -373,6 +391,7 @@ export const OrchestratorToolkit = Toolkit.make(
   ListScheduledTasksTool,
   DeleteScheduledTaskTool,
   RequestSecretTool,
+  RequestPermissionTool,
   CreateThreadsTool,
   ThreadListTool,
   ThreadReadTool,

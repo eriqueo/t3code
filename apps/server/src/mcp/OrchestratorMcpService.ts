@@ -1247,6 +1247,8 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
       return item.linkStatus === "linked"
         ? `Linked ${item.linkedLabel ?? item.url ?? "an environment"} (${item.linkedAccess}).`
         : `Asked the user to link ${item.url ?? "an environment"}: ${item.linkStatus}.`;
+    case "permission_request":
+      return `Requested permission ${item.enforcer} ${item.action} on ${item.resource} (${item.grantId}): ${item.permissionStatus}.`;
     case "decision_digest":
       return [
         `Decision digest ${item.digest.title} (${item.digestStatus})`,

@@ -737,6 +737,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
       return command.parentThreadId;
     case "secret_request.record":
     case "link_request.record":
+    case "permission_request.record":
     case "feedback_request.record":
       return command.threadId;
     case "thread.fork":
@@ -11482,6 +11483,87 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
    * Records or updates the card for a link an agent asked the user to make.
    * The pairing code goes straight to the link and never through orchestration.
    */
+  const dispatchPermissionRequestRecord = Effect.fn(
+    "orchestrationV2.dispatch.permissionRequestRecord",
+  )(function* (
+    command: Extract<OrchestrationV2InternalCommand, { readonly type: "permission_request.record" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const projection = yield* projectionStore
+      .getRunCardRecords(command.threadId, command.runId, command.nodeId, "permission_request")
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        ),
+      );
+    const run = projection.runs.find((candidate) => candidate.id === command.runId);
+    if (run === undefined) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Run ${command.runId} was not found.`,
+      });
+    }
+    const existing = projection.turnItems.find((item) => item.id === command.turnItemId);
+    if (existing !== undefined && existing.type !== "permission_request") {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Turn item ${command.turnItemId} is not a permission request.`,
+      });
+    }
+    if (existing === undefined && run.rootNodeId !== command.nodeId) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Node ${command.nodeId} is not the root of run ${command.runId}.`,
+      });
+    }
+    const nodeId = existing?.nodeId ?? command.nodeId;
+    const now = yield* DateTime.now;
+    const pending = command.permissionStatus === "pending";
+    const { type: _type, commandId: _commandId, turnItemId: _turnItemId, ...fields } = command;
+    const turnItem: OrchestrationV2TurnItem = {
+      ...fields,
+      id: command.turnItemId,
+      ...(existing === undefined
+        ? {
+            providerThreadId: run.providerThreadId,
+            providerTurnId: providerTurnForRun(projection, run)?.id ?? null,
+          }
+        : {
+            nodeId: existing.nodeId,
+            providerThreadId: existing.providerThreadId,
+            providerTurnId: existing.providerTurnId,
+          }),
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: existing?.ordinal ?? (yield* nextTurnItemOrdinal(projection)),
+      status: pending
+        ? "waiting"
+        : command.permissionStatus === "approved"
+          ? "completed"
+          : "cancelled",
+      title: `${command.enforcer}: ${command.action}`,
+      startedAt: existing?.startedAt ?? now,
+      completedAt: pending ? null : now,
+      updatedAt: now,
+      type: "permission_request",
+    };
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "turn-item.updated",
+      threadId: command.threadId,
+      runId: command.runId,
+      nodeId,
+      providerInstanceId: run.providerInstanceId,
+      occurredAt: now,
+      payload: turnItem,
+    });
+  });
+
   const dispatchLinkRequestRecord = Effect.fn("orchestrationV2.dispatch.linkRequestRecord")(
     function* (
       command: Extract<OrchestrationV2InternalCommand, { readonly type: "link_request.record" }>,
@@ -16737,6 +16819,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "link_request.record":
         yield* dispatchLinkRequestRecord(command, events, effects);
+        break;
+      case "permission_request.record":
+        yield* dispatchPermissionRequestRecord(command, events);
         break;
       case "thread.decisionDigest.upsert":
         yield* dispatchDecisionDigestUpsert(command, events);

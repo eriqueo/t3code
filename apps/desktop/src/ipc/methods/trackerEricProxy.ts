@@ -35,6 +35,18 @@ export const fetchTrackerEricProxy = DesktopIpc.makeIpcMethod({
         message: "Expected an HTTPS origin and a Tracker Eric proxy path.",
       });
     }
+    if (path.startsWith("/api/tracker-eric/v1/grants/")) {
+      const validGrantGet =
+        method === "GET" && /^\/api\/tracker-eric\/v1\/grants\/[A-Za-z0-9._-]+$/.test(path);
+      const validGrantPost =
+        method === "POST" &&
+        /^\/api\/tracker-eric\/v1\/grants\/[A-Za-z0-9._-]+\/(approve|deny|revoke)$/.test(path);
+      if (!validGrantGet && !validGrantPost) {
+        return yield* new DesktopTrackerEricProxyError({
+          message: "Unsupported Tracker permission grant proxy route.",
+        });
+      }
+    }
     if (body !== undefined && method !== "POST") {
       return yield* new DesktopTrackerEricProxyError({
         message: "Only Tracker proxy POST requests can carry a body.",

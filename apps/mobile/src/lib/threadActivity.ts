@@ -646,6 +646,8 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
       return "message";
     case "link_request":
       return "globe";
+    case "permission_request":
+      return "lock";
     case "decision_digest":
       return "message";
   }
@@ -724,6 +726,8 @@ function itemSummary(
       return resolve(msg("Feedback for the T3 team"));
     case "link_request":
       return resolve(msg("Link {target}", { target: linkRequestTargetName(item, resolve) }));
+    case "permission_request":
+      return `${item.enforcer}: ${item.action}`;
     case "decision_digest":
       return resolve(msg("Decision digest"));
     case "dynamic_tool": {
@@ -793,6 +797,7 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: MessageResolver): s
       return item.targetThreadId;
     case "secret_request":
     case "link_request":
+    case "permission_request":
       return item.reason || null;
     case "feedback_request":
       return item.preview.subject;
