@@ -6,6 +6,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { Textarea } from "../ui/textarea";
+import { leadSentences, plainHeadline } from "./pulseReadability";
 import { cardStatusLabel, trackerWhen } from "./tracker.logic";
 
 export interface UnifiedDecisionOption {
@@ -70,6 +71,13 @@ export interface UnifiedDecisionCardProps {
     | { readonly label?: string | undefined; readonly comment?: string | undefined }
     | undefined;
   readonly compact?: boolean | undefined;
+  /** The ID Eric is told to answer, with its kind ("C1 · Decision"), as a badge. */
+  readonly idBadge?: string | undefined;
+  /**
+   * Keep the face short: a one-line plain headline and one or two sentences, with the full
+   * wording and background under a collapsed Details.
+   */
+  readonly brief?: boolean | undefined;
 }
 
 function CardField(props: { readonly label: string; readonly text?: string | undefined }) {
@@ -116,6 +124,16 @@ export function UnifiedDecisionCard(props: UnifiedDecisionCardProps) {
     : !isHub && (isQuestion || isLegacyDecision || !decided);
   const hasText = comment.trim() !== "";
   const busy = props.disabled || props.pending === true;
+  const brief = props.brief === true;
+  const heading = brief ? plainHeadline(props.title) : { headline: props.title, shortened: false };
+  const body = brief ? leadSentences(props.question) : { lead: props.question, rest: "" };
+  const details = [
+    heading.shortened ? props.title : "",
+    body.rest,
+    props.compact || brief ? (props.context ?? "") : "",
+  ]
+    .map((part) => part.trim())
+    .filter((part) => part !== "");
 
   const submitImmediate = async (
     decision: Omit<UnifiedImmediateSubmission, "comment">,
@@ -160,6 +178,11 @@ export function UnifiedDecisionCard(props: UnifiedDecisionCardProps) {
       data-decision-key={props.cardKey}
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+        {props.idBadge ? (
+          <Badge variant="info" size="sm" data-card-id-badge={props.idBadge}>
+            {props.idBadge}
+          </Badge>
+        ) : null}
         {props.badgeLabel ? (
           <span className="font-mono text-muted-foreground">{props.badgeLabel}</span>
         ) : null}
@@ -183,29 +206,45 @@ export function UnifiedDecisionCard(props: UnifiedDecisionCardProps) {
       </div>
 
       <div className="flex min-w-0 flex-col gap-1">
-        <h4 className="font-medium text-sm wrap-anywhere text-foreground">{props.title}</h4>
-        {props.question ? (
+        <h4
+          className={
+            brief
+              ? "line-clamp-2 font-semibold text-sm wrap-anywhere text-foreground"
+              : "font-medium text-sm wrap-anywhere text-foreground"
+          }
+          data-card-headline="true"
+        >
+          {heading.headline}
+        </h4>
+        {body.lead ? (
           <p
             id={questionId}
             className="whitespace-pre-wrap text-sm wrap-anywhere text-muted-foreground"
           >
-            {props.question}
+            {body.lead}
           </p>
         ) : null}
       </div>
 
       {!decided && !isStaged ? (
         <>
-          {props.compact && props.context ? (
-            <details className="text-xs text-muted-foreground">
-              <summary className="cursor-pointer select-none text-foreground focus-visible:outline-2 focus-visible:outline-ring">
-                <T>Context & background</T>
+          {(props.compact || brief) && details.length > 0 ? (
+            <details className="text-xs text-muted-foreground" data-card-details="true">
+              <summary className="flex min-h-9 cursor-pointer select-none items-center text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:min-h-6">
+                {brief ? <T>Details</T> : <T>Context & background</T>}
               </summary>
-              <p className="mt-1.5 whitespace-pre-wrap wrap-anywhere leading-relaxed text-muted-foreground">
-                {props.context}
-              </p>
+              <div className="mt-1.5 flex flex-col gap-1.5">
+                {details.map((part) => (
+                  <p
+                    key={part}
+                    className="whitespace-pre-wrap wrap-anywhere leading-relaxed text-muted-foreground"
+                  >
+                    {part}
+                  </p>
+                ))}
+              </div>
             </details>
-          ) : (
+          ) : props.compact || brief ? null : (
             <CardField label={gt("Background")} text={props.context} />
           )}
           <CardField

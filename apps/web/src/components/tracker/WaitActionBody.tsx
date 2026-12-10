@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
+import { stepsWithoutCommand } from "./pulseReadability";
 
 /**
  * Shared renderer for structured CEO-directed human-only wait actions (`terminal`, `browser`,
@@ -16,6 +17,12 @@ export function WaitActionBody(props: {
   readonly phase?: string | undefined;
   readonly hubUrl?: string | undefined;
   readonly groupName?: string | undefined;
+  /**
+   * Keep the face to the why and the one command: numbered steps and `fullText` (the wait's
+   * own wording when its headline was shortened) move under a collapsed Details.
+   */
+  readonly brief?: boolean | undefined;
+  readonly fullText?: string | undefined;
 }) {
   const { action } = props;
   const gt = useGT();
@@ -23,19 +30,24 @@ export function WaitActionBody(props: {
 
   const command = action?.kind === "terminal" ? action.command : undefined;
   const actionUrl =
-    action?.kind === "browser"
-      ? action.url
-      : action?.kind === "terminal"
-        ? action.url
-        : undefined;
-  const steps =
+    action?.kind === "browser" ? action.url : action?.kind === "terminal" ? action.url : undefined;
+  // A step that only restates the command would show it a second time.
+  const allSteps = stepsWithoutCommand(
     action?.kind === "browser"
       ? action.steps
       : action?.kind === "terminal"
         ? action.steps
-        : undefined;
+        : undefined,
+    command,
+  );
+  const brief = props.brief === true;
+  const steps = brief ? [] : allSteps;
+  const detailSteps = brief ? allSteps : [];
   const context = action?.context;
-  const hasDrilldown = Boolean(context || props.hubUrl || props.phase);
+  const fullText = brief ? props.fullText : undefined;
+  const hasDrilldown = Boolean(
+    context || props.hubUrl || props.phase || detailSteps.length > 0 || fullText,
+  );
 
   const copyCommand = async () => {
     if (!command) return;
@@ -62,7 +74,7 @@ export function WaitActionBody(props: {
           data-wait-command="true"
           className="flex min-w-0 items-center justify-between gap-2 border border-border bg-background px-2.5 py-1.5"
         >
-          <code className="min-w-0 flex-1 overflow-x-auto font-mono text-xs text-foreground">
+          <code className="min-w-0 flex-1 whitespace-pre-wrap break-all font-mono text-xs text-foreground">
             {command}
           </code>
           <Button
@@ -79,7 +91,7 @@ export function WaitActionBody(props: {
         </div>
       ) : null}
 
-      {actionUrl !== undefined || (steps !== undefined && steps.length > 0) ? (
+      {actionUrl !== undefined || steps.length > 0 ? (
         <div data-wait-ui-steps="true" className="flex min-w-0 flex-col gap-1 text-xs">
           {actionUrl !== undefined ? (
             <a
@@ -92,10 +104,10 @@ export function WaitActionBody(props: {
               <ArrowUpRightIcon className="size-3 shrink-0" aria-hidden />
             </a>
           ) : null}
-          {steps !== undefined && steps.length > 0 ? (
+          {steps.length > 0 ? (
             <ol className="flex list-decimal flex-col gap-0.5 pl-4 text-foreground">
-              {steps.map((step, index) => (
-                <li key={`${index}:${step}`} className="wrap-anywhere">
+              {steps.map((step) => (
+                <li key={step} className="wrap-anywhere">
                   {step}
                 </li>
               ))}
@@ -111,9 +123,24 @@ export function WaitActionBody(props: {
           data-wait-drilldown="true"
         >
           <summary className="flex min-h-9 cursor-pointer select-none items-center py-1 text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:min-h-6">
-            <T>Context & details</T>
+            {brief ? <T>Details</T> : <T>Context & details</T>}
           </summary>
           <div className="mt-1.5 flex flex-col gap-1.5 leading-relaxed">
+            {fullText !== undefined ? (
+              <p className="whitespace-pre-wrap wrap-anywhere text-foreground">{fullText}</p>
+            ) : null}
+            {detailSteps.length > 0 ? (
+              <ol
+                className="flex list-decimal flex-col gap-0.5 pl-4 text-foreground"
+                data-wait-detail-steps="true"
+              >
+                {detailSteps.map((step) => (
+                  <li key={step} className="wrap-anywhere">
+                    {step}
+                  </li>
+                ))}
+              </ol>
+            ) : null}
             {context !== undefined ? (
               <p className="whitespace-pre-wrap wrap-anywhere">{context}</p>
             ) : null}

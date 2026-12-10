@@ -618,23 +618,36 @@ function TimerRow(props: {
  * The conversations whose timers belong to this domain: the orchestrator's (when it lives on
  * this host) and every project's linked thread, mapped to the title shown beside its timers.
  */
+export interface DomainThread {
+  readonly title: string;
+  readonly link?: string | undefined;
+  /** The Tracker record that owns the conversation; absent for the orchestrator. */
+  readonly project?: string | undefined;
+}
+
 export function domainTimerThreads(
   pulse: TrackerDomainPulse | null,
   orchestratorTitle: string,
-): ReadonlyMap<string, string> {
-  const threads = new Map<string, string>();
+): ReadonlyMap<string, DomainThread> {
+  const threads = new Map<string, DomainThread>();
   if (pulse === null) return threads;
   if (pulse.target !== null && pulse.target.host === pulse.host) {
-    threads.set(pulse.target.threadId, orchestratorTitle);
+    threads.set(pulse.target.threadId, { title: orchestratorTitle });
   }
-  const add = (link: string | undefined, title: string) => {
+  const add = (link: string | undefined, title: string, project: string | undefined) => {
     const parsed = link === undefined ? null : parseThreadLinkHref(link);
-    if (parsed !== null && !threads.has(parsed.threadId)) threads.set(parsed.threadId, title);
+    if (parsed !== null && !threads.has(parsed.threadId)) {
+      threads.set(parsed.threadId, { title, link, project });
+    }
   };
-  for (const project of pulse.digest.activeProjects) add(project.link, project.title);
-  for (const soak of pulse.holds?.soaks ?? []) add(soak.link, soak.projectTitle ?? soak.project);
+  for (const project of pulse.digest.activeProjects) {
+    add(project.link, project.title, project.project);
+  }
+  for (const soak of pulse.holds?.soaks ?? []) {
+    add(soak.link, soak.projectTitle ?? soak.project, soak.project);
+  }
   for (const watch of pulse.holds?.watches ?? []) {
-    add(watch.link, watch.ownerTitle ?? watch.fromProject ?? watch.item);
+    add(watch.link, watch.ownerTitle ?? watch.fromProject ?? watch.item, watch.item);
   }
   return threads;
 }
@@ -645,7 +658,7 @@ export function domainTimerThreads(
  */
 export function useDomainTimers(
   environmentId: EnvironmentId,
-  threads: ReadonlyMap<string, string>,
+  threads: ReadonlyMap<string, DomainThread>,
 ): {
   readonly tasks: ReadonlyArray<ScheduledTask>;
   readonly timeZone: string | undefined;
@@ -677,7 +690,7 @@ export function DomainHoldsPanel(props: {
   readonly trainControls: ReactNode;
   readonly timers: ReadonlyArray<ScheduledTask>;
   readonly timeZone: string | undefined;
-  readonly timerThreads: ReadonlyMap<string, string>;
+  readonly timerThreads: ReadonlyMap<string, DomainThread>;
   /** The timer list could not be read: say so rather than show none. */
   readonly timersFailed: boolean;
 }) {
@@ -828,7 +841,7 @@ export function DomainHoldsPanel(props: {
                 task={task}
                 timeZone={props.timeZone}
                 threadTitle={
-                  task.threadId === null ? undefined : props.timerThreads.get(task.threadId)
+                  task.threadId === null ? undefined : props.timerThreads.get(task.threadId)?.title
                 }
               />
             ))}

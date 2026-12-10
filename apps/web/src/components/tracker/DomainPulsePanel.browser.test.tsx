@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
   sentMessages: [] as Array<string>,
   scheduledTasks: [] as Array<unknown>,
   scheduledTasksError: null as unknown,
+  threadShells: [] as Array<unknown>,
   refresh: vi.fn(),
   answerCmd: { tag: "answer" },
   ackCmd: { tag: "ack" },
@@ -106,6 +107,11 @@ vi.mock("~/state/query", async (original) => ({
     state.scheduledTasksError !== null
       ? { data: null, error: state.scheduledTasksError }
       : { data: { tasks: state.scheduledTasks, timeZone: "America/Denver" }, error: null },
+}));
+
+vi.mock("~/state/entities", async (original) => ({
+  ...(await original<typeof import("~/state/entities")>()),
+  useThreadShells: () => state.threadShells,
 }));
 
 // The real chip resolves threads through environment atoms this file stubs out; keep its label
@@ -759,14 +765,17 @@ it("renders self-contained waits with drill-down, Tickets tab, compact Standing 
   await expect
     .element(screen.getByRole("link", { name: /console\.firebase\.google\.com/ }))
     .toBeVisible();
+  // Numbered steps sit under the wait's collapsed Details, with its background.
+  expect(screen.getByText("Open Service Accounts").element().checkVisibility()).toBe(false);
+  const waitDetails = screen.container.querySelector<HTMLElement>("[data-wait-drilldown] summary")!;
+  waitDetails.click();
   await expect.element(screen.getByText("Open Service Accounts")).toBeVisible();
-  await screen.getByText("Context & details").click();
   await expect
     .element(screen.getByText("Agent UID 1001 is sandboxed out of sudo and GCP admin."))
     .toBeVisible();
 
   // Decision card inline drill-down renders context.
-  await screen.getByText("Context & background").click();
+  screen.container.querySelector<HTMLElement>("[data-card-details] summary")!.click();
   await expect
     .element(screen.getByText("Detailed background for inline drill-down."))
     .toBeVisible();
@@ -1504,4 +1513,126 @@ it("shows who is on each ticket now, with a live count on the Tickets tab", asyn
       ?.getAttribute("data-ticket-activity");
   expect(badge("infra-1")).toBe("working");
   expect(badge("infra-5")).toBe("unassigned");
+});
+
+it("keeps Pulse cards short: ID badge, plain one-line headline, the command once, details folded", async () => {
+  const command =
+    "d=$(mktemp -d) && hwc-tracker file fetch apple-closing --out $d && open $d/eric-checklist.md";
+  state.threadShells = [
+    {
+      id: "t-alpha",
+      hasPendingApprovals: true,
+      hasPendingUserInput: false,
+      pendingSubagentRequest: null,
+    },
+    { id: "t-elsewhere", hasPendingApprovals: true, hasPendingUserInput: false },
+  ];
+  onTestFinished(() => {
+    state.threadShells = [];
+  });
+  const base = samplePulse();
+  state.pulse = {
+    ...base,
+    digest: {
+      ...base.digest,
+      activeProjects: base.digest.activeProjects.map((project) => ({
+        ...project,
+        link: "t3-thread://v2/env-1/t-alpha",
+      })),
+      decisions: [
+        {
+          ...base.digest.decisions[0]!,
+          cardId: "C1",
+          title:
+            "Ship the Apple closing emails now. Run d=$(mktemp -d) && hwc-tracker file fetch apple-closing first, then review both drafts against the checklist before sending anything",
+          question:
+            "Both drafts are ready. Sending closes enrollment this week. The checklist has six sections covering signing, team ID, bundle IDs, the review notes and the reply-to address; read each one before you choose.",
+          context: "Drafted from the Apple thread on 2026-12-09.",
+        },
+      ],
+      waits: [
+        {
+          key: "wait:apple/P5",
+          project: "alpha",
+          projectTitle: "Alpha",
+          phase: "P5",
+          on: "eric",
+          text: `Send the two Apple closing emails. Fetch them with ${command} and paste each into Mail.`,
+          action: {
+            kind: "terminal",
+            command,
+            why: "Apple closes the enrollment once both emails arrive.",
+            steps: [
+              `Run ${command}`,
+              "hwc-tracker file fetch apple-closing --out $d",
+              "Open eric-checklist.md",
+              "Paste each draft into Mail and send",
+            ],
+          },
+        },
+      ],
+    },
+  };
+  await using screen = await render(
+    <DomainPulsePanel
+      environmentId={environmentId}
+      threadId="t-orch"
+      domainId="infra"
+      domainLabel="Infra"
+      domainColour={null}
+      onSendToConversation={async () => {}}
+    />,
+  );
+
+  // A conversation stopped on an approval is called out first, and on its project.
+  const frozen = screen.container.querySelector<HTMLElement>("[data-pulse-frozen]")!;
+  expect(frozen.textContent).toContain("1 conversation is stopped until you answer it");
+  expect(frozen.textContent).toContain("Needs approval");
+  expect(frozen.querySelectorAll("[data-frozen-thread]")).toHaveLength(1);
+
+  // The card names the ID Eric is told to answer, and the decision sits above the manual wait.
+  const card = screen.container.querySelector<HTMLElement>('[data-tracker-card="alpha/pick"]')!;
+  expect(card.querySelector("[data-card-id-badge]")?.textContent).toBe("C1 · Decision");
+  const headline = card.querySelector<HTMLElement>("[data-card-headline]")!.textContent ?? "";
+  expect(headline).toBe("Ship the Apple closing emails now");
+  const sections = [...screen.container.querySelectorAll("[data-pulse-section]")].map((el) =>
+    el.getAttribute("data-pulse-section"),
+  );
+  expect(sections).toEqual(["decide", "by-hand"]);
+  // One or two sentences on the face; the rest and the full title are under Details.
+  expect(card.innerText).toContain("Both drafts are ready. Sending closes enrollment this week.");
+  expect(card.innerText).not.toContain("six sections");
+  expect(card.innerText).not.toContain("mktemp");
+  card.querySelector<HTMLElement>("[data-card-details] summary")!.click();
+  await expect.element(screen.getByText(/six sections covering signing/)).toBeVisible();
+
+  // The manual wait: plain headline, its phase badge, and the command shown exactly once.
+  const wait = screen.container.querySelector<HTMLElement>(
+    '[data-pulse-wait-key="wait:apple/P5"]',
+  )!;
+  expect(wait.querySelector("[data-card-id-badge]")?.textContent).toBe("P5 · Action");
+  const waitHeadline = wait.querySelector<HTMLElement>("[data-card-headline]")!.textContent ?? "";
+  expect(waitHeadline).toBe("Send the two Apple closing emails");
+  expect(waitHeadline).not.toMatch(/mktemp|\$\(|&&/);
+  const visibleCommandCount = () =>
+    [...wait.querySelectorAll<HTMLElement>("code, li, p, span")]
+      .filter((el) => el.children.length === 0 && el.checkVisibility())
+      .filter((el) => el.textContent?.includes("mktemp")).length;
+  expect(visibleCommandCount()).toBe(1);
+  expect(wait.querySelector("[data-wait-ui-steps]")).toBeNull();
+  wait.querySelector<HTMLElement>("[data-wait-drilldown] summary")!.click();
+  await expect.element(screen.getByText("Paste each draft into Mail and send")).toBeVisible();
+  // Steps that only restate the command are dropped, so opening Details adds no copy of it
+  // beyond the wait's own full wording.
+  const steps = [...wait.querySelectorAll("[data-wait-detail-steps] li")].map(
+    (li) => li.textContent,
+  );
+  expect(steps).toEqual(["Open eric-checklist.md", "Paste each draft into Mail and send"]);
+
+  // The Projects tab flags the stopped conversation on its project row.
+  await screen.getByRole("tab", { name: /^Projects/ }).click();
+  expect(
+    screen.container.querySelector('[data-pulse-project="alpha"] [data-project-frozen]')
+      ?.textContent,
+  ).toBe("Stopped · needs approval");
 });

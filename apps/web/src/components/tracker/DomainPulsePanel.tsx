@@ -1,5 +1,6 @@
 import { Tabs } from "@base-ui/react/tabs";
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -31,6 +32,7 @@ import { type ReactNode, useId, useState } from "react";
 
 import { cn, randomUUID } from "~/lib/utils";
 import { serverEnvironment } from "~/state/server";
+import { useThreadShells } from "~/state/entities";
 import { errorText, useTrackerDomainPulse } from "~/state/tracker";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { formatMonthDayTime } from "../../timestampFormat";
@@ -46,12 +48,14 @@ import { TrackerHubNotice } from "./TrackerPanel";
 import { UnifiedDecisionCard, type UnifiedImmediateSubmission } from "./UnifiedDecisionCard";
 import { UnifiedProjectTitle } from "./UnifiedProjectTitle";
 import {
+  type DomainThread,
   DomainHoldsPanel,
   domainTimerThreads,
   holdCounts,
   useDomainTimers,
 } from "./DomainHoldsPanel";
 import { WaitActionBody } from "./WaitActionBody";
+import { cardKindWord, frozenReason, plainHeadline, type FrozenReason } from "./pulseReadability";
 import { requestTrackerReleaseDecision, withTrackerEricProxy } from "./trackerEricProxy";
 import { TRACKER_PUBLIC_URL } from "./tracker.logic";
 
@@ -407,6 +411,10 @@ function PulseWaitRow(props: {
 }) {
   const { wait } = props;
   const gt = useGT();
+  const command = wait.action?.kind === "terminal" ? wait.action.command : undefined;
+  const heading = plainHeadline(wait.text, command);
+  const waitBadge =
+    wait.phase !== undefined ? gt("{phase} · Action", { phase: wait.phase }) : gt("Action");
   const [mode, setMode] = useState<WaitConverseKind | null>(null);
   const [comment, setComment] = useState("");
   const [sending, setSending] = useState(false);
@@ -427,11 +435,19 @@ function PulseWaitRow(props: {
   return (
     <li
       data-pulse-wait-key={wait.key}
-      className="flex min-w-0 flex-col gap-2 border-t border-border bg-card p-3"
+      className="flex min-w-0 flex-col gap-2 border-t border-l-2 border-border border-l-muted-foreground/40 border-dashed bg-card p-3"
     >
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+        <Badge variant="outline" size="sm" data-card-id-badge={waitBadge}>
+          {waitBadge}
+        </Badge>
+      </div>
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
-        <span className="min-w-0 text-sm font-medium wrap-anywhere text-foreground">
-          {wait.text}
+        <span
+          className="line-clamp-2 min-w-0 text-sm font-semibold wrap-anywhere text-foreground"
+          data-card-headline="true"
+        >
+          {heading.headline}
         </span>
         {wait.where !== undefined ? (
           <Badge variant="outline" size="sm">
@@ -456,6 +472,8 @@ function PulseWaitRow(props: {
         phase={wait.phase}
         hubUrl={wait.url}
         groupName="pulse-wait-drilldown"
+        brief
+        fullText={heading.shortened ? wait.text : undefined}
       />
 
       {props.sentLabel !== null ? (
@@ -548,6 +566,8 @@ function PulseWaitRow(props: {
 function PulseActiveProjectRow(props: {
   readonly environmentId: EnvironmentId;
   readonly project: TrackerDomainPulseActiveProject;
+  /** Its conversation is stopped on an approval or question (this server only). */
+  readonly frozen?: FrozenReason | undefined;
   readonly canSendToConversation: boolean;
   readonly sentLabel: string | null;
   readonly onSendProjectAction: (action: ProjectActionKind, comment: string) => Promise<void>;
@@ -587,6 +607,13 @@ function PulseActiveProjectRow(props: {
           <Badge variant={projectStateBadgeVariant(project.state)} size="sm">
             {projectStateLabel(project.state, gt)}
           </Badge>
+          {props.frozen !== undefined ? (
+            <Badge variant="error" size="sm" data-project-frozen={props.frozen}>
+              {props.frozen === "approval"
+                ? gt("Stopped · needs approval")
+                : gt("Stopped · needs your answer")}
+            </Badge>
+          ) : null}
           {project.watches > 0 ? (
             <span className="font-mono text-muted-foreground text-xs tabular-nums">
               {gt("{count, plural, one {# watch} other {# watches}}", { count: project.watches })}
@@ -1398,6 +1425,78 @@ function TicketActivityRibbon(props: {
   );
 }
 
+interface FrozenThread {
+  readonly threadId: string;
+  readonly title: string;
+  readonly link: string | undefined;
+  readonly project: string | undefined;
+  readonly reason: FrozenReason;
+}
+
+/** Domain conversations on this server stopped on an approval or a question nobody answered. */
+function useFrozenDomainThreads(
+  threads: ReadonlyMap<string, DomainThread>,
+): ReadonlyArray<FrozenThread> {
+  const shells = useThreadShells();
+  if (!Array.isArray(shells)) return [];
+  const frozen: Array<FrozenThread> = [];
+  for (const shell of shells as ReadonlyArray<EnvironmentThreadShell>) {
+    const thread = threads.get(shell.id);
+    if (thread === undefined) continue;
+    const reason = frozenReason(shell);
+    if (reason === null) continue;
+    frozen.push({
+      threadId: shell.id,
+      title: thread.title,
+      link: thread.link,
+      project: thread.project,
+      reason,
+    });
+  }
+  return frozen;
+}
+
+function FrozenThreadsAlert(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threads: ReadonlyArray<FrozenThread>;
+}) {
+  const gt = useGT();
+  if (props.threads.length === 0) return null;
+  return (
+    <section
+      role="alert"
+      data-pulse-frozen="true"
+      className="flex min-w-0 flex-col gap-1.5 border border-destructive/40 bg-destructive/8 p-2.5"
+    >
+      <p className="text-sm font-semibold text-destructive-foreground">
+        {gt(
+          "{count, plural, one {# conversation is stopped until you answer it} other {# conversations are stopped until you answer them}}",
+          { count: props.threads.length },
+        )}
+      </p>
+      <ul className="flex min-w-0 flex-col gap-1">
+        {props.threads.map((thread) => (
+          <li
+            key={thread.threadId}
+            data-frozen-thread={thread.threadId}
+            className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm"
+          >
+            <Badge variant="error" size="sm">
+              {thread.reason === "approval" ? gt("Needs approval") : gt("Needs your answer")}
+            </Badge>
+            <UnifiedProjectTitle
+              environmentId={props.environmentId}
+              title={thread.title}
+              link={thread.link}
+              hubProject={thread.project}
+            />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /**
  * Live domain status and pending-decision surface for standing orchestrator threads,
  * in the T3 Tracker right sidebar.
@@ -1474,6 +1573,7 @@ export function DomainPulsePanel(props: {
     gt("{domain} orchestrator", { domain: props.domainLabel }),
   );
   const domainTimers = useDomainTimers(props.environmentId, timerThreads);
+  const frozenThreads = useFrozenDomainThreads(timerThreads);
 
   const refreshButton = (
     <Button
@@ -1532,7 +1632,13 @@ export function DomainPulsePanel(props: {
   const pendingReleases = (pulse.pendingReleases ?? []).filter(
     (release) => release.status === "pending",
   );
-  const pulseCount = pendingReleases.length + digest.decisions.length + ericWaits.length;
+  const pulseCount =
+    pendingReleases.length + digest.decisions.length + ericWaits.length + frozenThreads.length;
+  const frozenByProject = new Map(
+    frozenThreads.flatMap((thread) =>
+      thread.project === undefined ? [] : [[thread.project, thread.reason] as const],
+    ),
+  );
   const tier3Count = externalWaits.length + digest.watching.length + pulse.held.length;
   const tier4Count = digest.moved.length + acknowledgedWaits.length;
   const timers = domainTimers.tasks;
@@ -2014,6 +2120,8 @@ export function DomainPulsePanel(props: {
             </p>
           ) : (
             <div className="flex min-w-0 flex-col gap-3">
+              <FrozenThreadsAlert environmentId={props.environmentId} threads={frozenThreads} />
+
               <PendingReleaseApprovalList
                 environmentId={props.environmentId}
                 releases={pendingReleases}
@@ -2022,59 +2130,83 @@ export function DomainPulsePanel(props: {
               />
 
               {digest.decisions.length > 0 ? (
-                <ol className="flex min-w-0 flex-col gap-3">
-                  {digest.decisions.map((decision) => (
-                    <li key={decision.key} className="list-none">
-                      <UnifiedDecisionCard
-                        cardKey={decision.key}
-                        urgency={decision.urgency}
-                        project={
-                          <UnifiedProjectTitle
-                            environmentId={props.environmentId}
-                            title={decision.projectTitle}
-                            link={decision.link}
-                            hubProject={decision.project}
-                          />
-                        }
-                        title={decision.title}
-                        question={decision.question}
-                        context={decision.context}
-                        cardKind={decision.kind}
-                        options={decision.options}
-                        hubUrl={`${TRACKER_PUBLIC_URL}/p/${encodeURIComponent(decision.project)}/decisions?card=${encodeURIComponent(decision.cardId)}`}
-                        status="open"
-                        showStatus={false}
-                        disabled={busyKey !== null || !canAnswerCard}
-                        pending={busyKey === decision.key}
-                        mode="immediate"
-                        onImmediateSubmit={(submission) =>
-                          handleAnswerDecision(decision, submission)
-                        }
-                        compact
-                      />
-                    </li>
-                  ))}
-                </ol>
+                <section className="flex min-w-0 flex-col gap-2" data-pulse-section="decide">
+                  <h3 className="flex items-baseline justify-between gap-2 font-serif text-base text-foreground">
+                    <T>Decide</T>
+                    <span className="font-mono text-sm tabular-nums">
+                      {digest.decisions.length}
+                    </span>
+                  </h3>
+                  <ol className="flex min-w-0 flex-col gap-3">
+                    {digest.decisions.map((decision) => (
+                      <li key={decision.key} className="list-none border-l-2 border-info">
+                        <UnifiedDecisionCard
+                          cardKey={decision.key}
+                          idBadge={gt("{id} · {kind}", {
+                            id: decision.cardId,
+                            kind:
+                              cardKindWord(decision.kind) === "Question"
+                                ? gt("Question", { $context: "kind of Pulse card" })
+                                : gt("Decision", { $context: "kind of Pulse card" }),
+                          })}
+                          brief
+                          urgency={decision.urgency}
+                          project={
+                            <UnifiedProjectTitle
+                              environmentId={props.environmentId}
+                              title={decision.projectTitle}
+                              link={decision.link}
+                              hubProject={decision.project}
+                            />
+                          }
+                          title={decision.title}
+                          question={decision.question}
+                          context={decision.context}
+                          cardKind={decision.kind}
+                          options={decision.options}
+                          hubUrl={`${TRACKER_PUBLIC_URL}/p/${encodeURIComponent(decision.project)}/decisions?card=${encodeURIComponent(decision.cardId)}`}
+                          status="open"
+                          showStatus={false}
+                          disabled={busyKey !== null || !canAnswerCard}
+                          pending={busyKey === decision.key}
+                          mode="immediate"
+                          onImmediateSubmit={(submission) =>
+                            handleAnswerDecision(decision, submission)
+                          }
+                          compact
+                        />
+                      </li>
+                    ))}
+                  </ol>
+                </section>
               ) : null}
 
               {actionableEricWaits.length > 0 ? (
-                <ul className="flex min-w-0 flex-col gap-2">
-                  {actionableEricWaits.map((wait) => (
-                    <PulseWaitRow
-                      key={waitReceiptKey(wait)}
-                      environmentId={props.environmentId}
-                      wait={wait}
-                      busy={busyKey !== null}
-                      canAck={canAckWait}
-                      canSendToConversation={canAckWait && targetMatchesThisThread}
-                      sentLabel={sentWaits[waitReceiptKey(wait)] ?? null}
-                      onAcknowledge={() => handleAckWait(wait, "acknowledge")}
-                      onSendWaitAction={(action, comment) =>
-                        handleSendWaitAction(wait, action, comment)
-                      }
-                    />
-                  ))}
-                </ul>
+                <section className="flex min-w-0 flex-col gap-2" data-pulse-section="by-hand">
+                  <h3 className="flex items-baseline justify-between gap-2 font-serif text-base text-foreground">
+                    <T>Do by hand</T>
+                    <span className="font-mono text-sm tabular-nums">
+                      {actionableEricWaits.length}
+                    </span>
+                  </h3>
+                  <ul className="flex min-w-0 flex-col gap-2">
+                    {actionableEricWaits.map((wait) => (
+                      <PulseWaitRow
+                        key={waitReceiptKey(wait)}
+                        environmentId={props.environmentId}
+                        wait={wait}
+                        busy={busyKey !== null}
+                        canAck={canAckWait}
+                        canSendToConversation={canAckWait && targetMatchesThisThread}
+                        sentLabel={sentWaits[waitReceiptKey(wait)] ?? null}
+                        onAcknowledge={() => handleAckWait(wait, "acknowledge")}
+                        onSendWaitAction={(action, comment) =>
+                          handleSendWaitAction(wait, action, comment)
+                        }
+                      />
+                    ))}
+                  </ul>
+                </section>
               ) : null}
 
               {noticeEricWaits.length > 0 ? (
@@ -2139,6 +2271,7 @@ export function DomainPulsePanel(props: {
                   key={project.project}
                   environmentId={props.environmentId}
                   project={project}
+                  frozen={frozenByProject.get(project.project)}
                   canSendToConversation={canSendToConversation}
                   sentLabel={sentProjects[project.project] ?? null}
                   onSendProjectAction={(action, comment) =>
