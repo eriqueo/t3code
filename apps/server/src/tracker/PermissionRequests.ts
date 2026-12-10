@@ -230,12 +230,17 @@ const make = Effect.gen(function* () {
         }
         if (!response.ok) {
           let detail = text || response.statusText;
-          if (parsed && typeof parsed === "object" && "error" in parsed) {
-            const errVal = (parsed as { error?: unknown }).error;
-            if (typeof errVal === "string") {
-              detail = errVal;
-            } else if (errVal && typeof errVal === "object" && "detail" in errVal) {
-              detail = String((errVal as { detail?: unknown }).detail ?? response.statusText);
+          if (parsed && typeof parsed === "object") {
+            const obj = parsed as { reason?: unknown; error?: unknown };
+            if (typeof obj.reason === "string" && obj.reason.trim()) {
+              detail = obj.reason;
+            } else if ("error" in obj) {
+              const errVal = obj.error;
+              if (typeof errVal === "string" && errVal.trim()) {
+                detail = errVal;
+              } else if (errVal && typeof errVal === "object" && "detail" in errVal) {
+                detail = String((errVal as { detail?: unknown }).detail ?? response.statusText);
+              }
             }
           }
           throw new Error(`Tracker refused permission grant (${response.status}): ${detail}`);
