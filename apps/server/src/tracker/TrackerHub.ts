@@ -678,6 +678,10 @@ const holdsFromHub = (value: unknown): TrackerDomainHolds | null => {
     .map((train) => ({
       repo: text(train.repo),
       ...optionalTexts(train, ["start", "oldestAt"] as const),
+      ...(typeof train.idleWaitSeconds === "number"
+        ? { idleWaitSeconds: train.idleWaitSeconds }
+        : {}),
+      ...(train.turnsUnknown === true ? { turnsUnknown: true } : {}),
       ...(typeof train.threshold === "number" ? { threshold: train.threshold } : {}),
       ...(typeof train.maxWaitHours === "number" ? { maxWaitHours: train.maxWaitHours } : {}),
       ...(typeof train.autoStart === "boolean" ? { autoStart: train.autoStart } : {}),
@@ -690,7 +694,16 @@ const holdsFromHub = (value: unknown): TrackerDomainHolds | null => {
           state: item.state === "in-flight" ? ("in-flight" as const) : ("waiting" as const),
           item: text(item.item),
           title: text(item.title) || text(item.item),
-          ...optionalTexts(item, ["branch", "head", "check", "requires", "at", "link"] as const),
+          ...optionalTexts(item, [
+            "branch",
+            "head",
+            "check",
+            "requires",
+            "at",
+            "since",
+            "ownerTitle",
+            "link",
+          ] as const),
           ...(Array.isArray(item.hosts)
             ? {
                 hosts: list(item.hosts)
@@ -721,10 +734,13 @@ const holdsFromHub = (value: unknown): TrackerDomainHolds | null => {
         "at",
         "snoozedUntil",
         "fired",
+        "ownerTitle",
+        "host",
         "url",
         "link",
       ] as const),
       ...(typeof watch.number === "number" ? { number: watch.number } : {}),
+      ...(watch.unlinked === true ? { unlinked: true } : {}),
     }));
   const soaks = list(raw.soaks)
     .map(record)
@@ -739,6 +755,7 @@ const holdsFromHub = (value: unknown): TrackerDomainHolds | null => {
         "ask",
         "since",
         "until",
+        "where",
         "check",
         "gate",
         "budget",
@@ -751,11 +768,27 @@ const holdsFromHub = (value: unknown): TrackerDomainHolds | null => {
         ? {
             next: list(soak.next)
               .map(record)
-              .map((step) => optionalTexts(step, ["id", "title", "status", "check"] as const)),
+              .map((step) =>
+                optionalTexts(step, [
+                  "id",
+                  "title",
+                  "status",
+                  "check",
+                  "gate",
+                  "on",
+                  "until",
+                ] as const),
+              ),
           }
         : {}),
     }));
-  return { trains, watches, soaks };
+  return {
+    trains,
+    watches,
+    soaks,
+    ...(raw.watchesTruncated === true ? { watchesTruncated: true } : {}),
+    ...(raw.soaksTruncated === true ? { soaksTruncated: true } : {}),
+  };
 };
 
 /** The hub's live domain pulse read (`GET /api/v1/domains/{domain}/pulse`), or `null` if malformed. */
@@ -843,6 +876,9 @@ export const domainPulseFromHub = (
     ...(typeof raw.attentionHash === "string" ? { attentionHash: raw.attentionHash } : {}),
     ...(typeof raw.trainAutoStart === "boolean" ? { trainAutoStart: raw.trainAutoStart } : {}),
     ...(raw.sweepActive === true ? { sweepActive: true } : {}),
+    ...(raw.sweepActive === true && (raw.sweepState === "queued" || raw.sweepState === "running")
+      ? { sweepState: raw.sweepState as "queued" | "running" }
+      : {}),
     ...(holds === null ? {} : { holds }),
     ...(tickets === null ? {} : { tickets }),
     ...(raw.ticketsTruncated === true ? { ticketsTruncated: true } : {}),
@@ -865,6 +901,17 @@ export const domainPulseFromHub = (
               : {}),
             ...(typeof ticketCountsRaw.total === "number"
               ? { total: count(ticketCountsRaw.total) }
+              : {}),
+            ...(typeof ticketCountsRaw.activity === "object" &&
+            ticketCountsRaw.activity !== null &&
+            !Array.isArray(ticketCountsRaw.activity)
+              ? {
+                  activity: Object.fromEntries(
+                    Object.entries(ticketCountsRaw.activity as Record<string, unknown>)
+                      .filter((entry) => TICKET_ACTIVITIES.has(entry[0]))
+                      .map(([key, value]) => [key, count(value)]),
+                  ),
+                }
               : {}),
           },
         }),

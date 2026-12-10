@@ -25,12 +25,15 @@ export function UnifiedProjectTitle(props: {
       </a>
     );
   }
+  // Sidebar titles wrap rather than ellipsize: a narrow panel must still show the whole name.
   return (
-    <MarkdownThreadLink
-      environmentId={props.environmentId}
-      link={link}
-      label={props.title}
-      preferLabel
-    />
+    <span className="min-w-0 max-w-full [&_[data-slot=context-chip-label]]:wrap-anywhere [&_[data-slot=context-chip-label]]:whitespace-normal">
+      <MarkdownThreadLink
+        environmentId={props.environmentId}
+        link={link}
+        label={props.title}
+        preferLabel
+      />
+    </span>
   );
 }

@@ -2,6 +2,7 @@ import type {
   EnvironmentId,
   ScheduledTask,
   TrackerDomainHolds,
+  TrackerDomainPulse,
   TrackerHoldSoak,
   TrackerHoldTrain,
   TrackerHoldTrainItem,
@@ -11,6 +12,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { ArrowUpRightIcon, ChevronDownIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
+import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
@@ -104,6 +106,9 @@ function watchState(
   watch: TrackerHoldWatch,
   gt: Gt,
 ): { readonly label: string; readonly variant: "info" | "warning" | "error" | "outline" } {
+  if (watch.unlinked === true) {
+    return { label: gt("Cannot fire · no conversation"), variant: "error" };
+  }
   if (watch.fired === "failed") return { label: gt("Wake failed"), variant: "error" };
   if (watch.fired !== undefined) return { label: gt("Fired · waking"), variant: "info" };
   if (watch.snoozedUntil !== undefined && Date.parse(watch.snoozedUntil) > Date.now()) {
@@ -248,6 +253,11 @@ function TrainItemRow(props: {
             {gt("hosts {hosts}", { hosts: item.hosts.join(", ") })}
           </span>
         ) : null}
+        {item.ownerTitle !== undefined ? (
+          <span className="min-w-0 wrap-anywhere">
+            {gt("queued by {owner}", { owner: item.ownerTitle })}
+          </span>
+        ) : null}
       </p>
       <Drilldown group={`holds-${props.domainId}`} label={gt("After it ships")}>
         <dl className="flex min-w-0 flex-col gap-1">
@@ -267,6 +277,9 @@ function TrainItemRow(props: {
             </Field>
           ) : null}
           {item.at !== undefined ? <Field label={gt("Queued")}>{when(item.at)}</Field> : null}
+          {item.since !== undefined ? (
+            <Field label={gt("Train took it")}>{when(item.since)}</Field>
+          ) : null}
         </dl>
         <p className="text-xs leading-relaxed text-muted-foreground">
           <T>
@@ -283,11 +296,24 @@ function TrainItemRow(props: {
 }
 
 function trainStartLine(train: TrackerHoldTrain, gt: Gt): string {
+  if (train.start === "count" && train.autoStart === false) {
+    return gt("Auto-run is off: only Run train starts it");
+  }
   if (train.start === "count" && train.threshold !== undefined) {
-    return gt("Starts at {threshold} queued or after {hours}h", {
-      threshold: train.threshold,
-      hours: train.maxWaitHours ?? 8,
-    });
+    const idle = train.idleWaitSeconds ?? 0;
+    return idle > 0
+      ? gt(
+          "Starts by itself at {threshold} queued, {idle} after the last one queues, or after {hours}h",
+          {
+            threshold: train.threshold,
+            idle: formatAge(idle),
+            hours: train.maxWaitHours ?? 8,
+          },
+        )
+      : gt("Starts by itself at {threshold} queued or after {hours}h", {
+          threshold: train.threshold,
+          hours: train.maxWaitHours ?? 8,
+        });
   }
   if (train.start === "rides-with") return gt("Rides with the next nixos or harness train");
   return gt("Starts on Run train");
@@ -312,6 +338,11 @@ function TrainGroup(props: {
         </span>
       </div>
       <p className="text-xs text-muted-foreground">{trainStartLine(train, gt)}</p>
+      {train.turnsUnknown === true ? (
+        <p role="status" className="text-xs text-destructive-foreground">
+          <T>Release turns could not be read: an entry shown as waiting may already be shipping.</T>
+        </p>
+      ) : null}
       <ul className="flex min-w-0 flex-col gap-2">
         {train.items.map((item) => (
           <TrainItemRow
@@ -363,6 +394,10 @@ function WatchRow(props: {
         {watch.fromProject !== undefined ? (
           <span className="min-w-0 wrap-anywhere">
             {gt("handed over by {project}", { project: watch.fromProject })}
+          </span>
+        ) : watch.ownerTitle !== undefined ? (
+          <span className="min-w-0 wrap-anywhere">
+            {gt("set by {owner}", { owner: watch.ownerTitle })}
           </span>
         ) : null}
         {setAt !== null ? <span>{gt("since {when}", { when: setAt })}</span> : null}
@@ -448,6 +483,9 @@ function SoakRow(props: {
           hubProject={soak.project}
         />
         {soak.phase !== undefined ? <span className="font-mono">{soak.phase}</span> : null}
+        {soak.where !== undefined ? (
+          <span className="min-w-0 wrap-anywhere">{gt("at {where}", { where: soak.where })}</span>
+        ) : null}
         {soak.since !== undefined ? <span>{gt("since {date}", { date: soak.since })}</span> : null}
       </p>
       <Drilldown group={`holds-${props.domainId}`} label={gt("Follow-up when it ends")}>
@@ -464,6 +502,21 @@ function SoakRow(props: {
                   className="list-decimal text-sm leading-relaxed wrap-anywhere"
                 >
                   <span className="text-foreground">{step.title ?? step.id}</span>
+                  {step.status === "waiting" ? (
+                    <span className="block text-xs text-foreground">
+                      {step.until !== undefined
+                        ? gt("Then waits on {on} until {date}", {
+                            on: step.on ?? "?",
+                            date: step.until,
+                          })
+                        : gt("Then waits on {on}", { on: step.on ?? "?" })}
+                    </span>
+                  ) : null}
+                  {step.gate !== undefined && step.gate !== "auto" ? (
+                    <span className="block text-xs text-foreground">
+                      {gt("Gate: {gate}", { gate: step.gate })}
+                    </span>
+                  ) : null}
                   {step.check !== undefined ? (
                     <span className="block text-xs text-muted-foreground">{step.check}</span>
                   ) : null}
@@ -477,7 +530,11 @@ function SoakRow(props: {
             <T>No follow-up recorded. Add a check or next phase so this wait is not lost.</T>
           </p>
         ) : null}
-        {soak.budget !== undefined ? <Field label={gt("Budget")}>{soak.budget}</Field> : null}
+        {soak.budget !== undefined ? (
+          <dl className="flex min-w-0 flex-col gap-1">
+            <Field label={gt("Budget")}>{soak.budget}</Field>
+          </dl>
+        ) : null}
         <ExternalLink href={`${TRACKER_PUBLIC_URL}/p/${encodeURIComponent(soak.project)}/roadmap`}>
           <T>Open roadmap in Hub</T>
         </ExternalLink>
@@ -490,6 +547,8 @@ function TimerRow(props: {
   readonly domainId: string;
   readonly task: ScheduledTask;
   readonly timeZone: string | undefined;
+  /** The domain conversation the timer wakes, by its project title. */
+  readonly threadTitle: string | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -502,20 +561,37 @@ function TimerRow(props: {
       className="flex min-w-0 flex-col gap-1.5 border border-border bg-card p-3"
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        <Badge variant={!task.enabled ? "outline" : failed ? "error" : "secondary"} size="sm">
-          {!task.enabled
-            ? gt("Paused")
-            : task.lastRunStatus === "running"
-              ? gt("Running now")
-              : failed
-                ? gt("Last run failed")
-                : gt("Scheduled")}
+        <Badge
+          variant={
+            task.blockedByPolicy !== undefined
+              ? "error"
+              : !task.enabled
+                ? "outline"
+                : failed
+                  ? "error"
+                  : "secondary"
+          }
+          size="sm"
+        >
+          {task.blockedByPolicy !== undefined
+            ? gt("Blocked by policy")
+            : !task.enabled
+              ? gt("Paused")
+              : task.lastRunStatus === "running"
+                ? gt("Running now")
+                : failed
+                  ? gt("Last run failed")
+                  : gt("Scheduled")}
         </Badge>
         <span className="min-w-0 text-sm font-medium wrap-anywhere text-foreground">
           {task.title}
         </span>
       </div>
       <p className="text-xs text-muted-foreground wrap-anywhere">
+        {props.threadTitle !== undefined
+          ? `${gt("wakes {project}", { project: props.threadTitle })} · `
+          : null}
+        {task.blockedByPolicy !== undefined ? `${task.blockedByPolicy} · ` : null}
         {scheduleLabel(task.schedule, timestampFormat, props.timeZone, task.nextRunAt, m)}
         {task.enabled && task.nextRunAt !== null ? (
           <>
@@ -538,19 +614,53 @@ function TimerRow(props: {
   );
 }
 
-/** The orchestrator thread's own timers (T3 scheduled tasks bound to it). */
-export function useOrchestratorTimers(
+/**
+ * The conversations whose timers belong to this domain: the orchestrator's (when it lives on
+ * this host) and every project's linked thread, mapped to the title shown beside its timers.
+ */
+export function domainTimerThreads(
+  pulse: TrackerDomainPulse | null,
+  orchestratorTitle: string,
+): ReadonlyMap<string, string> {
+  const threads = new Map<string, string>();
+  if (pulse === null) return threads;
+  if (pulse.target !== null && pulse.target.host === pulse.host) {
+    threads.set(pulse.target.threadId, orchestratorTitle);
+  }
+  const add = (link: string | undefined, title: string) => {
+    const parsed = link === undefined ? null : parseThreadLinkHref(link);
+    if (parsed !== null && !threads.has(parsed.threadId)) threads.set(parsed.threadId, title);
+  };
+  for (const project of pulse.digest.activeProjects) add(project.link, project.title);
+  for (const soak of pulse.holds?.soaks ?? []) add(soak.link, soak.projectTitle ?? soak.project);
+  for (const watch of pulse.holds?.watches ?? []) {
+    add(watch.link, watch.ownerTitle ?? watch.fromProject ?? watch.item);
+  }
+  return threads;
+}
+
+/**
+ * Timers (T3 scheduled tasks) bound to any conversation in the domain: the orchestrator's
+ * and each project's. `threads` maps a thread id to the title shown beside its timers.
+ */
+export function useDomainTimers(
   environmentId: EnvironmentId,
-  threadId: string | null,
-): { readonly tasks: ReadonlyArray<ScheduledTask>; readonly timeZone: string | undefined } {
+  threads: ReadonlyMap<string, string>,
+): {
+  readonly tasks: ReadonlyArray<ScheduledTask>;
+  readonly timeZone: string | undefined;
+  readonly failed: boolean;
+} {
   const query = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
     useMessages(),
   );
-  if (threadId === null) return { tasks: [], timeZone: undefined };
   return {
-    tasks: (query.data?.tasks ?? []).filter((task) => task.threadId === threadId),
+    tasks: (query.data?.tasks ?? []).filter(
+      (task) => task.threadId !== null && threads.has(task.threadId),
+    ),
     timeZone: query.data?.timeZone,
+    failed: query.error != null && query.data == null,
   };
 }
 
@@ -567,8 +677,9 @@ export function DomainHoldsPanel(props: {
   readonly trainControls: ReactNode;
   readonly timers: ReadonlyArray<ScheduledTask>;
   readonly timeZone: string | undefined;
-  /** False when this conversation is not the orchestrator's, so its timers are elsewhere. */
-  readonly timersVisible: boolean;
+  readonly timerThreads: ReadonlyMap<string, string>;
+  /** The timer list could not be read: say so rather than show none. */
+  readonly timersFailed: boolean;
 }) {
   const gt = useGT();
   const [filter, setFilter] = useState<HoldFilterId>("all");
@@ -605,6 +716,19 @@ export function DomainHoldsPanel(props: {
       {props.holds === undefined ? (
         <p role="status" className="text-xs text-foreground">
           <T>This tracker hub does not report PR waits or soaks yet. Update the hub to see them.</T>
+        </p>
+      ) : null}
+      {props.holds?.watchesTruncated === true || props.holds?.soaksTruncated === true ? (
+        <p role="status" className="text-xs text-foreground" data-holds-truncated="true">
+          <T>
+            Only the newest waits are listed here. Open the domain on the tracker hub for the full
+            list.
+          </T>
+        </p>
+      ) : null}
+      {props.timersFailed ? (
+        <p role="status" className="text-xs text-destructive-foreground" data-timers-failed="true">
+          <T>Timers could not be read from this T3 server, so none are listed.</T>
         </p>
       ) : null}
 
@@ -683,9 +807,9 @@ export function DomainHoldsPanel(props: {
           title={gt("Soaks & Timers")}
           count={counts.soaks}
           hint={
-            props.timersVisible
-              ? gt("No soaks, dated waits or timers.")
-              : gt("No soaks or dated waits. Open the orchestrator conversation to see its timers.")
+            props.timersFailed
+              ? gt("No soaks or dated waits. Timers could not be read.")
+              : gt("No soaks, dated waits or timers.")
           }
         >
           <ul className="flex min-w-0 flex-col gap-2">
@@ -703,6 +827,9 @@ export function DomainHoldsPanel(props: {
                 domainId={props.domainId}
                 task={task}
                 timeZone={props.timeZone}
+                threadTitle={
+                  task.threadId === null ? undefined : props.timerThreads.get(task.threadId)
+                }
               />
             ))}
           </ul>

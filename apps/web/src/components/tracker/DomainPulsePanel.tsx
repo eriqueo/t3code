@@ -45,7 +45,12 @@ import { toastManager } from "../ui/toast";
 import { TrackerHubNotice } from "./TrackerPanel";
 import { UnifiedDecisionCard, type UnifiedImmediateSubmission } from "./UnifiedDecisionCard";
 import { UnifiedProjectTitle } from "./UnifiedProjectTitle";
-import { DomainHoldsPanel, holdCounts, useOrchestratorTimers } from "./DomainHoldsPanel";
+import {
+  DomainHoldsPanel,
+  domainTimerThreads,
+  holdCounts,
+  useDomainTimers,
+} from "./DomainHoldsPanel";
 import { WaitActionBody } from "./WaitActionBody";
 import { requestTrackerReleaseDecision, withTrackerEricProxy } from "./trackerEricProxy";
 import { TRACKER_PUBLIC_URL } from "./tracker.logic";
@@ -733,6 +738,14 @@ function ticketActivityBadge(
 }
 
 /** How many tickets someone is actively on right now (for the tab label). */
+const TICKET_ACTIVITY_ORDER: ReadonlySet<TrackerTicketActivity> = new Set([
+  "working",
+  "triaging",
+  "queued",
+  "verifying",
+  "unassigned",
+]);
+
 function liveTicketCount(
   tickets: ReadonlyArray<TrackerDomainPulseTicket>,
   sweepActive: boolean,
@@ -811,6 +824,7 @@ function DomainTicketList(props: {
   readonly truncated: boolean;
   readonly unavailable: boolean;
   readonly sweepActive: boolean;
+  readonly sweepState: "queued" | "running" | undefined;
   readonly investigating: boolean;
   readonly canInvestigate: boolean;
   readonly investigateNotice: string | null;
@@ -973,7 +987,12 @@ function DomainTicketList(props: {
           ) : null}
         </div>
 
-        <TicketActivityRibbon tickets={sorted} sweepActive={props.sweepActive} />
+        <TicketActivityRibbon
+          tickets={sorted}
+          sweepActive={props.sweepActive}
+          sweepState={props.sweepState}
+          hubActivity={props.ticketCounts?.activity}
+        />
 
         {props.sweepActive ? (
           <p
@@ -1321,13 +1340,24 @@ function DomainTicketList(props: {
 function TicketActivityRibbon(props: {
   readonly tickets: ReadonlyArray<TrackerDomainPulseTicket>;
   readonly sweepActive: boolean;
+  readonly sweepState: "queued" | "running" | undefined;
+  /** The hub's tally over every active ticket, not only the listed ones. */
+  readonly hubActivity: Readonly<Record<string, number>> | undefined;
 }) {
   const gt = useGT();
   if (props.tickets.length === 0) return null;
   const tally = new Map<TrackerTicketActivity | null, number>();
-  for (const ticket of props.tickets) {
-    const activity = ticketActivityOf(ticket, props.sweepActive);
-    tally.set(activity, (tally.get(activity) ?? 0) + 1);
+  if (props.hubActivity !== undefined) {
+    for (const [activity, count] of Object.entries(props.hubActivity)) {
+      if (TICKET_ACTIVITY_ORDER.has(activity as TrackerTicketActivity) && count > 0) {
+        tally.set(activity as TrackerTicketActivity, count);
+      }
+    }
+  } else {
+    for (const ticket of props.tickets) {
+      const activity = ticketActivityOf(ticket, props.sweepActive);
+      tally.set(activity, (tally.get(activity) ?? 0) + 1);
+    }
   }
   const order: ReadonlyArray<TrackerTicketActivity | null> = [
     "working",
@@ -1343,9 +1373,11 @@ function TicketActivityRibbon(props: {
       data-ticket-activity-ribbon="true"
     >
       <p className="text-xs font-medium text-foreground">
-        {props.sweepActive
-          ? gt("Orchestrator triage: running now")
-          : gt("Orchestrator triage: not running")}
+        {props.sweepState === "queued"
+          ? gt("Orchestrator triage: queued, starting soon")
+          : props.sweepActive
+            ? gt("Orchestrator triage: running now")
+            : gt("Orchestrator triage: not running")}
       </p>
       <ul className="flex min-w-0 flex-wrap gap-1.5">
         {order
@@ -1385,7 +1417,6 @@ export function DomainPulsePanel(props: {
 }) {
   const gt = useGT();
   const polled = useTrackerDomainPulse(props.environmentId, props.domainId);
-  const orchestratorTimers = useOrchestratorTimers(props.environmentId, props.threadId);
   const answerCard = useAtomCommand(serverEnvironment.trackerAnswerDomainCard, {
     reportFailure: false,
   });
@@ -1438,6 +1469,11 @@ export function DomainPulsePanel(props: {
     (polled.value === null || freshPulse.fetchedAt >= polled.value.fetchedAt)
       ? freshPulse
       : polled.value;
+  const timerThreads = domainTimerThreads(
+    pulse,
+    gt("{domain} orchestrator", { domain: props.domainLabel }),
+  );
+  const domainTimers = useDomainTimers(props.environmentId, timerThreads);
 
   const refreshButton = (
     <Button
@@ -1486,7 +1522,12 @@ export function DomainPulsePanel(props: {
   const domainHubUrl = `${TRACKER_PUBLIC_URL}/d/${encodeURIComponent(props.domainId)}`;
   const activeTickets = pulse.tickets ?? [];
   const totalTickets = pulse.ticketCounts?.total ?? activeTickets.length;
-  const liveTickets = liveTicketCount(activeTickets, pulse.sweepActive === true);
+  const hubActivity = pulse.ticketCounts?.activity;
+  // The hub counts every ticket; the list it sends is capped, so prefer its tally.
+  const liveTickets =
+    hubActivity !== undefined
+      ? (hubActivity.working ?? 0) + (hubActivity.triaging ?? 0)
+      : liveTicketCount(activeTickets, pulse.sweepActive === true);
 
   const pendingReleases = (pulse.pendingReleases ?? []).filter(
     (release) => release.status === "pending",
@@ -1494,7 +1535,7 @@ export function DomainPulsePanel(props: {
   const pulseCount = pendingReleases.length + digest.decisions.length + ericWaits.length;
   const tier3Count = externalWaits.length + digest.watching.length + pulse.held.length;
   const tier4Count = digest.moved.length + acknowledgedWaits.length;
-  const timers = targetMatchesThisThread ? orchestratorTimers.tasks : [];
+  const timers = domainTimers.tasks;
   const holdTotals = holdCounts(pulse.holds, {
     pendingReleases: pendingReleases.length,
     timers: timers.length,
@@ -1954,7 +1995,8 @@ export function DomainPulsePanel(props: {
               >
                 {gt("{count} overdue", { count: overdueHolds })}
               </span>
-            ) : shippingHolds > 0 ? (
+            ) : null}
+            {shippingHolds > 0 ? (
               <span
                 className="font-mono text-xs tabular-nums text-info-foreground"
                 data-tab-live="trains"
@@ -2068,6 +2110,7 @@ export function DomainPulsePanel(props: {
             truncated={pulse.ticketsTruncated === true}
             unavailable={pulse.ticketsUnavailable === true}
             sweepActive={pulse.sweepActive === true}
+            sweepState={pulse.sweepState}
             investigating={
               investigatingTickets || (queuedAtFetch !== null && pulse.fetchedAt === queuedAtFetch)
             }
@@ -2289,8 +2332,9 @@ export function DomainPulsePanel(props: {
             holds={pulse.holds}
             pendingReleaseCount={pendingReleases.length}
             timers={timers}
-            timeZone={orchestratorTimers.timeZone}
-            timersVisible={targetMatchesThisThread}
+            timeZone={domainTimers.timeZone}
+            timerThreads={timerThreads}
+            timersFailed={domainTimers.failed}
             trainControls={
               <div className="flex min-w-0 flex-col gap-3" data-train-controls="true">
                 <PendingReleaseApprovalList

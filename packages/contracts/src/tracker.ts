@@ -538,7 +538,11 @@ export const TrackerHoldTrainItem = Schema.Struct({
   requires: Schema.optionalKey(Schema.String),
   hosts: Schema.optionalKey(Schema.Array(Schema.String)),
   at: Schema.optionalKey(Schema.String),
+  /** In flight: when the train took it (`ageSec` counts from here). */
+  since: Schema.optionalKey(Schema.String),
   ageSec: Schema.optionalKey(Schema.Number),
+  /** The conversation that queued it. */
+  ownerTitle: Schema.optionalKey(Schema.String),
   link: Schema.optionalKey(Schema.String),
 });
 export type TrackerHoldTrainItem = typeof TrackerHoldTrainItem.Type;
@@ -549,7 +553,10 @@ export const TrackerHoldTrain = Schema.Struct({
   start: Schema.optionalKey(Schema.String),
   threshold: Schema.optionalKey(Schema.Number),
   maxWaitHours: Schema.optionalKey(Schema.Number),
+  idleWaitSeconds: Schema.optionalKey(Schema.Number),
   autoStart: Schema.optionalKey(Schema.Boolean),
+  /** The release-turn file was unreadable, so an in-flight entry may show as waiting. */
+  turnsUnknown: Schema.optionalKey(Schema.Boolean),
   oldestAt: Schema.optionalKey(Schema.String),
   /** Whole-queue counts across every domain. */
   waiting: Schema.Number,
@@ -580,6 +587,11 @@ export const TrackerHoldWatch = Schema.Struct({
   snoozedUntil: Schema.optionalKey(Schema.String),
   /** Set while the met condition's wake is being delivered (`pending`) or failed. */
   fired: Schema.optionalKey(Schema.String),
+  /** The conversation that set the watch, and its host. */
+  ownerTitle: Schema.optionalKey(Schema.String),
+  host: Schema.optionalKey(Schema.String),
+  /** The holder has no linked conversation, so the watch cannot wake anyone. */
+  unlinked: Schema.optionalKey(Schema.Boolean),
   url: Schema.optionalKey(Schema.String),
   link: Schema.optionalKey(Schema.String),
 });
@@ -590,6 +602,10 @@ export const TrackerHoldSoakStep = Schema.Struct({
   title: Schema.optionalKey(Schema.String),
   status: Schema.optionalKey(Schema.String),
   check: Schema.optionalKey(Schema.String),
+  gate: Schema.optionalKey(Schema.String),
+  /** A waiting step: who it waits on and until when. */
+  on: Schema.optionalKey(Schema.String),
+  until: Schema.optionalKey(Schema.String),
 });
 export type TrackerHoldSoakStep = typeof TrackerHoldSoakStep.Type;
 
@@ -603,6 +619,8 @@ export const TrackerHoldSoak = Schema.Struct({
   ask: Schema.optionalKey(Schema.String),
   since: Schema.optionalKey(Schema.String),
   until: Schema.optionalKey(Schema.String),
+  /** Where the wait happens (a site, a vendor, a host). */
+  where: Schema.optionalKey(Schema.String),
   severity: Schema.optionalKey(Schema.Literals(["red", "amber"])),
   check: Schema.optionalKey(Schema.String),
   gate: Schema.optionalKey(Schema.String),
@@ -617,6 +635,8 @@ export const TrackerDomainHolds = Schema.Struct({
   trains: Schema.Array(TrackerHoldTrain),
   watches: Schema.Array(TrackerHoldWatch),
   soaks: Schema.Array(TrackerHoldSoak),
+  watchesTruncated: Schema.optionalKey(Schema.Boolean),
+  soaksTruncated: Schema.optionalKey(Schema.Boolean),
 });
 export type TrackerDomainHolds = typeof TrackerDomainHolds.Type;
 
@@ -628,6 +648,8 @@ export const TrackerDomainPulseTicketCounts = Schema.Struct({
   stalled: Schema.optionalKey(Schema.Number),
   urgent: Schema.optionalKey(Schema.Number),
   total: Schema.optionalKey(Schema.Number),
+  /** Tickets by who is on them now, across every ticket (not only the listed ones). */
+  activity: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
 });
 export type TrackerDomainPulseTicketCounts = typeof TrackerDomainPulseTicketCounts.Type;
 
@@ -693,6 +715,8 @@ export const TrackerDomainPulse = Schema.Struct({
   holds: Schema.optionalKey(TrackerDomainHolds),
   /** True while the domain orchestrator's background sweep is pending delivery or actively running. */
   sweepActive: Schema.optionalKey(Schema.Boolean),
+  /** With `sweepActive`: `queued` (wake not yet delivered) or `running`. */
+  sweepState: Schema.optionalKey(Schema.Literals(["queued", "running"])),
   /** Active domain tickets (open/owned/claimed/reopened/stalled); absent on older hubs. */
   tickets: Schema.optionalKey(Schema.Array(TrackerDomainPulseTicket)),
   ticketCounts: Schema.optionalKey(TrackerDomainPulseTicketCounts),

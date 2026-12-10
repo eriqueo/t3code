@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
   commands: [] as Array<unknown>,
   sentMessages: [] as Array<string>,
   scheduledTasks: [] as Array<unknown>,
+  scheduledTasksError: null as unknown,
   refresh: vi.fn(),
   answerCmd: { tag: "answer" },
   ackCmd: { tag: "ack" },
@@ -101,11 +102,24 @@ vi.mock("~/state/use-atom-command", () => ({
 
 vi.mock("~/state/query", async (original) => ({
   ...(await original<typeof import("~/state/query")>()),
-  useEnvironmentQuery: () => ({
-    data: { tasks: state.scheduledTasks, timeZone: "America/Denver" },
-    error: null,
-  }),
+  useEnvironmentQuery: () =>
+    state.scheduledTasksError !== null
+      ? { data: null, error: state.scheduledTasksError }
+      : { data: { tasks: state.scheduledTasks, timeZone: "America/Denver" }, error: null },
 }));
+
+// The real chip resolves threads through environment atoms this file stubs out; keep its label
+// markup so the sidebar's wrapping rule is tested against the real ellipsis classes.
+vi.mock("../chat/MarkdownThreadLink", async () => {
+  const { ContextChip, ContextChipLabel } = await import("../ContextChip");
+  return {
+    MarkdownThreadLink: (props: { readonly label?: string }) => (
+      <ContextChip kind="thread">
+        <ContextChipLabel>{props.label}</ContextChipLabel>
+      </ContextChip>
+    ),
+  };
+});
 
 vi.mock("@effect/atom-react", async (original) => ({
   ...(await original<typeof import("@effect/atom-react")>()),
@@ -1111,7 +1125,8 @@ const sampleHolds = (): NonNullable<TrackerDomainPulse["holds"]> => ({
   soaks: [
     {
       project: "decouple-policy",
-      projectTitle: "Decouple mutable policy",
+      projectTitle: "Decouple mutable policy from the immutable agent isolation boundary",
+      link: "t3-thread://v2/env-1/t-decouple",
       on: "external",
       phase: "P6",
       phaseTitle: "Revisit open branches",
@@ -1122,6 +1137,14 @@ const sampleHolds = (): NonNullable<TrackerDomainPulse["holds"]> => ({
       check: "No branch still edits isolation/index.nix.",
       next: [
         { id: "P7", title: "Move runner scripts", status: "next", check: "Runner reads policy" },
+        {
+          id: "P8",
+          title: "Eric signs off",
+          status: "waiting",
+          on: "eric",
+          until: "2026-12-20",
+          gate: "eric",
+        },
       ],
     },
     {
@@ -1172,10 +1195,10 @@ it("classifies trains, PR waits, soaks, timers and dependencies with drill-down 
     />,
   );
 
-  // 2 train items + 2 PR waits + 2 soaks + 1 timer (only this thread's) + 1 dependency;
-  // an overdue soak is flagged on the tab itself.
+  // 2 train items + 2 PR waits + 2 soaks + 1 timer (only the domain's threads) + 1 dependency;
+  // the overdue soak and the shipping train both show on the tab itself.
   const trainsTab = screen.getByRole("tab", { name: /^Trains/ });
-  expect(trainsTab.element().textContent).toBe("Trains81 overdue");
+  expect(trainsTab.element().textContent).toBe("Trains81 overdue1 live");
   await trainsTab.click();
 
   const section = (id: string) =>
@@ -1202,6 +1225,13 @@ it("classifies trains, PR waits, soaks, timers and dependencies with drill-down 
   await expect.element(screen.getByText("Until 2026-12-17")).toBeVisible();
   await expect.element(screen.getByText("Nightly soak check")).toBeVisible();
   await expect.element(screen.getByText("Ticket infra-7 to be verified or dropped")).toBeVisible();
+  // A later step that waits again says on whom, until when, and who gates it.
+  const overdueSoak = screen.container.querySelector<HTMLElement>(
+    '[data-hold-soak="decouple-policy/P6"]',
+  );
+  overdueSoak?.querySelector<HTMLElement>("summary")?.click();
+  await expect.element(screen.getByText("Then waits on eric until 2026-12-20")).toBeVisible();
+  await expect.element(screen.getByText("Gate: eric")).toBeVisible();
   // Train controls stay with the trains.
   await expect.element(screen.getByRole("switch", { name: "Auto-run trains" })).toBeChecked();
 
@@ -1246,9 +1276,18 @@ it("classifies trains, PR waits, soaks, timers and dependencies with drill-down 
   expect(section("soaks")).not.toBeNull();
 });
 
-it("says when the hub predates holds and hides another conversation's timers", async () => {
+it("says when the hub predates holds and lists the domain's timers from any conversation", async () => {
   state.pulse = samplePulse();
-  state.scheduledTasks = [sampleTimer];
+  state.scheduledTasks = [
+    sampleTimer,
+    { ...sampleTimer, id: "unrelated", title: "Someone else's timer", threadId: "t-other" },
+    {
+      ...sampleTimer,
+      id: "blocked",
+      title: "Blocked soak check",
+      blockedByPolicy: "Scheduled tasks are off on this host",
+    },
+  ];
   onTestFinished(() => {
     state.scheduledTasks = [];
   });
@@ -1270,11 +1309,42 @@ it("says when the hub predates holds and hides another conversation's timers", a
       ),
     )
     .toBeVisible();
-  await expect.element(screen.getByText("Nightly soak check")).not.toBeInTheDocument();
+  // Viewed from another conversation, the orchestrator's timers still show, and say what they wake.
+  await expect.element(screen.getByText("Nightly soak check")).toBeVisible();
+  await expect.element(screen.getByText("Someone else's timer")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Blocked by policy")).toBeVisible();
+  const blocked = screen.container.querySelector<HTMLElement>('[data-hold-timer="blocked"]')!;
+  expect(blocked.textContent).toContain("wakes Infra orchestrator");
+  expect(blocked.textContent).toContain("Scheduled tasks are off on this host");
+});
+
+it("says the timers could not be read instead of showing none", async () => {
+  state.pulse = { ...samplePulse(), holds: { ...sampleHolds(), soaks: [], soaksTruncated: true } };
+  state.scheduledTasksError = new Error("scheduler offline");
+  onTestFinished(() => {
+    state.scheduledTasksError = null;
+  });
+  await using screen = await render(
+    <DomainPulsePanel
+      environmentId={environmentId}
+      threadId="t-orch"
+      domainId="infra"
+      domainLabel="Infra"
+      domainColour={null}
+      onSendToConversation={undefined}
+    />,
+  );
+  await screen.getByRole("tab", { name: /^Trains/ }).click();
+  await expect
+    .element(screen.getByText("Timers could not be read from this T3 server, so none are listed."))
+    .toBeVisible();
+  await expect
+    .element(screen.getByText("No soaks or dated waits. Timers could not be read."))
+    .toBeVisible();
   await expect
     .element(
       screen.getByText(
-        "No soaks or dated waits. Open the orchestrator conversation to see its timers.",
+        "Only the newest waits are listed here. Open the domain on the tracker hub for the full list.",
       ),
     )
     .toBeVisible();
@@ -1329,6 +1399,59 @@ it("keeps the Trains tab and its open drill-downs inside a 378px sidebar without
     diagnostics.clientWidth + 1,
   );
   expect(diagnostics.maxRowRight, JSON.stringify(diagnostics)).toBeLessThanOrEqual(right + 1);
+  // Thread-link titles wrap in full rather than ellipsizing at the edge.
+  const labels = [
+    ...screen.container.querySelectorAll<HTMLElement>(
+      "[data-domain-holds] [data-slot=context-chip-label]",
+    ),
+  ];
+  expect(labels.length).toBeGreaterThan(0);
+  for (const label of labels) {
+    expect(label.scrollWidth, label.textContent ?? "").toBeLessThanOrEqual(label.clientWidth + 1);
+  }
+});
+
+it("counts live tickets from the hub's full tally and says when triage is queued", async () => {
+  state.pulse = {
+    ...samplePulse(),
+    sweepActive: true,
+    sweepState: "queued",
+    tickets: [
+      {
+        id: "infra-1",
+        status: "owned",
+        title: "Worked ticket",
+        owner: "fix-1",
+        activity: "working",
+      },
+    ],
+    ticketsTruncated: true,
+    ticketCounts: {
+      open: 60,
+      owned: 3,
+      claimed: 0,
+      total: 63,
+      activity: { working: 2, triaging: 60, queued: 1 },
+    },
+  };
+  await using screen = await render(
+    <DomainPulsePanel
+      environmentId={environmentId}
+      threadId="t-orch"
+      domainId="infra"
+      domainLabel="Infra"
+      domainColour={null}
+      onSendToConversation={async () => {}}
+    />,
+  );
+  const ticketsTab = screen.getByRole("tab", { name: /^Tickets/ });
+  expect(ticketsTab.element().textContent).toBe("Tickets6362 live");
+  await ticketsTab.click();
+  const ribbon = screen.container.querySelector<HTMLElement>("[data-ticket-activity-ribbon]")!;
+  expect(ribbon.textContent).toContain("Orchestrator triage: queued, starting soon");
+  expect(ribbon.querySelector('[data-ticket-activity-count="triaging"]')?.textContent ?? null).toBe(
+    "60 Triage running",
+  );
 });
 
 it("shows who is on each ticket now, with a live count on the Tickets tab", async () => {

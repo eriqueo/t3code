@@ -1790,16 +1790,36 @@ describe("TrackerHub", () => {
           },
           { id: "datax-2", status: "open", title: "B", activity: "bogus" },
         ],
+        sweepActive: true,
+        sweepState: "queued",
+        ticketCounts: {
+          open: 1,
+          owned: 1,
+          claimed: 0,
+          total: 2,
+          activity: { working: 1, triaging: 1, bogus: "x" },
+        },
         holds: {
+          watchesTruncated: true,
           trains: [
             {
               repo: "nixos",
               start: "count",
               threshold: 5,
+              idleWaitSeconds: 600,
+              turnsUnknown: true,
               waiting: 2,
               inFlight: 0,
               items: [
-                { state: "waiting", item: "p1", title: "P1", hosts: ["hwc-work", ""], ageSec: 60 },
+                {
+                  state: "waiting",
+                  item: "p1",
+                  title: "P1",
+                  hosts: ["hwc-work", ""],
+                  ageSec: 60,
+                  since: "2026-12-10T10:00:00Z",
+                  ownerTitle: "Fix P1",
+                },
                 { state: "waiting", title: "no item" },
               ],
             },
@@ -1817,6 +1837,9 @@ describe("TrackerHub", () => {
               served: "datax-web",
               note: "Verify served build",
               fromProject: "fix-x",
+              ownerTitle: "DataX Orchestrator",
+              host: "hwc-work",
+              unlinked: true,
               snoozedUntil: null,
             },
             { id: "", kind: "pr-merged", item: "x" },
@@ -1828,7 +1851,11 @@ describe("TrackerHub", () => {
               on: "external",
               until: "2026-12-12",
               severity: "red",
-              next: [{ id: "P3", title: "Then", status: "next" }],
+              where: "hwc-server",
+              next: [
+                { id: "P3", title: "Then", status: "next" },
+                { id: "P4", status: "waiting", on: "eric", until: "2026-12-20", gate: "eric" },
+              ],
             },
             { severity: "amber" },
           ],
@@ -1845,9 +1872,21 @@ describe("TrackerHub", () => {
         repo: "nixos",
         start: "count",
         threshold: 5,
+        idleWaitSeconds: 600,
+        turnsUnknown: true,
         waiting: 2,
         inFlight: 0,
-        items: [{ state: "waiting", item: "p1", title: "P1", hosts: ["hwc-work"], ageSec: 60 }],
+        items: [
+          {
+            state: "waiting",
+            item: "p1",
+            title: "P1",
+            hosts: ["hwc-work"],
+            ageSec: 60,
+            since: "2026-12-10T10:00:00Z",
+            ownerTitle: "Fix P1",
+          },
+        ],
       },
     ]);
     assert.deepStrictEqual(pulse.holds?.watches, [
@@ -1861,13 +1900,21 @@ describe("TrackerHub", () => {
         served: "datax-web",
         note: "Verify served build",
         fromProject: "fix-x",
+        ownerTitle: "DataX Orchestrator",
+        host: "hwc-work",
+        unlinked: true,
         number: 1,
       },
     ]);
+    assert.strictEqual(pulse.holds?.watchesTruncated, true);
+    assert.strictEqual(pulse.sweepState, "queued");
+    assert.deepStrictEqual(pulse.ticketCounts?.activity, { working: 1, triaging: 1 });
+    assert.strictEqual(pulse.holds?.soaks[0]?.where, "hwc-server");
     assert.strictEqual(pulse.holds?.soaks.length, 1);
     assert.strictEqual(pulse.holds?.soaks[0]?.severity, "red");
     assert.deepStrictEqual(pulse.holds?.soaks[0]?.next, [
       { id: "P3", title: "Then", status: "next" },
+      { id: "P4", status: "waiting", on: "eric", until: "2026-12-20", gate: "eric" },
     ]);
 
     const older = TrackerHub.domainPulseFromHub(base, context);
