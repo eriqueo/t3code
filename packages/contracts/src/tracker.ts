@@ -442,6 +442,7 @@ export const TrackerDomainPulseDecision = Schema.Struct({
   context: Schema.optionalKey(Schema.String),
   kind: Schema.Literals(["choice", "question", "hub"]),
   options: Schema.Array(TrackerDomainPulseDecisionOption),
+  replyReview: Schema.optionalKey(Schema.Number),
   urgency: Schema.Literals(["blocking", "normal"]),
   version: Schema.String,
   link: Schema.optionalKey(Schema.String),

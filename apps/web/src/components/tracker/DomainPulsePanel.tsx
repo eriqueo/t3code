@@ -44,6 +44,7 @@ import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
+import { ReplyReviewDialog } from "./ReplyReviewDialog";
 import { TrackerHubNotice } from "./TrackerPanel";
 import { UnifiedDecisionCard, type UnifiedImmediateSubmission } from "./UnifiedDecisionCard";
 import { UnifiedProjectTitle } from "./UnifiedProjectTitle";
@@ -1015,9 +1016,8 @@ function DomainTicketList(props: {
         title: gt("Could not send ticket question"),
         description: errorText(error),
       });
-    } finally {
-      setAskingId(null);
     }
+    setAskingId(null);
   };
 
   if (props.unavailable) {
@@ -1613,6 +1613,7 @@ export function DomainPulsePanel(props: {
   // Hold the freshest write response until the 5-second poll catches up.
   const [freshPulse, setFreshPulse] = useState<TrackerDomainPulse | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [openReplyReview, setOpenReplyReview] = useState<TrackerDomainPulseDecision | null>(null);
   const [showAllMoved, setShowAllMoved] = useState(false);
   const [sentWaits, setSentWaits] = useState<Readonly<Record<string, string>>>({});
   const [sentProjects, setSentProjects] = useState<Readonly<Record<string, string>>>({});
@@ -1664,6 +1665,11 @@ export function DomainPulsePanel(props: {
   }
 
   const { digest } = pulse;
+  const reviewMissing =
+    openReplyReview && !digest.decisions.some((decision) => decision.key === openReplyReview.key);
+  const visibleDecisions = reviewMissing
+    ? [...digest.decisions, openReplyReview]
+    : digest.decisions;
   const counts = resolveCounts(pulse);
   const ericWaits = digest.waits.filter((wait) => wait.on === "eric");
   const actionableEricWaits = ericWaits.filter(isActionablePulseWait);
@@ -2187,7 +2193,7 @@ export function DomainPulsePanel(props: {
         </Tabs.List>
 
         <Tabs.Panel value="pulse" keepMounted className="min-w-0 pt-3">
-          {pulseCount === 0 ? (
+          {pulseCount === 0 && visibleDecisions.length === 0 ? (
             <p className="text-muted-foreground text-sm">
               <T>No decisions or waits for you.</T>
             </p>
@@ -2202,7 +2208,7 @@ export function DomainPulsePanel(props: {
                 onDecided={handleReleaseDecided}
               />
 
-              {digest.decisions.length > 0 ? (
+              {visibleDecisions.length > 0 ? (
                 <section className="flex min-w-0 flex-col gap-2" data-pulse-section="decide">
                   <h3 className="flex items-baseline justify-between gap-2 font-serif text-base text-foreground">
                     <T>Decide</T>
@@ -2211,43 +2217,56 @@ export function DomainPulsePanel(props: {
                     </span>
                   </h3>
                   <ol className="flex min-w-0 flex-col gap-3">
-                    {digest.decisions.map((decision) => (
+                    {visibleDecisions.map((decision) => (
                       <li key={decision.key} className="list-none border-l-2 border-info">
-                        <UnifiedDecisionCard
-                          cardKey={decision.key}
-                          idBadge={gt("{id} · {kind}", {
-                            id: decision.cardId,
-                            kind:
-                              cardKindWord(decision.kind) === "Question"
-                                ? gt("Question", { $context: "kind of Pulse card" })
-                                : gt("Decision", { $context: "kind of Pulse card" }),
-                          })}
-                          brief
-                          urgency={decision.urgency}
-                          project={
-                            <UnifiedProjectTitle
-                              environmentId={props.environmentId}
-                              title={decision.projectTitle}
-                              link={decision.link}
-                              hubProject={decision.project}
-                            />
-                          }
-                          title={decision.title}
-                          question={decision.question}
-                          context={decision.context}
-                          cardKind={decision.kind}
-                          options={decision.options}
-                          hubUrl={`${TRACKER_PUBLIC_URL}/p/${encodeURIComponent(decision.project)}/decisions?card=${encodeURIComponent(decision.cardId)}`}
-                          status="open"
-                          showStatus={false}
-                          disabled={busyKey !== null || !canAnswerCard}
-                          pending={busyKey === decision.key}
-                          mode="immediate"
-                          onImmediateSubmit={(submission) =>
-                            handleAnswerDecision(decision, submission)
-                          }
-                          compact
-                        />
+                        {decision.replyReview ? (
+                          <ReplyReviewDialog
+                            environmentId={props.environmentId}
+                            decision={decision}
+                            disabled={!canAnswerCard}
+                            onOpenChange={(open) => setOpenReplyReview(open ? decision : null)}
+                            onSaved={() => {
+                              setFreshPulse(null);
+                              polled.refresh();
+                            }}
+                          />
+                        ) : (
+                          <UnifiedDecisionCard
+                            cardKey={decision.key}
+                            idBadge={gt("{id} · {kind}", {
+                              id: decision.cardId,
+                              kind:
+                                cardKindWord(decision.kind) === "Question"
+                                  ? gt("Question", { $context: "kind of Pulse card" })
+                                  : gt("Decision", { $context: "kind of Pulse card" }),
+                            })}
+                            brief
+                            urgency={decision.urgency}
+                            project={
+                              <UnifiedProjectTitle
+                                environmentId={props.environmentId}
+                                title={decision.projectTitle}
+                                link={decision.link}
+                                hubProject={decision.project}
+                              />
+                            }
+                            title={decision.title}
+                            question={decision.question}
+                            context={decision.context}
+                            cardKind={decision.kind}
+                            options={decision.options}
+                            hubUrl={`${TRACKER_PUBLIC_URL}/p/${encodeURIComponent(decision.project)}/decisions?card=${encodeURIComponent(decision.cardId)}`}
+                            status="open"
+                            showStatus={false}
+                            disabled={busyKey !== null || !canAnswerCard}
+                            pending={busyKey === decision.key}
+                            mode="immediate"
+                            onImmediateSubmit={(submission) =>
+                              handleAnswerDecision(decision, submission)
+                            }
+                            compact
+                          />
+                        )}
                       </li>
                     ))}
                   </ol>

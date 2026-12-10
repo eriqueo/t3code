@@ -89,7 +89,7 @@ export function trackerCardFromHub(card: Readonly<Record<string, unknown>>): Tra
     ...(Array.isArray(card.options) ? { options: card.options.filter(isCardOption) } : {}),
     ...(typeof card.optionsHash === "string" ? { optionsHash: card.optionsHash } : {}),
     ...(typeof card.selectedLabel === "string" ? { selectedLabel: card.selectedLabel } : {}),
-    answerable: !card.bulk && !card.review,
+    answerable: !card.bulk && !card.review && !card.replyReview,
   };
 }
 

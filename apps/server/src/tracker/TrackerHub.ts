@@ -974,6 +974,7 @@ export const domainPulseFromHub = (
             question: text(entry.question),
             ...(decisionContext === null ? {} : { context: decisionContext }),
             kind: isPulseDecisionKind(kindRaw) ? kindRaw : "choice",
+            ...(typeof entry.replyReview === "number" ? { replyReview: entry.replyReview } : {}),
             options: list(entry.options)
               .map(record)
               .filter((option) => text(option.id) !== "")
