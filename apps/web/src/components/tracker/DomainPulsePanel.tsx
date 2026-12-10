@@ -754,13 +754,68 @@ function ticketActivityBadge(
     case "triaging":
       return { label: gt("Triage running"), variant: "info" };
     case "queued":
-      return { label: gt("Owned · not running"), variant: "warning" };
+      return { label: gt("Assigned · not running now"), variant: "warning" };
     case "verifying":
-      return { label: gt("Awaiting verification"), variant: "secondary" };
+      return { label: gt("Fix ready · verifying"), variant: "secondary" };
     case "unassigned":
       return { label: gt("Unassigned · nobody on it"), variant: "warning" };
     case null:
-      return { label: gt("Owned"), variant: "outline" };
+      return { label: gt("In progress"), variant: "outline" };
+  }
+}
+
+/**
+ * Plain words for a Tracker ticket status, with a one-line tooltip: Eric never has to know
+ * what "claimed" means.
+ */
+function ticketStatusWords(
+  status: string,
+  sweepActive: boolean,
+  gt: ReturnType<typeof useGT>,
+): {
+  readonly label: string;
+  readonly hint: string;
+  readonly variant: "info" | "warning" | "error" | "outline";
+} {
+  switch (status) {
+    case "open":
+      return sweepActive
+        ? {
+            label: gt("Triaging"),
+            hint: gt("The orchestrator is reading it now to pick an owner."),
+            variant: "info",
+          }
+        : {
+            label: gt("Needs triage"),
+            hint: gt("Filed, not yet given an owner. The next orchestrator sweep picks it up."),
+            variant: "warning",
+          };
+    case "owned":
+      return {
+        label: gt("In progress"),
+        hint: gt("A project owns it and is working on the fix."),
+        variant: "outline",
+      };
+    case "claimed":
+      return {
+        label: gt("Fix ready · verifying"),
+        hint: gt("The fix has shipped; it waits for an independent check before it closes."),
+        variant: "info",
+      };
+    case "reopened":
+      return {
+        label: gt("Needs retry"),
+        hint: gt("A fix was tried and the check still failed; it needs another owner."),
+        variant: "warning",
+      };
+    case "stalled":
+      return {
+        label: gt("Stuck"),
+        hint: gt("Its owner stopped making progress; it needs attention."),
+        variant: "error",
+      };
+    default:
+      return { label: status, hint: status, variant: "outline" };
   }
 }
 
@@ -913,17 +968,17 @@ function DomainTicketList(props: {
   }> = [
     {
       id: "triage" as const,
-      title: gt("Needs Triage"),
+      title: gt("Needs triage"),
       tickets: filtered.filter((ticket) => ticketGroupOf(ticket.status) === "triage"),
     },
     {
       id: "in-progress" as const,
-      title: gt("In Progress"),
+      title: gt("In progress"),
       tickets: filtered.filter((ticket) => ticketGroupOf(ticket.status) === "in-progress"),
     },
     {
       id: "ready-to-verify" as const,
-      title: gt("Ready to Verify"),
+      title: gt("Fix ready · verifying"),
       tickets: filtered.filter((ticket) => ticketGroupOf(ticket.status) === "ready-to-verify"),
     },
   ].filter((group) => group.tickets.length > 0);
@@ -982,9 +1037,9 @@ function DomainTicketList(props: {
     readonly count: number;
   }> = [
     { id: "all", label: gt("All"), count: props.totalCount },
-    { id: "open", label: gt("Open"), count: openTriageCount },
-    { id: "owned", label: gt("Owned"), count: ownedCount },
-    { id: "claimed", label: gt("Claimed"), count: claimedCount },
+    { id: "open", label: gt("Needs triage"), count: openTriageCount },
+    { id: "owned", label: gt("In progress"), count: ownedCount },
+    { id: "claimed", label: gt("Fix ready"), count: claimedCount },
     { id: "urgent", label: gt("Urgent"), count: urgentCount },
   ];
 
@@ -1197,20 +1252,23 @@ function DomainTicketList(props: {
                                   </Badge>
                                 );
                               })()}
-                              <Badge
-                                variant={
-                                  ticket.status === "claimed"
-                                    ? "info"
-                                    : ticket.status === "owned"
-                                      ? "outline"
-                                      : ticket.status === "stalled"
-                                        ? "error"
-                                        : "warning"
-                                }
-                                size="sm"
-                              >
-                                {ticket.status}
-                              </Badge>
+                              {(() => {
+                                const words = ticketStatusWords(
+                                  ticket.status,
+                                  props.sweepActive,
+                                  gt,
+                                );
+                                return (
+                                  <Badge
+                                    variant={words.variant}
+                                    size="sm"
+                                    title={words.hint}
+                                    data-ticket-status={ticket.status}
+                                  >
+                                    {words.label}
+                                  </Badge>
+                                );
+                              })()}
                               {ticket.urgent ? (
                                 <Badge variant="error" size="sm">
                                   <T>Urgent</T>
@@ -1628,6 +1686,13 @@ export function DomainPulsePanel(props: {
     hubActivity !== undefined
       ? (hubActivity.working ?? 0) + (hubActivity.triaging ?? 0)
       : liveTicketCount(activeTickets, pulse.sweepActive === true);
+  // Tickets nobody is on and no sweep is picking up: what actually needs attention.
+  const unownedTickets =
+    hubActivity !== undefined
+      ? (hubActivity.unassigned ?? 0)
+      : activeTickets.filter(
+          (ticket) => ticketActivityOf(ticket, pulse.sweepActive === true) === "unassigned",
+        ).length;
 
   const pendingReleases = (pulse.pendingReleases ?? []).filter(
     (release) => release.status === "pending",
@@ -2076,6 +2141,14 @@ export function DomainPulsePanel(props: {
                 data-tab-live="tickets"
               >
                 {gt("{count} live", { count: liveTickets })}
+              </span>
+            ) : null}
+            {unownedTickets > 0 ? (
+              <span
+                className="font-mono text-xs tabular-nums text-warning-foreground"
+                data-tab-attention="tickets"
+              >
+                {gt("{count} need owner", { count: unownedTickets })}
               </span>
             ) : null}
           </Tabs.Tab>

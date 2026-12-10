@@ -782,7 +782,7 @@ it("renders self-contained waits with drill-down, Tickets tab, compact Standing 
 
   // Tickets tab groups Needs Triage before In Progress, expands inline, and asks orchestrator.
   const ticketsTab = screen.getByRole("tab", { name: /^Tickets/ });
-  expect(ticketsTab.element().textContent).toBe("Tickets2");
+  expect(ticketsTab.element().textContent).toBe("Tickets21 need owner");
   await ticketsTab.click();
   const rows = [...document.querySelectorAll("[data-ticket-id]")].map((el) =>
     el.getAttribute("data-ticket-id"),
@@ -858,18 +858,26 @@ it("groups, filters, collapses, investigates, and live-updates tickets across an
   await screen.getByRole("tab", { name: /^Tickets/ }).click();
 
   // Groups render with accurate headings and counts.
-  await expect.element(screen.getByRole("button", { name: /Needs Triage\s*2/ })).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: /In Progress\s*1/ })).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: /Ready to Verify\s*1/ })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: /Needs triage\s*2/, expanded: true }))
+    .toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: /In progress\s*1/, expanded: true }))
+    .toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: /Fix ready · verifying\s*1/, expanded: true }))
+    .toBeVisible();
 
   // Collapsing Needs Triage hides its tickets while keeping other groups open.
-  const triageToggle = screen.getByRole("button", { name: /Needs Triage\s*2/ });
-  await triageToggle.click();
-  await expect.element(triageToggle).toHaveAttribute("aria-expanded", "false");
+  const triageToggle = screen.container.querySelector<HTMLElement>(
+    '[data-ticket-group-toggle="triage"]',
+  )!;
+  triageToggle.click();
+  await expect.poll(() => triageToggle.getAttribute("aria-expanded")).toBe("false");
   expect(document.querySelector('[data-ticket-id="datax-10"]')).toBeNull();
   expect(document.querySelector('[data-ticket-id="datax-12"]')).not.toBeNull();
-  await triageToggle.click();
-  await expect.element(triageToggle).toHaveAttribute("aria-expanded", "true");
+  triageToggle.click();
+  await expect.poll(() => triageToggle.getAttribute("aria-expanded")).toBe("true");
 
   // Status + Urgent + Host + Search filters work cleanly.
   await screen.getByRole("button", { name: /^Urgent/ }).click();
@@ -1477,7 +1485,7 @@ it("shows who is on each ticket now, with a live count on the Tickets tab", asyn
         ownerSummary: "Reproducing the race",
       },
       { id: "infra-2", status: "owned", title: "Parked owner", owner: "fix-2", activity: "queued" },
-      { id: "infra-3", status: "claimed", title: "Claimed fix", activity: "verifying" },
+      { id: "infra-3", status: "claimed", title: "Cache fix", activity: "verifying" },
       { id: "infra-4", status: "open", title: "Nobody yet", activity: "unassigned" },
       // An older hub sends no activity: open tickets fall back on the sweep state.
       { id: "infra-5", status: "open", title: "Old hub ticket" },
@@ -1495,7 +1503,7 @@ it("shows who is on each ticket now, with a live count on the Tickets tab", asyn
     />,
   );
   const ticketsTab = screen.getByRole("tab", { name: /^Tickets/ });
-  expect(ticketsTab.element().textContent).toBe("Tickets51 live");
+  expect(ticketsTab.element().textContent).toBe("Tickets51 live2 need owner");
   await ticketsTab.click();
 
   const ribbon = screen.container.querySelector<HTMLElement>("[data-ticket-activity-ribbon]")!;
@@ -1503,8 +1511,8 @@ it("shows who is on each ticket now, with a live count on the Tickets tab", asyn
   const tally = (id: string) =>
     ribbon.querySelector(`[data-ticket-activity-count="${id}"]`)?.textContent ?? null;
   expect(tally("working")).toBe("1 Being worked now");
-  expect(tally("queued")).toBe("1 Owned · not running");
-  expect(tally("verifying")).toBe("1 Awaiting verification");
+  expect(tally("queued")).toBe("1 Assigned · not running now");
+  expect(tally("verifying")).toBe("1 Fix ready · verifying");
   expect(tally("unassigned")).toBe("2 Unassigned · nobody on it");
   await expect.element(screen.getByText("Owner says: Reproducing the race")).toBeVisible();
   const badge = (id: string) =>
@@ -1513,6 +1521,16 @@ it("shows who is on each ticket now, with a live count on the Tickets tab", asyn
       ?.getAttribute("data-ticket-activity");
   expect(badge("infra-1")).toBe("working");
   expect(badge("infra-5")).toBe("unassigned");
+
+  // Status words are plain English with a tooltip; no raw Tracker status reaches the screen.
+  const status = (id: string) =>
+    screen.container.querySelector<HTMLElement>(`[data-ticket-id="${id}"] [data-ticket-status]`);
+  expect(status("infra-3")?.textContent).toBe("Fix ready · verifying");
+  expect(status("infra-3")?.title).toMatch(/independent check/);
+  expect(status("infra-2")?.textContent).toBe("In progress");
+  expect(status("infra-4")?.textContent).toBe("Needs triage");
+  const list = screen.container.querySelector<HTMLElement>("[data-domain-tickets]")!;
+  expect(list.innerText).not.toMatch(/\b(claimed|owned|Claimed|Owned)\b/);
 });
 
 it("keeps Pulse cards short: ID badge, plain one-line headline, the command once, details folded", async () => {
