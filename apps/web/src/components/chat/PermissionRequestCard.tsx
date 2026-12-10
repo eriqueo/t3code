@@ -327,9 +327,7 @@ export function PermissionRequestCard(props: {
             ? `Revoked${revokedText ? ` at ${revokedText}` : ""}. Future enforcer checks will be refused.`
             : status === "denied"
               ? `Denied${decidedText ? ` at ${decidedText}` : ""}.`
-              : status === "exhausted"
-                ? `Use cap reached (${uses}/${maxUses ?? uses}).`
-                : `Expired${expiryText ? ` at ${expiryText}` : ""}.`}
+              : `Expired${expiryText ? ` at ${expiryText}` : ""}.`}
         </p>
       )}
     </section>
