@@ -12,6 +12,7 @@ import {
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   type OrchestratorMcpCapabilitiesResult,
   type OrchestratorMcpListScheduledTasksInput,
+  OrchestratorMcpListScheduledTasksResult,
   type Project,
   OrchestratorMcpTarget,
   type OrchestrationV2ThreadShell,
@@ -84,6 +85,7 @@ import type { ProjectionRecordFilter } from "../orchestration-v2/ProjectionStore
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 const decodeTarget = Schema.decodeUnknownEffect(OrchestratorMcpTarget);
+const encodeScheduledTasks = Schema.encodeEffect(OrchestratorMcpListScheduledTasksResult);
 
 const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
@@ -4394,6 +4396,34 @@ describe("OrchestratorMcpService provider resolution", () => {
             .pipe(Effect.map(({ tasks }) => tasks.map((summary) => summary.scheduledTaskId)));
         assert.deepEqual(yield* ids({ scheduledTaskId: second.id }), [second.id]);
         assert.deepEqual(yield* ids({ projectId, scheduledTaskId: elsewhere.id }), []);
+      }),
+    );
+
+    it.effect("lists why a one-shot failed to reach its archived destination", () =>
+      Effect.gen(function* () {
+        const once = task({
+          threadId: boundThreadId,
+          schedule: { type: "once", runAt: "2026-10-05T09:55:00.000Z" },
+          webhook: undefined,
+          lastRunStatus: "failed",
+          lastRunError: `Thread ${boundThreadId} is archived and cannot receive messages.`,
+        });
+        const upserted = yield* Ref.make(0);
+        const listed = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.flatMap((mcp) =>
+            mcp.listScheduledTasks(supervisedClient, { scheduledTaskId: once.id }),
+          ),
+          Effect.provide(service([once], null, upserted)),
+        );
+        const encoded = yield* encodeScheduledTasks(listed);
+        assert.containSubset(encoded.tasks, [
+          {
+            boundThreadId,
+            lastRunStatus: "failed",
+            lastRunError: once.lastRunError,
+            nextRunAt: null,
+          },
+        ]);
       }),
     );
 
