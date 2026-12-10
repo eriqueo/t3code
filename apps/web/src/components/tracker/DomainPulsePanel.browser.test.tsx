@@ -494,6 +494,9 @@ it("renders pending release approvals in Pulse and Trains, approves via Caddy pr
   let nextBody: unknown = { status: "approved" };
   window.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (!url.startsWith("/api/tracker-eric/")) {
+      return originalFetch(input, init);
+    }
     fetchCalls.push({ url, method: init?.method ?? "GET" });
     return new Response(JSON.stringify(nextBody), {
       status: nextStatus,
@@ -549,6 +552,7 @@ it("renders pending release approvals in Pulse and Trains, approves via Caddy pr
   nextStatus = 404;
   nextBody = { error: "not found" };
   await screen.getByRole("button", { name: "Approve release" }).first().click();
+  await expect.poll(() => fetchCalls.length).toBe(1);
   expect(fetchCalls[0]).toEqual({
     url: "/api/tracker-eric/v1/releases/rel-nixos-5283fa04-5504b5cd/approve",
     method: "POST",
@@ -564,12 +568,13 @@ it("renders pending release approvals in Pulse and Trains, approves via Caddy pr
   nextStatus = 200;
   nextBody = { status: "approved" };
   await screen.getByRole("button", { name: "Approve release" }).first().click();
+  await expect.poll(() => fetchCalls.length).toBe(2);
   expect(fetchCalls[1]).toEqual({
     url: "/api/tracker-eric/v1/releases/rel-nixos-5283fa04-5504b5cd/approve",
     method: "POST",
   });
   await expect.element(screen.getByText("Release approved").first()).toBeVisible();
-  expect(state.refresh).toHaveBeenCalledTimes(1);
+  await expect.poll(() => state.refresh.mock.calls.length).toBe(1);
 
   // Trains tab also reflects the approved receipt for the same release.
   await trainsTab.click();
@@ -1739,6 +1744,15 @@ it("keeps all four tabs and every open Pulse card inside a 280px sidebar with no
     holds: sampleHolds(),
     digest: {
       ...pulse.digest,
+      activeProjects: [
+        {
+          project: "mail-commitments",
+          title: "Mail commitments second-review-confirmation-pipeline-for-every-domain",
+          state: "running",
+          summary: `Waiting for the second review and confirmation of ${sha} before the rollout continues on hwc-work.`,
+          watches: 2,
+        },
+      ],
       decisions: [
         {
           ...pulse.digest.decisions[0]!,
@@ -1815,4 +1829,68 @@ it("keeps all four tabs and every open Pulse card inside a 280px sidebar with no
     );
     expect(worst.edge, JSON.stringify(diagnostics)).toBeLessThanOrEqual(right + 1);
   }
+});
+
+it("collapses every Pulse section and groups Projects by status", async () => {
+  await page.viewport(1360, 900);
+  const pulse = samplePulse();
+  state.pulse = {
+    ...pulse,
+    digest: {
+      ...pulse.digest,
+      activeProjects: [
+        {
+          project: "alpha",
+          title: "Alpha",
+          state: "waiting-on-eric",
+          summary: "Host choice",
+          watches: 0,
+        },
+        { project: "beta", title: "Beta", state: "running", summary: "Building", watches: 0 },
+        { project: "gamma", title: "Gamma", state: "running", summary: "Testing", watches: 0 },
+        { project: "delta", title: "Delta", state: "pr-watch", summary: "PR open", watches: 1 },
+        { project: "omega", title: "Omega", state: "idle", summary: "Parked", watches: 0 },
+      ],
+    },
+  };
+  await using screen = await render(
+    <DomainPulsePanel
+      environmentId={environmentId}
+      threadId="t-orch"
+      domainId="infra"
+      domainLabel="Infra"
+      domainColour={null}
+      onSendToConversation={async () => {}}
+    />,
+  );
+  const decide = screen.container.querySelector<HTMLElement>('[data-pulse-section="decide"]')!;
+  const toggle = decide.querySelector<HTMLButtonElement>("[data-tier-toggle]")!;
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(decide.querySelectorAll("[data-card-headline]").length).toBeGreaterThan(0);
+  toggle.click();
+  await expect.poll(() => decide.querySelectorAll("[data-card-headline]").length).toBe(0);
+  expect(toggle.textContent).toContain("1");
+  expect(
+    screen.container.querySelector('[data-pulse-section="by-hand"] [data-tier-toggle]'),
+  ).not.toBeNull();
+
+  await screen.getByRole("tab", { name: /^Projects/ }).click();
+  const groups = [...screen.container.querySelectorAll<HTMLElement>("[data-project-group]")];
+  expect(groups.map((group) => group.dataset.projectGroup)).toEqual([
+    "waiting-on-eric",
+    "running",
+    "pr-watch",
+    "idle",
+  ]);
+  expect(groups.map((group) => group.querySelector("[data-tier-toggle]")!.textContent)).toEqual([
+    "Waiting on you1",
+    "Running2",
+    "Watching1",
+    "Idle1",
+  ]);
+  // Idle starts folded; the live groups start open.
+  expect(groups[3]!.querySelectorAll("[data-pulse-project]")).toHaveLength(0);
+  expect(groups[1]!.querySelectorAll("[data-pulse-project]")).toHaveLength(2);
+  groups[3]!.querySelector<HTMLButtonElement>("[data-tier-toggle]")!.click();
+  await expect.poll(() => groups[3]!.querySelectorAll("[data-pulse-project]").length).toBe(1);
 });

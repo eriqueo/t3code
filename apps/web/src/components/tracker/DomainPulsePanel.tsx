@@ -339,33 +339,68 @@ function projectStateLabel(state: ActiveProjectState, gt: ReturnType<typeof useG
   }
 }
 
+/** A titled group with a chevron and count, the same header on every tab. */
 function CollapsibleTier(props: {
   readonly tierId: string;
   readonly title: string;
   readonly count: number;
+  readonly defaultOpen?: boolean;
+  /** `data-pulse-section` on Pulse's own sections. */
+  readonly section?: string;
+  /** `data-project-group` on a Projects status group. */
+  readonly projectGroup?: string;
   readonly children: ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(props.defaultOpen === true);
   return (
-    <section className="flex min-w-0 flex-col gap-2" data-pulse-tier={props.tierId}>
+    <section
+      className="flex min-w-0 flex-col gap-2"
+      data-pulse-tier={props.tierId}
+      data-pulse-section={props.section}
+      data-project-group={props.projectGroup}
+    >
       <button
         type="button"
         aria-expanded={open}
+        data-tier-toggle={props.tierId}
         onClick={() => setOpen((current) => !current)}
-        className="flex w-full items-center justify-between gap-2 min-h-11 border-border border-b pb-1 text-left focus-visible:outline-2 focus-visible:outline-ring sm:min-h-8"
+        className="flex min-h-11 w-full min-w-0 items-center justify-between gap-2 border-b border-border pb-1 text-left focus-visible:outline-2 focus-visible:outline-ring sm:min-h-8"
       >
         <span className="flex min-w-0 items-center gap-1.5">
           <ChevronDownIcon
             aria-hidden
             className={cn("size-3.5 shrink-0 text-foreground", !open && "-rotate-90")}
           />
-          <span className="font-serif text-base text-foreground">{props.title}</span>
+          <span className="font-serif text-base wrap-anywhere text-foreground">{props.title}</span>
         </span>
-        <span className="font-mono text-sm tabular-nums text-foreground">{props.count}</span>
+        <span className="shrink-0 font-mono text-sm tabular-nums text-foreground">
+          {props.count}
+        </span>
       </button>
       {open ? props.children : null}
     </section>
   );
+}
+
+const PROJECT_GROUP_ORDER: ReadonlyArray<ActiveProjectState> = [
+  "waiting-on-eric",
+  "blocked",
+  "running",
+  "pr-watch",
+  "hold",
+  "idle",
+];
+
+/** Projects tab section headings: the status a group shares, in plain words. */
+function projectGroupTitle(state: ActiveProjectState, gt: ReturnType<typeof useGT>): string {
+  switch (state) {
+    case "pr-watch":
+      return gt("Watching");
+    case "hold":
+      return gt("On hold");
+    default:
+      return projectStateLabel(state, gt);
+  }
 }
 
 function keyedByText<A>(
@@ -597,7 +632,7 @@ function PulseActiveProjectRow(props: {
     >
       <div className="flex min-w-0 items-start justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="font-medium text-sm text-foreground">
+          <span className="max-w-full min-w-0 font-medium text-sm wrap-anywhere text-foreground">
             <UnifiedProjectTitle
               environmentId={props.environmentId}
               title={project.title}
@@ -2202,13 +2237,13 @@ export function DomainPulsePanel(props: {
               />
 
               {digest.decisions.length > 0 ? (
-                <section className="flex min-w-0 flex-col gap-2" data-pulse-section="decide">
-                  <h3 className="flex items-baseline justify-between gap-2 font-serif text-base text-foreground">
-                    <T>Decide</T>
-                    <span className="font-mono text-sm tabular-nums">
-                      {digest.decisions.length}
-                    </span>
-                  </h3>
+                <CollapsibleTier
+                  tierId="decide"
+                  section="decide"
+                  title={gt("Decide")}
+                  count={digest.decisions.length}
+                  defaultOpen
+                >
                   <ol className="flex min-w-0 flex-col gap-3">
                     {digest.decisions.map((decision) => (
                       <li key={decision.key} className="list-none border-l-2 border-info">
@@ -2250,17 +2285,17 @@ export function DomainPulsePanel(props: {
                       </li>
                     ))}
                   </ol>
-                </section>
+                </CollapsibleTier>
               ) : null}
 
               {actionableEricWaits.length > 0 ? (
-                <section className="flex min-w-0 flex-col gap-2" data-pulse-section="by-hand">
-                  <h3 className="flex items-baseline justify-between gap-2 font-serif text-base text-foreground">
-                    <T>Do by hand</T>
-                    <span className="font-mono text-sm tabular-nums">
-                      {actionableEricWaits.length}
-                    </span>
-                  </h3>
+                <CollapsibleTier
+                  tierId="by-hand"
+                  section="by-hand"
+                  title={gt("Do by hand")}
+                  count={actionableEricWaits.length}
+                  defaultOpen
+                >
                   <ul className="flex min-w-0 flex-col gap-2">
                     {actionableEricWaits.map((wait) => (
                       <PulseWaitRow
@@ -2278,25 +2313,33 @@ export function DomainPulsePanel(props: {
                       />
                     ))}
                   </ul>
-                </section>
+                </CollapsibleTier>
               ) : null}
 
               {noticeEricWaits.length > 0 ? (
-                <ul className="flex min-w-0 flex-col gap-1.5 text-sm text-muted-foreground">
-                  {keyedByText(noticeEricWaits, (wait) => wait.text).map(([key, wait]) => (
-                    <li key={key} className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
-                      {wait.projectTitle !== undefined || wait.project !== undefined ? (
-                        <UnifiedProjectTitle
-                          environmentId={props.environmentId}
-                          title={wait.projectTitle ?? wait.project ?? ""}
-                          link={wait.link}
-                          hubProject={wait.project}
-                        />
-                      ) : null}
-                      <span className="wrap-anywhere text-foreground">{wait.text}</span>
-                    </li>
-                  ))}
-                </ul>
+                <CollapsibleTier
+                  tierId="notes"
+                  section="notes"
+                  title={gt("For your information")}
+                  count={noticeEricWaits.length}
+                  defaultOpen
+                >
+                  <ul className="flex min-w-0 flex-col gap-1.5 text-sm text-muted-foreground">
+                    {keyedByText(noticeEricWaits, (wait) => wait.text).map(([key, wait]) => (
+                      <li key={key} className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+                        {wait.projectTitle !== undefined || wait.project !== undefined ? (
+                          <UnifiedProjectTitle
+                            environmentId={props.environmentId}
+                            title={wait.projectTitle ?? wait.project ?? ""}
+                            link={wait.link}
+                            hubProject={wait.project}
+                          />
+                        ) : null}
+                        <span className="wrap-anywhere text-foreground">{wait.text}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </CollapsibleTier>
               ) : null}
             </div>
           )}
@@ -2337,21 +2380,40 @@ export function DomainPulsePanel(props: {
               <T>No active projects in this domain.</T>
             </p>
           ) : (
-            <ul className="flex min-w-0 flex-col gap-2">
-              {digest.activeProjects.map((project) => (
-                <PulseActiveProjectRow
-                  key={project.project}
-                  environmentId={props.environmentId}
-                  project={project}
-                  frozen={frozenByProject.get(project.project)}
-                  canSendToConversation={canSendToConversation}
-                  sentLabel={sentProjects[project.project] ?? null}
-                  onSendProjectAction={(action, comment) =>
-                    handleSendProjectAction(project, action, comment)
-                  }
-                />
-              ))}
-            </ul>
+            <div className="flex min-w-0 flex-col gap-3">
+              {PROJECT_GROUP_ORDER.map((groupState) => {
+                const members = digest.activeProjects.filter(
+                  (project) => project.state === groupState,
+                );
+                if (members.length === 0) return null;
+                return (
+                  <CollapsibleTier
+                    key={groupState}
+                    tierId={`projects-${groupState}`}
+                    projectGroup={groupState}
+                    title={projectGroupTitle(groupState, gt)}
+                    count={members.length}
+                    defaultOpen={groupState !== "idle"}
+                  >
+                    <ul className="flex min-w-0 flex-col gap-2">
+                      {members.map((project) => (
+                        <PulseActiveProjectRow
+                          key={project.project}
+                          environmentId={props.environmentId}
+                          project={project}
+                          frozen={frozenByProject.get(project.project)}
+                          canSendToConversation={canSendToConversation}
+                          sentLabel={sentProjects[project.project] ?? null}
+                          onSendProjectAction={(action, comment) =>
+                            handleSendProjectAction(project, action, comment)
+                          }
+                        />
+                      ))}
+                    </ul>
+                  </CollapsibleTier>
+                );
+              })}
+            </div>
           )}
 
           {tier3Count > 0 ? (
