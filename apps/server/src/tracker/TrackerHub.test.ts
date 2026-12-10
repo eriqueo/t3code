@@ -1819,3 +1819,60 @@ describe("TrackerHub", () => {
     },
   );
 });
+
+describe("native ticket reads (infra-269)", () => {
+  const portfolio = {
+    projects: {
+      "datax-orchestrator": {
+        id: "datax-orchestrator",
+        domain: "datax",
+        status: "active",
+        thread: { host: "hwc-work", threadId: "pinned" },
+        backgroundThread: { host: "hwc-work", threadId: "bg-datax" },
+      },
+      "workbench-fix": {
+        id: "workbench-fix",
+        domain: "workbench",
+        status: "active",
+        thread: { host: "hwc-home", threadId: "home-thread" },
+      },
+      "old-infra": {
+        id: "old-infra",
+        domain: "infra",
+        status: "complete",
+        thread: { host: "hwc-work", threadId: "bg-datax" },
+      },
+    },
+  };
+
+  it("finds a thread's domains through its live records, hidden background threads included", () => {
+    assert.deepStrictEqual(TrackerHub.threadDomainsFromHub(portfolio, "hwc-work", "bg-datax"), [
+      "datax",
+    ]);
+    assert.deepStrictEqual(TrackerHub.threadDomainsFromHub(portfolio, "hwc-work", "pinned"), [
+      "datax",
+    ]);
+    assert.deepStrictEqual(TrackerHub.threadDomainsFromHub(portfolio, "hwc-home", "home-thread"), [
+      "workbench",
+    ]);
+    // The same thread id on another host is another thread.
+    assert.deepStrictEqual(
+      TrackerHub.threadDomainsFromHub(portfolio, "hwc-work", "home-thread"),
+      [],
+    );
+  });
+
+  it("reads a ticket summary and refuses one without an id, title or domain", () => {
+    assert.deepStrictEqual(
+      TrackerHub.ticketFromHub({
+        schemaVersion: 1,
+        ticket: { id: "infra-269", title: "Links", domain: "infra", status: "owned", check: "x" },
+      }),
+      { id: "infra-269", title: "Links", domain: "infra", status: "owned" },
+    );
+    assert.strictEqual(
+      TrackerHub.ticketFromHub({ ticket: { id: "infra-269", title: "Links" } }),
+      null,
+    );
+  });
+});

@@ -90,6 +90,17 @@ export class TrackerHub extends Context.Service<
     readonly domainPulse: (
       input: TrackerGetDomainPulseInput,
     ) => Effect.Effect<TrackerDomainPulse, TrackerHubError>;
+    /** One ticket by id, or null when the hub has none by that id. */
+    readonly ticket: (input: {
+      readonly id: string;
+    }) => Effect.Effect<TrackerTicketSummary | null, TrackerHubError>;
+    /**
+     * The domains of the live records this host's thread works for, as their conversation or
+     * their hidden background thread. Fails when the hub cannot say.
+     */
+    readonly threadDomains: (input: {
+      readonly threadId: string;
+    }) => Effect.Effect<ReadonlyArray<string>, TrackerHubError>;
     /** Fails when the hub cannot say; an unreachable hub never reads as "owns nothing". */
     readonly threadOwner: (
       input: TrackerThreadOwnerInput,
@@ -880,6 +891,44 @@ const ownerFromRefusal = (body: unknown): TrackerLinkedThread | null => {
   return null;
 };
 
+/** A ticket as a thread link names it. */
+export interface TrackerTicketSummary {
+  readonly id: string;
+  readonly title: string;
+  readonly domain: string;
+  readonly status: string;
+}
+
+/** The hub's `GET /api/v1/tickets/{id}` reply as a summary, or null if malformed. */
+export const ticketFromHub = (body: unknown): TrackerTicketSummary | null => {
+  const ticket = record(record(body).ticket);
+  const id = text(ticket.id);
+  const title = text(ticket.title);
+  const domain = text(ticket.domain);
+  if (id === "" || title === "" || domain === "") return null;
+  return { id, title, domain, status: text(ticket.status) };
+};
+
+/**
+ * The domains of the live records whose conversation or background thread is `threadId` on
+ * `host`: a domain orchestrator's hidden thread works for its domain as much as its pinned one.
+ */
+export const threadDomainsFromHub = (
+  portfolio: unknown,
+  host: string,
+  threadId: string,
+): ReadonlyArray<string> => {
+  const domains = new Set<string>();
+  for (const work of Object.values(record(record(portfolio).projects)).map(record)) {
+    if (TERMINAL_STATUSES.has(text(work.status)) || text(work.domain) === "") continue;
+    const runs = [record(work.thread), record(work.backgroundThread)].some(
+      (thread) => text(thread.threadId) === threadId && text(thread.host) === host,
+    );
+    if (runs) domains.add(text(work.domain));
+  }
+  return [...domains].toSorted();
+};
+
 /**
  * The live record `threadId` on `host` owns, or null. A thread that owns only finished
  * records owns nothing a new agent could pick up.
@@ -1147,6 +1196,35 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
     ),
     work,
     domainPulse,
+    ticket: Effect.fn("TrackerHub.ticket")(function* ({ id }) {
+      const body = yield* json(`/api/v1/tickets/${encodeURIComponent(id)}`).pipe(
+        Effect.map((reply): unknown => reply),
+        Effect.catchIf(
+          (error) => error.reason === "notFound",
+          () => Effect.succeed(null),
+        ),
+      );
+      if (body === null) return null;
+      const ticket = ticketFromHub(body);
+      if (ticket === null) {
+        return yield* new TrackerHubError({
+          reason: "invalidResponse",
+          detail: `The tracker hub's ticket ${id} has no id, title or domain.`,
+        });
+      }
+      return ticket;
+    }),
+    threadDomains: Effect.fn("TrackerHub.threadDomains")(function* ({ threadId }) {
+      const portfolio = record(yield* json("/api/portfolio"));
+      if (typeof portfolio.projects !== "object" || portfolio.projects === null) {
+        return yield* new TrackerHubError({
+          reason: "invalidResponse",
+          detail:
+            "The tracker hub's portfolio lists no records, so the thread's domain is unknown.",
+        });
+      }
+      return threadDomainsFromHub(portfolio, host, threadId);
+    }),
     threadOwner: Effect.fn("TrackerHub.threadOwner")(function* ({ threadId }) {
       const portfolio = record(yield* json("/api/portfolio"));
       if (typeof portfolio.projects !== "object" || portfolio.projects === null) {

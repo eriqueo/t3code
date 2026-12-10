@@ -558,6 +558,44 @@ export function threadIssueKeysEqual(left: ThreadIssueKey, right: ThreadIssueKey
   return threadIssueKeyOf(left) === threadIssueKeyOf(right);
 }
 
+/**
+ * Tracker's own tickets (`infra-269`). A thread links one read-only, only from its own Tracker
+ * domain, and it opens on the hub's ticket page; no issue provider reads or writes it.
+ */
+export const NATIVE_TICKET_TRACKER = IssueTrackerKind.make("tracker");
+/** The Tracker hub as people open it; a native ticket link points at its ticket page. */
+export const TRACKER_PUBLIC_URL = "https://projects.hwc.iheartwoodcraft.com";
+export const NATIVE_TICKET_HOST = new URL(TRACKER_PUBLIC_URL).host;
+/** A Tracker ticket id as the hub issues them: `<domain>-<number>`, lower case. */
+const NATIVE_TICKET_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*-[1-9][0-9]*$/;
+
+export function isNativeTicketId(value: string): boolean {
+  return NATIVE_TICKET_ID.test(value);
+}
+
+export function isNativeTicketLink(link: Pick<ThreadIssueKey, "tracker">): boolean {
+  return link.tracker === NATIVE_TICKET_TRACKER;
+}
+
+export function nativeTicketUrl(ticketId: string): string {
+  return `${TRACKER_PUBLIC_URL}/t/${encodeURIComponent(ticketId)}`;
+}
+
+/** The ticket id a hub ticket page URL names, or null for any other URL. */
+export function nativeTicketIdFromUrl(value: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" || url.host !== NATIVE_TICKET_HOST) return null;
+  const match = /^\/t\/([^/]+)\/?$/.exec(url.pathname);
+  if (match === null) return null;
+  const id = decodeURIComponent(match[1]!);
+  return isNativeTicketId(id) ? id : null;
+}
+
 /** The threads an issue is linked to, most recently active first. */
 export const IssueLinkedThreadsResult = Schema.Struct({
   threads: Schema.Array(

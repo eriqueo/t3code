@@ -1,6 +1,13 @@
 import {
+  isNativeTicketId,
+  isNativeTicketLink,
+  NATIVE_TICKET_HOST,
+  NATIVE_TICKET_TRACKER,
+  nativeTicketIdFromUrl,
+  nativeTicketUrl,
   threadIssueKeysEqual,
   type IssueDetail,
+  type TrackerHubError,
   type IssueRef,
   type OrchestrationV2ThreadShell,
   type ProjectId,
@@ -13,6 +20,7 @@ import * as Option from "effect/Option";
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
+import * as TrackerHub from "../../../tracker/TrackerHub.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
@@ -25,6 +33,7 @@ import {
   IssueThreadNotFoundError,
   IssueThreadRequiredError,
   type ListThreadIssuesResult,
+  NativeTicketLinkRefusedError,
 } from "./tools.ts";
 
 /** A resolved reference, with the host the link stores and whether it may be written. */
@@ -59,6 +68,7 @@ const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const issues = yield* IssueService.IssueService;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
+  const trackerHub = yield* TrackerHub.TrackerHub;
 
   /** The caller's own thread, read when a tool defaults to it. */
   const callerThread = Effect.fn("IssuesToolkit.callerThread")(function* () {
@@ -125,6 +135,83 @@ const make = Effect.gen(function* () {
       url: null,
       writable: true,
     } satisfies ResolvedTarget;
+  });
+
+  /**
+   * The Tracker ticket the agent named, or null when it named a provider's issue. A ticket page
+   * URL always names a ticket; a `<domain>-<n>` key does unless one of the project's own tracker
+   * scopes is spelled like its prefix (a Linear team `ops` keeps `ops-12`).
+   */
+  const nativeTicketId = Effect.fn("IssuesToolkit.nativeTicketId")(function* (
+    input: IssueTargetInput,
+    projectId: ProjectId,
+  ) {
+    if (input.url !== undefined) return nativeTicketIdFromUrl(input.url);
+    const key = input.key?.trim();
+    if (key === undefined || !isNativeTicketId(key)) return null;
+    const prefix = key.slice(0, key.lastIndexOf("-"));
+    const claimed = yield* issues.projectScope(projectId, { key }).pipe(
+      Effect.map((scope) => scope.scope.trim().toLowerCase() === prefix),
+      Effect.orElseSucceed(() => false),
+    );
+    return claimed ? null : key;
+  });
+
+  const hubUnavailable = (error: TrackerHubError) =>
+    new NativeTicketLinkRefusedError({
+      reason: "hub-unavailable",
+      detail: `Could not check the ticket with the Tracker hub: ${error.detail}`,
+    });
+
+  /**
+   * A Tracker ticket links read-only, and only from a thread working in the ticket's domain: its
+   * live record's conversation or a domain orchestrator's hidden background thread.
+   */
+  const linkNativeTicket = Effect.fn("IssuesToolkit.linkNativeTicket")(function* (
+    thread: OrchestrationV2ThreadShell,
+    ticketId: string,
+  ) {
+    const ticket = yield* trackerHub.ticket({ id: ticketId }).pipe(Effect.mapError(hubUnavailable));
+    if (ticket === null) {
+      return yield* new NativeTicketLinkRefusedError({
+        reason: "not-found",
+        detail: `Tracker has no ticket ${ticketId}.`,
+      });
+    }
+    const domains = yield* trackerHub
+      .threadDomains({ threadId: thread.id })
+      .pipe(Effect.mapError(hubUnavailable));
+    if (domains.length === 0) {
+      return yield* new NativeTicketLinkRefusedError({
+        reason: "no-tracker-work",
+        detail: `This thread works for no live Tracker record, so it cannot link Tracker ticket ${ticket.id}.`,
+      });
+    }
+    if (!domains.includes(ticket.domain)) {
+      return yield* new NativeTicketLinkRefusedError({
+        reason: "other-domain",
+        detail: `${ticket.id} is a ${ticket.domain} ticket, and this thread works in ${domains.join(", ")}. Link only tickets from your own domain.`,
+      });
+    }
+    const ref = {
+      projectId: thread.projectId,
+      tracker: NATIVE_TICKET_TRACKER,
+      host: NATIVE_TICKET_HOST,
+      scope: ticket.domain,
+      key: ticket.id,
+    };
+    const url = nativeTicketUrl(ticket.id);
+    const { alreadyLinked } = yield* threadIssues
+      .link({
+        threadId: thread.id,
+        ref,
+        url,
+        displayKey: ticket.id,
+        title: ticket.title,
+        source: "agent",
+      })
+      .pipe(Effect.catchCause(linkFailure));
+    return { ...ref, url, alreadyLinked };
   });
 
   /** Without a URL when the issue was named by key and never read: an empty one is not reusable. */
@@ -269,6 +356,8 @@ const make = Effect.gen(function* () {
     link_issue: writesThread((input) =>
       Effect.gen(function* () {
         const thread = yield* requireThread(input.threadId);
+        const ticketId = yield* nativeTicketId(input, input.projectId ?? thread.projectId);
+        if (ticketId !== null) return yield* linkNativeTicket(thread, ticketId);
         const target: ResolvedTarget = yield* resolveTarget({
           ...input,
           projectId: input.projectId ?? thread.projectId,
@@ -292,6 +381,19 @@ const make = Effect.gen(function* () {
     unlink_issue: writesThread((input) =>
       Effect.gen(function* () {
         const thread = yield* requireThread(input.threadId);
+        // A Tracker ticket link is matched by its id; unlinking it asks no hub.
+        const ticketId =
+          input.url === undefined ? (input.key?.trim() ?? null) : nativeTicketIdFromUrl(input.url);
+        const native = (thread.issues ?? []).find(
+          (link) => isNativeTicketLink(link) && link.key === ticketId,
+        );
+        if (native !== undefined) {
+          const { wasLinked } = yield* threadIssues
+            .unlink({ threadId: thread.id, key: native })
+            .pipe(Effect.catchCause(linkFailure));
+          const { projectId, tracker, host, scope, key, url } = native;
+          return { projectId, tracker, host, scope, key, url, wasLinked };
+        }
         const target = yield* resolveTarget({
           ...input,
           projectId: input.projectId ?? thread.projectId,

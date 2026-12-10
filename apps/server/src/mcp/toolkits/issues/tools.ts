@@ -116,6 +116,19 @@ export class IssueLinkFailedError extends Schema.TaggedError<IssueLinkFailedErro
   }
 }
 
+/** A Tracker ticket link the hub or the thread's domain does not allow, in plain words. */
+export class NativeTicketLinkRefusedError extends Schema.TaggedError<NativeTicketLinkRefusedError>()(
+  "NativeTicketLinkRefusedError",
+  {
+    reason: Schema.Literals(["not-found", "no-tracker-work", "other-domain", "hub-unavailable"]),
+    detail: Schema.String,
+  },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
 export const IssueToolError = Schema.Union([
   OrchestratorMcpFailure,
   McpCapabilityUnavailableError,
@@ -127,6 +140,7 @@ export const IssueToolError = Schema.Union([
   IssueThreadNotFoundError,
   IssueProjectNotFoundError,
   IssueLinkFailedError,
+  NativeTicketLinkRefusedError,
 ]);
 export type IssueToolError = typeof IssueToolError.Type;
 
@@ -340,7 +354,7 @@ const SetIssueStateTool = Tool.make("set_issue_state", {
 
 const LinkIssueTool = Tool.make("link_issue", {
   description:
-    "Link an issue to a thread so T3 Code shows it beside the thread. Link every issue you work on or file.",
+    "Link an issue to a thread so T3 Code shows it beside the thread. Link every issue you work on or file. Takes Tracker ticket ids too, own domain only.",
   parameters: Schema.Struct({ ...IssueTargetInput.fields, ...ThreadTargetInput.fields }),
   success: LinkIssueResult,
   failure: IssueToolError,

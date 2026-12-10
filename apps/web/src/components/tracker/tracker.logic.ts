@@ -126,7 +126,7 @@ export function progressFraction(progress: TrackerProgress): number | null {
 }
 
 /** The hub's own document view, which renders Markdown and serves HTML, PDFs and images. */
-export const TRACKER_PUBLIC_URL = "https://projects.hwc.iheartwoodcraft.com";
+export { TRACKER_PUBLIC_URL } from "@t3tools/contracts";
 
 export function trackerDocUrl(hubUrl: string, workId: string, path: string): string {
   return `${hubUrl}/p/${encodeURIComponent(workId)}/docs?doc=${encodeURIComponent(path)}`;

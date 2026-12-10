@@ -8,6 +8,7 @@ import {
   type OrchestrationProjectShell,
   type ThreadIssueLink,
   SourceControlProviderKind,
+  TrackerHubError,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import {
@@ -29,6 +30,7 @@ import { v2PullRequestThread } from "../../../orchestration-v2/testkit/pullReque
 import * as IssueTrackerBindings from "../../../persistence/IssueTrackerBindings.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../../project/RepositoryIdentityResolver.ts";
+import * as TrackerHub from "../../../tracker/TrackerHub.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
@@ -145,11 +147,30 @@ const projectLayer = Layer.mock(ProjectService.ProjectService)({
   listShells: () => Effect.succeed([project]),
 });
 
+/** What the Tracker hub answers: its tickets, the domains the test thread works in, or nothing. */
+interface HubFixture {
+  readonly tickets?: Readonly<Record<string, TrackerHub.TrackerTicketSummary>>;
+  readonly domains?: ReadonlyArray<string>;
+  readonly unreachable?: boolean;
+}
+
+const hubLayer = (hub: HubFixture) => {
+  const down = () =>
+    Effect.fail(new TrackerHubError({ reason: "unreachable", detail: "The hub is down." }));
+  return Layer.mock(TrackerHub.TrackerHub)({
+    ticket: ({ id }) => (hub.unreachable ? down() : Effect.succeed(hub.tickets?.[id] ?? null)),
+    threadDomains: ({ threadId }) =>
+      hub.unreachable ? down() : Effect.succeed(threadId === THREAD_ID ? (hub.domains ?? []) : []),
+  });
+};
+
 const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
   issues: ReadonlyArray<ThreadIssueLink> = [],
   issueLayer?: Layer.Layer<IssueService.IssueService>,
+  hub: HubFixture = {},
 ) {
   const links = yield* Ref.make<ReadonlyArray<ThreadIssueService.LinkThreadIssueInput>>([]);
+  const unlinks = yield* Ref.make<ReadonlyArray<ThreadIssueService.UnlinkThreadIssueInput>>([]);
   const layerDependencies = Layer.mergeAll(
     projectLayer,
     Layer.mock(Orchestrator.OrchestratorV2)({
@@ -181,8 +202,12 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
         Ref.update(links, (recorded) => [...recorded, input]).pipe(
           Effect.as({ alreadyLinked: false }),
         ),
-      unlink: () => Effect.succeed({ wasLinked: true }),
+      unlink: (input) =>
+        Ref.update(unlinks, (recorded) => [...recorded, input]).pipe(
+          Effect.as({ wasLinked: true }),
+        ),
     }),
+    hubLayer(hub),
     McpToolAccessTestkit.liveThreadsLayer,
   );
   const toolkit = yield* IssuesToolkit.pipe(
@@ -206,7 +231,7 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
       Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities)),
       Effect.provide(layerDependencies),
     );
-  return { links, call };
+  return { links, unlinks, call };
 });
 
 describe("issue toolkit handlers", () => {
@@ -442,4 +467,130 @@ describe("issue toolkit handlers", () => {
       expect(unlinked.wasLinked).toBe(true);
     }),
   );
+
+  describe("Tracker tickets (infra-269)", () => {
+    const datax35 = {
+      id: "datax-35",
+      title: "Restore SR provenance",
+      domain: "datax",
+      status: "open",
+    };
+    const infra269 = {
+      id: "infra-269",
+      title: "Native ticket links",
+      domain: "infra",
+      status: "owned",
+    };
+    const tickets = { "datax-35": datax35, "infra-269": infra269 };
+    const ticketUrl = "https://projects.hwc.iheartwoodcraft.com/t/datax-35";
+
+    it.effect("links a ticket from the thread's own domain, read-only, to its hub page", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness([], undefined, { tickets, domains: ["datax"] });
+        const result = yield* harness.call("link_issue", { key: "datax-35" });
+        const ref = {
+          projectId: PROJECT_ID,
+          tracker: "tracker",
+          host: "projects.hwc.iheartwoodcraft.com",
+          scope: "datax",
+          key: "datax-35",
+        };
+        expect(result).toEqual({ ...ref, url: ticketUrl, alreadyLinked: false });
+        expect(yield* Ref.get(harness.links)).toEqual([
+          {
+            threadId: THREAD_ID,
+            ref,
+            url: ticketUrl,
+            displayKey: "datax-35",
+            title: datax35.title,
+            source: "agent",
+          },
+        ]);
+        // The hub page URL names the same ticket.
+        const byUrl = yield* harness.call("link_issue", { url: ticketUrl });
+        expect(byUrl.key).toBe("datax-35");
+      }),
+    );
+
+    it.effect("refuses another domain's ticket and links nothing", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness([], undefined, { tickets, domains: ["datax"] });
+        const error = yield* harness.call("link_issue", { key: "infra-269" }).pipe(Effect.flip);
+        expect(error).toMatchObject({
+          _tag: "NativeTicketLinkRefusedError",
+          reason: "other-domain",
+        });
+        expect(error.message).toBe(
+          "infra-269 is a infra ticket, and this thread works in datax. Link only tickets from your own domain.",
+        );
+        expect(yield* Ref.get(harness.links)).toEqual([]);
+      }),
+    );
+
+    it.effect(
+      "refuses a thread with no Tracker work, an unknown ticket and an unreachable hub",
+      () =>
+        Effect.gen(function* () {
+          const unlinked = yield* makeHarness([], undefined, { tickets, domains: [] });
+          expect(
+            yield* unlinked.call("link_issue", { key: "datax-35" }).pipe(Effect.flip),
+          ).toMatchObject({ reason: "no-tracker-work" });
+          const linked = yield* makeHarness([], undefined, { tickets, domains: ["datax"] });
+          expect(
+            yield* linked.call("link_issue", { key: "datax-999" }).pipe(Effect.flip),
+          ).toMatchObject({ reason: "not-found", message: "Tracker has no ticket datax-999." });
+          const down = yield* makeHarness([], undefined, { unreachable: true });
+          expect(
+            yield* down.call("link_issue", { key: "datax-35" }).pipe(Effect.flip),
+          ).toMatchObject({ reason: "hub-unavailable" });
+          for (const harness of [unlinked, linked, down]) {
+            expect(yield* Ref.get(harness.links)).toEqual([]);
+          }
+        }),
+    );
+
+    it.effect(
+      "leaves a key to the project's tracker when one of its scopes is spelled like it",
+      () =>
+        Effect.gen(function* () {
+          const issueLayer = Layer.mock(IssueService.IssueService)({
+            linkMetadata: () => Effect.succeed(detail),
+            projectScope: (projectId) =>
+              Effect.succeed({ projectId, tracker: GITHUB, host: "github.com", scope: "datax" }),
+          });
+          const harness = yield* makeHarness([], issueLayer, { tickets, domains: ["datax"] });
+          const result = yield* harness.call("link_issue", { key: "datax-35" });
+          expect(result).toMatchObject({ tracker: "github", scope: "datax", key: "datax-35" });
+        }),
+    );
+
+    it.effect("unlinks a linked ticket by id without asking the hub", () =>
+      Effect.gen(function* () {
+        const link: ThreadIssueLink = {
+          tracker: IssueTrackerKind.make("tracker"),
+          host: "projects.hwc.iheartwoodcraft.com",
+          scope: "datax",
+          key: "datax-35",
+          projectId: PROJECT_ID,
+          url: ticketUrl,
+          source: "agent",
+          linkedAt: "2026-12-10T00:00:00.000Z",
+          displayKey: "datax-35",
+          title: datax35.title,
+        };
+        const harness = yield* makeHarness([link], undefined, { unreachable: true });
+        const result = yield* harness.call("unlink_issue", { key: "datax-35" });
+        expect(result).toEqual({
+          projectId: PROJECT_ID,
+          tracker: "tracker",
+          host: "projects.hwc.iheartwoodcraft.com",
+          scope: "datax",
+          key: "datax-35",
+          url: ticketUrl,
+          wasLinked: true,
+        });
+        expect((yield* Ref.get(harness.unlinks))[0]?.key).toEqual(link);
+      }),
+    );
+  });
 });
