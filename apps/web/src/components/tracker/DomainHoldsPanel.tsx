@@ -21,6 +21,7 @@ import { formatMonthDayTime } from "../../timestampFormat";
 import { ScheduledRelativeLabel } from "../settings/ScheduledTasksSettings";
 import { scheduleLabel } from "../settings/scheduledTasksSettings.logic";
 import { Badge } from "../ui/badge";
+import { TrackerLink } from "./TrackerLink";
 import { UnifiedProjectTitle } from "./UnifiedProjectTitle";
 import { TRACKER_PUBLIC_URL } from "./tracker.logic";
 
@@ -130,15 +131,13 @@ function Field(props: { readonly label: string; readonly children: ReactNode }) 
 
 function ExternalLink(props: { readonly href: string; readonly children: ReactNode }) {
   return (
-    <a
+    <TrackerLink
       href={props.href}
-      target="_blank"
-      rel="noreferrer"
-      className="inline-flex min-h-11 items-center gap-1 text-xs text-foreground underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring sm:min-h-6"
+      className="inline-flex min-h-11 max-w-full min-w-0 items-center gap-1 text-xs wrap-anywhere text-foreground underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring sm:min-h-6"
     >
       {props.children}
       <ArrowUpRightIcon className="size-3 shrink-0" aria-hidden />
-    </a>
+    </TrackerLink>
   );
 }
 

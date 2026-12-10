@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
   scheduledTasks: [] as Array<unknown>,
   scheduledTasksError: null as unknown,
   threadShells: [] as Array<unknown>,
+  navigate: vi.fn(),
   refresh: vi.fn(),
   answerCmd: { tag: "answer" },
   ackCmd: { tag: "ack" },
@@ -126,6 +127,11 @@ vi.mock("../chat/MarkdownThreadLink", async () => {
     ),
   };
 });
+
+vi.mock("@tanstack/react-router", async (original) => ({
+  ...(await original<typeof import("@tanstack/react-router")>()),
+  useNavigate: () => state.navigate,
+}));
 
 vi.mock("@effect/atom-react", async (original) => ({
   ...(await original<typeof import("@effect/atom-react")>()),
@@ -1653,4 +1659,160 @@ it("keeps Pulse cards short: ID badge, plain one-line headline, the command once
     screen.container.querySelector('[data-pulse-project="alpha"] [data-project-frozen]')
       ?.textContent,
   ).toBe("Stopped · needs approval");
+});
+
+it("opens a T3 thread link from Pulse inside the app instead of a browser tab", async () => {
+  await page.viewport(1360, 900);
+  state.navigate.mockClear();
+  const pulse = samplePulse();
+  state.pulse = {
+    ...pulse,
+    digest: {
+      ...pulse.digest,
+      decisions: [],
+      waits: [
+        {
+          key: "wait:alpha/P3",
+          project: "alpha",
+          projectTitle: "Alpha",
+          phase: "P3",
+          on: "eric",
+          text: "Read the release thread and approve the rollout.",
+          action: {
+            kind: "browser",
+            why: "The rollout waits on your approval.",
+            url: "https://t3.hwc.iheartwoodcraft.com/env-work/thread-release",
+            steps: ["Read the summary", "Approve"],
+          },
+        },
+        {
+          key: "wait:beta/P1",
+          project: "beta",
+          projectTitle: "Beta",
+          phase: "P1",
+          on: "eric",
+          text: "Check the vendor dashboard.",
+          action: {
+            kind: "browser",
+            why: "The vendor owns the fix.",
+            url: "https://vendor.example.com/status",
+            steps: ["Look"],
+          },
+        },
+      ],
+    },
+  };
+  await using screen = await render(
+    <DomainPulsePanel
+      environmentId={environmentId}
+      threadId="t-orch"
+      domainId="infra"
+      domainLabel="Infra"
+      domainColour={null}
+      onSendToConversation={async () => {}}
+    />,
+  );
+  for (const details of screen.container.querySelectorAll("details")) details.open = true;
+  await expect
+    .poll(() => screen.container.querySelector("[data-tracker-thread-link]"))
+    .not.toBeNull();
+  const link = screen.container.querySelector<HTMLAnchorElement>("[data-tracker-thread-link]")!;
+  expect(link.getAttribute("target")).toBeNull();
+  expect(link.getAttribute("href")).toBe("/env-work/thread-release");
+  link.click();
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: "env-work", threadId: "thread-release" },
+  });
+  const vendor = [...screen.container.querySelectorAll<HTMLAnchorElement>("a")].find(
+    (anchor) => anchor.href === "https://vendor.example.com/status",
+  )!;
+  expect(vendor.getAttribute("target")).toBe("_blank");
+});
+
+it("keeps all four tabs and every open Pulse card inside a 280px sidebar with no clipping", async () => {
+  await page.viewport(1360, 900);
+  const sha = "cff8ad3f2d2ae87cf7690fd570c3c9c1ba4a59d5";
+  const pulse = samplePulse();
+  state.pulse = {
+    ...pulse,
+    holds: sampleHolds(),
+    digest: {
+      ...pulse.digest,
+      decisions: [
+        {
+          ...pulse.digest.decisions[0]!,
+          title: `Ship the T3 build on ${sha} once the pending Firestore index build on hwc-work finishes`,
+          question: `Approve ${sha}? The pending Firestore index (projects/datax-prod/databases/default/collectionGroups/managedAccounts) must be ready first.`,
+        },
+      ],
+      waits: [
+        {
+          key: "wait:alpha/P9",
+          project: "alpha",
+          projectTitle: "Alpha-with-a-very-long-unbroken-project-title-for-wrapping",
+          phase: "P9",
+          on: "eric",
+          text: `Approve the rollout on ${sha}: pending Firestore index projects/datax-prod/databases/default/collectionGroups/managedAccounts/indexes/CICAgOjXh4EK.`,
+          action: {
+            kind: "browser",
+            why: "The build waits on the index.",
+            url: `https://console.firebase.google.com/project/datax-prod/firestore/databases/-default-/indexes/${sha}`,
+            steps: [`Open the index ${sha}`, "Wait for Ready"],
+          },
+        },
+      ],
+    },
+  };
+  await using screen = await render(
+    <div style={{ width: 280, height: 878 }} className="flex min-h-0 flex-col">
+      <div
+        data-testid="tracker-scrollport"
+        className="scrollbar-gutter-both h-full min-h-0 min-w-0 overflow-y-auto"
+      >
+        <div className="mx-auto flex w-full min-w-0 max-w-2xl flex-col gap-4 p-4">
+          <DomainPulsePanel
+            environmentId={environmentId}
+            threadId="t-orch"
+            domainId="infra"
+            domainLabel="Infra"
+            domainColour={null}
+            onSendToConversation={async () => {}}
+          />
+        </div>
+      </div>
+    </div>,
+  );
+  const scrollport = screen.container.querySelector<HTMLElement>(
+    '[data-testid="tracker-scrollport"]',
+  )!;
+  for (const tab of ["Pulse", "Tickets", "Projects", "Trains"]) {
+    const tabButton = screen.getByRole("tab", { name: new RegExp(`^${tab}`) });
+    await tabButton.click();
+    await expect.element(tabButton).toHaveAttribute("aria-selected", "true");
+    // Reading layout below forces it, so opening every drill-down needs no frame wait.
+    for (const details of screen.container.querySelectorAll("details")) details.open = true;
+    const right = scrollport.getBoundingClientRect().right;
+    const visible = [...scrollport.querySelectorAll<HTMLElement>("*")].filter(
+      (element) => element.getClientRects().length > 0,
+    );
+    const worst = visible.reduce(
+      (acc, element) => {
+        const edge = element.getBoundingClientRect().right;
+        return edge > acc.edge ? { edge, text: (element.textContent ?? "").slice(0, 60) } : acc;
+      },
+      { edge: 0, text: "" },
+    );
+    const diagnostics = {
+      tab,
+      scrollWidth: scrollport.scrollWidth,
+      clientWidth: scrollport.clientWidth,
+      right,
+      worst,
+    };
+    expect(diagnostics.scrollWidth, JSON.stringify(diagnostics)).toBeLessThanOrEqual(
+      diagnostics.clientWidth + 1,
+    );
+    expect(worst.edge, JSON.stringify(diagnostics)).toBeLessThanOrEqual(right + 1);
+  }
 });

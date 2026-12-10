@@ -57,6 +57,7 @@ import {
 import { WaitActionBody } from "./WaitActionBody";
 import { cardKindWord, frozenReason, plainHeadline, type FrozenReason } from "./pulseReadability";
 import { requestTrackerReleaseDecision, withTrackerEricProxy } from "./trackerEricProxy";
+import { TrackerLink } from "./TrackerLink";
 import { TRACKER_PUBLIC_URL } from "./tracker.logic";
 
 type ActiveProjectState = TrackerDomainPulseActiveProject["state"];
@@ -1359,15 +1360,13 @@ function DomainTicketList(props: {
                                       })}
                                     </span>
                                   ) : null}
-                                  <a
+                                  <TrackerLink
                                     href={ticket.url ?? props.fallbackHubUrl}
-                                    target="_blank"
-                                    rel="noreferrer"
                                     className="inline-flex items-center gap-1 text-foreground underline underline-offset-4"
                                   >
                                     <T>Open in Hub</T>
                                     <ArrowUpRightIcon className="size-3" aria-hidden />
-                                  </a>
+                                  </TrackerLink>
                                 </div>
                                 {props.onAskOrchestrator ? (
                                   <div className="pt-1">

@@ -6,6 +6,7 @@ import { useState } from "react";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { stepsWithoutCommand } from "./pulseReadability";
+import { TrackerLink } from "./TrackerLink";
 
 /**
  * Shared renderer for structured CEO-directed human-only wait actions (`terminal`, `browser`,
@@ -94,15 +95,13 @@ export function WaitActionBody(props: {
       {actionUrl !== undefined || steps.length > 0 ? (
         <div data-wait-ui-steps="true" className="flex min-w-0 flex-col gap-1 text-xs">
           {actionUrl !== undefined ? (
-            <a
+            <TrackerLink
               href={actionUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex min-h-9 w-fit items-center gap-1 font-medium text-foreground underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring sm:min-h-6"
+              className="inline-flex min-h-9 max-w-full min-w-0 items-center gap-1 font-medium text-foreground underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring sm:min-h-6"
             >
-              <span className="break-all">{actionUrl}</span>
+              <span className="min-w-0 break-all">{actionUrl}</span>
               <ArrowUpRightIcon className="size-3 shrink-0" aria-hidden />
-            </a>
+            </TrackerLink>
           ) : null}
           {steps.length > 0 ? (
             <ol className="flex list-decimal flex-col gap-0.5 pl-4 text-foreground">
