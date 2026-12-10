@@ -1317,6 +1317,71 @@ it.effect("keeps delegated child pull-request links independent of the parent", 
   }).pipe(Effect.provide(layerTest)),
 );
 
+// infra-255: a domain thread delegates a fix into an app project, in a worktree of that app.
+it.effect("puts a delegated task in another project only in its own worktree", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const parentThreadId = ThreadId.make("thread:other-project-parent");
+    const appProjectId = ProjectId.make("project:other-project-app");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-other-project-parent"),
+      threadId: parentThreadId,
+      projectId: ProjectId.make("project:other-project-domain"),
+      title: "Domain",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("start-other-project-parent"),
+      threadId: parentThreadId,
+      messageId: MessageId.make("message:other-project-parent"),
+      text: "Delegate the app fix",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const parentRun = (yield* projections.getThreadProjection(parentThreadId)).runs[0]!;
+    const request = {
+      type: "delegated_task.request",
+      parentThreadId,
+      parentRunId: parentRun.id,
+      parentNodeId: parentRun.rootNodeId!,
+      task: "Fix the app",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      projectId: appProjectId,
+      createdBy: "agent",
+      creationSource: "mcp",
+    } as const;
+    const shared = yield* orchestrator
+      .dispatch({ ...request, commandId: CommandId.make("delegate-other-project-shared") })
+      .pipe(Effect.flip);
+    assert.include(String(shared.cause), "needs a worktree workspace");
+    assert.deepEqual((yield* projections.getThreadProjection(parentThreadId)).subagents, []);
+
+    yield* orchestrator.dispatch({
+      ...request,
+      commandId: CommandId.make("delegate-other-project-worktree"),
+      workspaceStrategy: { type: "worktree", baseRef: "HEAD" },
+    });
+    const task = (yield* projections.getThreadProjection(parentThreadId)).subagents[0]!;
+    const child = yield* projections.getThreadProjection(task.childThreadId!);
+    assert.equal(child.thread.projectId, appProjectId);
+    assert.isNull(child.thread.worktreePath);
+    assert.equal(child.thread.lineage.parentThreadId, parentThreadId);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("wakes the parent once when its delegated task asks a question", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

@@ -2862,6 +2862,102 @@ describe("OrchestratorMcpService provider resolution", () => {
     }),
   );
 
+  // infra-255: a domain thread with no repository of its own delegates a fix into an app project.
+  it.effect(
+    "starts a worktree child in another local project and refuses it without isolation",
+    () =>
+      Effect.gen(function* () {
+        const appProjectId = ProjectId.make("project:owned-app");
+        const commands: Array<unknown> = [];
+        const task = {
+          id: taskId,
+          threadId: parentThreadId,
+          origin: "app_owned",
+          childThreadId,
+          providerInstanceId: codexInstanceId,
+          model: "gpt-5.4",
+          status: "running",
+          result: null,
+        };
+        const dependencies = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            hasReceipt: () => Effect.succeed(false),
+            getThreadRecords: (threadId) =>
+              Effect.succeed(
+                threadId === parentThreadId
+                  ? parentProjection(commands.length > 0 ? [task] : [])
+                  : childProjection,
+              ),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                commands.push(command);
+                return {
+                  sequence: 1,
+                  storedEvents: [{ event: { type: "subagent.updated", payload: task } }],
+                } as never;
+              }),
+          }),
+          ServerSettings.layerTest(),
+          providerRegistryLayer([
+            providerSnapshot({
+              instanceId: codexInstanceId,
+              driver: ProviderDriverKind.make("codex"),
+              model: "gpt-5.4",
+            }),
+          ]),
+          adapterRegistryLayer([codexInstanceId]),
+          Layer.mock(ProjectService.ProjectService)({
+            getById: (id) =>
+              Effect.succeedSome({
+                id,
+                title: id === appProjectId ? "app" : "domain",
+                workspaceRoot: id === appProjectId ? "/work/app" : "/work/domain",
+              } as never),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        );
+        const layerService = OrchestratorMcpService.layer.pipe(
+          Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
+          Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
+          Layer.provide(dependencies),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const shared = yield* service
+            .delegateTask(scope, {
+              task: "Fix the app.",
+              target: { projectId: appProjectId },
+              mode: "async",
+              clientRequestId: "other-project-shared",
+            })
+            .pipe(Effect.result);
+          assert.isTrue(Result.isFailure(shared), "a shared child in another project was admitted");
+          assert.equal(commands.length, 0);
+
+          const result = yield* service
+            .delegateTask(scope, {
+              task: "Fix the app.",
+              target: { projectId: appProjectId },
+              isolation: "worktree",
+              mode: "async",
+              clientRequestId: "other-project-worktree",
+            })
+            .pipe(Effect.result);
+          assert.isTrue(
+            Result.isSuccess(result),
+            `the worktree child was refused: ${Result.isFailure(result) ? result.failure.message : ""}`,
+          );
+          const command = commands[0] as { projectId?: string; workspaceStrategy?: unknown };
+          assert.equal(command.projectId, appProjectId);
+          assert.deepEqual(command.workspaceStrategy, { type: "worktree", baseRef: "HEAD" });
+        }).pipe(Effect.provide(layerService));
+      }),
+  );
+
   // docs/user/multi-repo-projects.md: each repository starts from the thread's base branch
   // where it has one, so the child's launch has to carry the parent's branch, not only its commit.
   it.live(
