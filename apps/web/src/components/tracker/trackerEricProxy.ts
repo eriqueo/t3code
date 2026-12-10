@@ -312,6 +312,17 @@ function projectPath(workId: string) {
   return `/v1/projects/${encodeURIComponent(workId)}`;
 }
 
+export interface ManualReplyDecision {
+  readonly id: string;
+  readonly disposition:
+    | "approved_for_manual_posting"
+    | "approved_for_crm_handoff"
+    | "held"
+    | "rework";
+  readonly note?: string;
+  readonly text: string;
+}
+
 function makeTrackerEricProxy(connection?: ProxyConnection) {
   const send = (path: string, body?: unknown, allowFallback = true) =>
     request(path, body, allowFallback, connection);
@@ -353,6 +364,59 @@ function makeTrackerEricProxy(connection?: ProxyConnection) {
   }
 
   return {
+    async readManualReplyReview(workId: string, cardId: string) {
+      const project = await send(projectPath(workId), undefined, false);
+      const card = hubList(project.cards)
+        .map(hubRecord)
+        .find((row) => row.id === cardId);
+      if (card === undefined) throw new Error("This review is unavailable.");
+      const revision = hubText(project.revision);
+      const stored = hubList(hubRecord(project.record).cards)
+        .map(hubRecord)
+        .find((row) => row.id === cardId);
+      const review = hubRecord(stored?.replyReview);
+      const rows = hubList(review.rows).map((value) => {
+        const row = hubRecord(value);
+        const source = URL.parse(hubText(row.sourceUrl));
+        if (!source || source.protocol !== "https:" || source.username || source.password) {
+          throw new Error("Tracker returned an invalid source link.");
+        }
+        return {
+          id: hubText(row.id),
+          recipient: hubText(row.recipient),
+          excerpt: hubText(row.excerpt),
+          draft: hubText(row.draft),
+          sourceUrl: source.href,
+          crmMessengerLeadId: hubText(row.crmMessengerLeadId),
+          postedAt: hubText(row.postedAt),
+          capturedAt: hubText(row.capturedAt),
+        };
+      });
+      if (!revision || rows.length === 0 || rows.some((row) => !row.id)) {
+        throw new Error("Tracker did not return a reply review.");
+      }
+      const saved = hubList(
+        hubRecord(hubRecord(hubRecord(project.decisions).cards)[cardId]).replyDecisions,
+      ).map(hubRecord);
+      return { revision, rows, source: hubText(review.source), saved };
+    },
+
+    async saveManualReplyReview(
+      workId: string,
+      cardId: string,
+      expectedRevision: string,
+      replyDecisions: ReadonlyArray<ManualReplyDecision>,
+    ) {
+      const result = await send(
+        `${projectPath(workId)}/cards/${encodeURIComponent(cardId)}/answer`,
+        { schemaVersion: 1, expectedRevision, replyDecisions },
+        false,
+      );
+      if (hubRecord(result.card).ok !== true)
+        throw new Error("Tracker did not confirm the review.");
+      return true;
+    },
+
     submitDigest: (
       item: Parameters<typeof submitTrackerDigestBatch>[0],
       input: Parameters<typeof submitTrackerDigestBatch>[1],

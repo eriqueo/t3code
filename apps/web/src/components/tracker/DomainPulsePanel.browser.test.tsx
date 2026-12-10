@@ -1894,3 +1894,166 @@ it("collapses every Pulse section and groups Projects by status", async () => {
   groups[3]!.querySelector<HTMLButtonElement>("[data-tier-toggle]")!.click();
   await expect.poll(() => groups[3]!.querySelectorAll("[data-pulse-project]").length).toBe(1);
 });
+
+it("opens both outgoing replies from one digest action and saves the exact edited text to Tracker", async () => {
+  const pulse = samplePulse();
+  state.pulse = {
+    ...pulse,
+    digest: {
+      ...pulse.digest,
+      decisions: [
+        {
+          ...pulse.digest.decisions[0]!,
+          kind: "hub",
+          options: [],
+          cardId: "OUT1",
+          title: "Two replies to review",
+          replyReview: 3,
+        },
+      ],
+    },
+  };
+  state.protocol = "https:";
+  const requests: Array<{ path: string; body: unknown }> = [];
+  const originalFetch = globalThis.fetch;
+  let revision = "fixture-revision";
+  const saved: unknown[] = [];
+  const copied = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  const opened = vi.spyOn(window, "open").mockReturnValue(null);
+  vi.stubGlobal("fetch", async (input: string | Request | URL, init?: RequestInit) => {
+    if (typeof input !== "string" || !input.startsWith("/api/tracker-eric/")) {
+      return originalFetch(input, init);
+    }
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    requests.push({ path: input, body });
+    if (input.endsWith("/answer")) {
+      if (revision === "fixture-revision") {
+        revision = "refreshed-revision";
+        return Response.json({ error: { code: "stale-revision" } }, { status: 409 });
+      }
+      saved.push(...body.replyDecisions);
+      return Response.json({ card: { ok: true } });
+    }
+    return Response.json({
+      revision,
+      cards: [{ id: "OUT1", status: "open" }],
+      decisions: { cards: { OUT1: { replyDecisions: saved } } },
+      record: {
+        cards: [
+          {
+            id: "OUT1",
+            replyReview: {
+              source: "Scout · JobTread Pros",
+              rows: [
+                {
+                  id: "a",
+                  recipient: "First person",
+                  excerpt: "First original question",
+                  draft: "First draft",
+                  sourceUrl: "https://example.test/a",
+                },
+                {
+                  id: "b",
+                  recipient: "Second person",
+                  excerpt: "Second original question",
+                  draft: "Second draft",
+                  sourceUrl: "https://example.test/b",
+                },
+                {
+                  id: "c",
+                  recipient: "CRM contact",
+                  excerpt: "Messenger question",
+                  draft: "CRM draft",
+                  sourceUrl: "https://example.test/c",
+                  crmMessengerLeadId: "12345678-1234-1234-1234-123456789012",
+                },
+              ],
+            },
+          },
+        ],
+      },
+    });
+  });
+  onTestFinished(() => {
+    state.protocol = "http:";
+    vi.unstubAllGlobals();
+    copied.mockRestore();
+    opened.mockRestore();
+  });
+  const panel = (
+    <DomainPulsePanel
+      environmentId={environmentId}
+      threadId="t-orch"
+      domainId="infra"
+      domainLabel="Infra"
+      domainColour={null}
+      onSendToConversation={undefined}
+    />
+  );
+  await using screen = await render(panel);
+  expect(requests).toHaveLength(0);
+  await screen.getByRole("button", { name: "Review (3)" }).click();
+  const dialog = page.getByRole("dialog", { name: "Scout · JobTread Pros" });
+  await expect.element(dialog.getByText("First original question")).toBeVisible();
+  await expect.element(dialog.getByText("Second original question")).not.toBeInTheDocument();
+  await expect.element(dialog.getByRole("link")).toHaveAttribute("href", "https://example.test/a");
+  const edited = "  Edited reply.\nSecond line.\n";
+  await dialog.getByRole("textbox").fill(edited);
+  await expect.element(dialog.getByText("Edited")).toBeVisible();
+  await dialog.getByRole("button", { name: "Copy Edited Reply & Open Post" }).click();
+  expect(copied).toHaveBeenCalledExactlyOnceWith(edited);
+  expect(opened).toHaveBeenCalledExactlyOnceWith(
+    "https://example.test/a",
+    "_blank",
+    "noopener,noreferrer",
+  );
+  await expect.element(dialog.getByText("Second original question")).toBeVisible();
+  await expect.element(dialog.getByRole("textbox")).toHaveValue("Second draft");
+  await dialog.getByRole("button", { name: "Rework…" }).click();
+  await dialog.getByRole("textbox", { name: "Rework note" }).fill("Add a concrete example.");
+  await dialog.getByRole("button", { name: "Request rework" }).click();
+  await expect.element(dialog.getByText("Messenger question")).toBeVisible();
+  await dialog.getByRole("textbox").fill("  Edited CRM reply.  ");
+  await dialog.getByRole("button", { name: "Approve Edited Reply for CRM" }).click();
+  await expect.element(dialog.getByText("Approved to finish in CRM")).toBeVisible();
+  expect(copied).toHaveBeenCalledTimes(1);
+  await dialog.getByRole("button", { name: "Copy & Open CRM" }).click();
+  expect(copied).toHaveBeenLastCalledWith("  Edited CRM reply.  ");
+  const crmUrl =
+    "https://crm.hwc.iheartwoodcraft.com/pipeline?lead=12345678-1234-1234-1234-123456789012&tab=emails";
+  expect(opened).toHaveBeenLastCalledWith(crmUrl, "_blank", "noopener,noreferrer");
+  await expect.element(dialog.getByRole("link", { name: "Open saved review" })).toBeVisible();
+  state.pulse = { ...pulse, digest: { ...pulse.digest, decisions: [] } };
+  await screen.rerender(panel);
+  await expect.element(dialog.getByText("Messenger question")).toBeVisible();
+  await dialog.getByRole("tab", { name: "First person · Approved for manual posting" }).click();
+  await expect.element(dialog.getByRole("textbox")).toHaveValue(edited);
+  expect(
+    requests.filter((request) => request.path.endsWith("/answer")).map((request) => request.body),
+  ).toEqual([
+    {
+      schemaVersion: 1,
+      expectedRevision: "fixture-revision",
+      replyDecisions: [{ id: "a", disposition: "approved_for_manual_posting", text: edited }],
+    },
+    {
+      schemaVersion: 1,
+      expectedRevision: "refreshed-revision",
+      replyDecisions: [{ id: "a", disposition: "approved_for_manual_posting", text: edited }],
+    },
+    {
+      schemaVersion: 1,
+      expectedRevision: "refreshed-revision",
+      replyDecisions: [
+        { id: "b", disposition: "rework", text: "Second draft", note: "Add a concrete example." },
+      ],
+    },
+    {
+      schemaVersion: 1,
+      expectedRevision: "refreshed-revision",
+      replyDecisions: [
+        { id: "c", disposition: "approved_for_crm_handoff", text: "  Edited CRM reply.  " },
+      ],
+    },
+  ]);
+});
