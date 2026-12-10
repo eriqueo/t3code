@@ -45,6 +45,7 @@ import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { ReplyReviewDialog } from "./ReplyReviewDialog";
+import { PermissionGrantCard } from "./PermissionGrantCard";
 import { TrackerHubNotice } from "./TrackerPanel";
 import { UnifiedDecisionCard, type UnifiedImmediateSubmission } from "./UnifiedDecisionCard";
 import { UnifiedProjectTitle } from "./UnifiedProjectTitle";
@@ -1734,11 +1735,19 @@ export function DomainPulsePanel(props: {
           (ticket) => ticketActivityOf(ticket, pulse.sweepActive === true) === "unassigned",
         ).length;
 
+  const permissionGrants = pulse.permissionGrants ?? [];
+  const pendingPermissionsCount = permissionGrants.filter(
+    (grant) => grant.status === "pending",
+  ).length;
   const pendingReleases = (pulse.pendingReleases ?? []).filter(
     (release) => release.status === "pending",
   );
   const pulseCount =
-    pendingReleases.length + digest.decisions.length + ericWaits.length + frozenThreads.length;
+    pendingPermissionsCount +
+    pendingReleases.length +
+    digest.decisions.length +
+    ericWaits.length +
+    frozenThreads.length;
   const frozenByProject = new Map(
     frozenThreads.flatMap((thread) =>
       thread.project === undefined ? [] : [[thread.project, thread.reason] as const],
@@ -2227,7 +2236,7 @@ export function DomainPulsePanel(props: {
         </Tabs.List>
 
         <Tabs.Panel value="pulse" keepMounted className="min-w-0 pt-3">
-          {pulseCount === 0 && visibleDecisions.length === 0 ? (
+          {pulseCount === 0 && visibleDecisions.length === 0 && permissionGrants.length === 0 ? (
             <p className="text-muted-foreground text-sm">
               <T>No decisions or waits for you.</T>
             </p>
@@ -2241,6 +2250,32 @@ export function DomainPulsePanel(props: {
                 decided={decidedReleases}
                 onDecided={handleReleaseDecided}
               />
+
+              {permissionGrants.length > 0 ? (
+                <CollapsibleTier
+                  tierId="permissions"
+                  section="permissions"
+                  title={gt("Permissions")}
+                  count={permissionGrants.length}
+                  defaultOpen
+                >
+                  <ol className="flex min-w-0 flex-col gap-2">
+                    {permissionGrants.map((grant) => (
+                      <li key={grant.id} className="min-w-0 list-none">
+                        <PermissionGrantCard
+                          environmentId={props.environmentId}
+                          grant={grant}
+                          pollOnMount={false}
+                          onDecided={() => {
+                            setFreshPulse(null);
+                            polled.refresh();
+                          }}
+                        />
+                      </li>
+                    ))}
+                  </ol>
+                </CollapsibleTier>
+              ) : null}
 
               {visibleDecisions.length > 0 ? (
                 <CollapsibleTier

@@ -691,6 +691,41 @@ export type TrackerPendingRelease = typeof TrackerPendingRelease.Type;
  * Unlike queued chat deliveries, this read digest omits delivery-only `digestId`/`generation`/`generatedAt`
  * and permits null `orchestrator`, `target`, and `cursor`.
  */
+export const TrackerPermissionGrantStatus = Schema.Literals([
+  "pending",
+  "approved",
+  "denied",
+  "revoked",
+  "expired",
+  "exhausted",
+]);
+export type TrackerPermissionGrantStatus = typeof TrackerPermissionGrantStatus.Type;
+
+export const TrackerPermissionGrantSummary = Schema.Struct({
+  id: Schema.String,
+  enforcer: Schema.String,
+  action: Schema.String,
+  resource: Schema.String,
+  scopeHash: Schema.String,
+  ttlSeconds: Schema.Number,
+  maxUses: Schema.NullOr(Schema.Number),
+  uses: Schema.Number,
+  reason: Schema.String,
+  status: TrackerPermissionGrantStatus,
+  threadId: Schema.String,
+  host: Schema.String,
+  domain: Schema.NullOr(Schema.String),
+  project: Schema.NullOr(Schema.String),
+  projectTitle: Schema.optionalKey(Schema.String),
+  threadLink: Schema.optionalKey(Schema.String),
+  createdAt: Schema.String,
+  expiresAt: Schema.NullOr(Schema.String),
+  decidedBy: Schema.NullOr(Schema.String),
+  decidedAt: Schema.NullOr(Schema.String),
+  revokedAt: Schema.NullOr(Schema.String),
+});
+export type TrackerPermissionGrantSummary = typeof TrackerPermissionGrantSummary.Type;
+
 export const TrackerDomainPulse = Schema.Struct({
   host: Schema.String,
   hubUrl: Schema.String,
@@ -712,6 +747,8 @@ export const TrackerDomainPulse = Schema.Struct({
   trainAutoStart: Schema.optionalKey(Schema.Boolean),
   /** Pending risky-release approvals from `GET /api/v1/releases` (`status === "pending"`). */
   pendingReleases: Schema.optionalKey(Schema.Array(TrackerPendingRelease)),
+  /** Scoped permission grants in this domain (pending and active approved), if hub supports them. */
+  permissionGrants: Schema.optionalKey(Schema.Array(TrackerPermissionGrantSummary)),
   /** Trains, watches and soaks in this domain; absent on older hubs. */
   holds: Schema.optionalKey(TrackerDomainHolds),
   /** True while the domain orchestrator's background sweep is pending delivery or actively running. */

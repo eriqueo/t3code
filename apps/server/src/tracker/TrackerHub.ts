@@ -22,6 +22,8 @@ import {
   type TrackerLinkedThread,
   type TrackerLinkThreadInput,
   type TrackerPendingRelease,
+  type TrackerPermissionGrantStatus,
+  type TrackerPermissionGrantSummary,
   type TrackerDomainHolds,
   type TrackerTicketActivity,
   type TrackerUnlinkThreadInput,
@@ -653,6 +655,69 @@ const pendingReleasesFromHub = (value: unknown): ReadonlyArray<TrackerPendingRel
       requestedAt: text(entry.requestedAt),
     }));
 
+const PERMISSION_GRANT_STATUSES = new Set<TrackerPermissionGrantStatus>([
+  "pending",
+  "approved",
+  "denied",
+  "revoked",
+  "expired",
+  "exhausted",
+]);
+
+const grantIsoTime = (value: unknown): string | null => {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return DateTime.formatIso(DateTime.makeUnsafe(value * 1000));
+  }
+  return textOrNull(value);
+};
+
+const permissionGrantsFromHub = (
+  value: unknown,
+): ReadonlyArray<TrackerPermissionGrantSummary> | null => {
+  if (!Array.isArray(value)) return null;
+  const out: Array<TrackerPermissionGrantSummary> = [];
+  for (const rawEntry of value) {
+    const entry = record(rawEntry);
+    const id = textOrNull(entry.grantId) ?? textOrNull(entry.id);
+    if (id === null) continue;
+    const rawStatus = text(entry.status);
+    const status: TrackerPermissionGrantStatus = PERMISSION_GRANT_STATUSES.has(
+      rawStatus as TrackerPermissionGrantStatus,
+    )
+      ? (rawStatus as TrackerPermissionGrantStatus)
+      : "pending";
+    const approvedAt = grantIsoTime(entry.approvedAt);
+    const deniedAt = grantIsoTime(entry.deniedAt);
+    const revokedAt = grantIsoTime(entry.revokedAt);
+    const projectTitle = textOrNull(entry.projectTitle);
+    const threadLink = textOrNull(entry.threadLink);
+    out.push({
+      id,
+      enforcer: text(entry.enforcer),
+      action: text(entry.action),
+      resource: text(entry.resource),
+      scopeHash: text(entry.scopeHash),
+      ttlSeconds: count(entry.ttlSeconds),
+      maxUses: typeof entry.maxUses === "number" ? entry.maxUses : null,
+      uses: count(entry.uses),
+      reason: text(entry.reason),
+      status,
+      threadId: text(entry.threadId),
+      host: text(entry.host),
+      domain: textOrNull(entry.domain),
+      project: textOrNull(entry.project),
+      ...(projectTitle === null ? {} : { projectTitle }),
+      ...(threadLink === null ? {} : { threadLink }),
+      createdAt: grantIsoTime(entry.createdAt) ?? DateTime.formatIso(DateTime.makeUnsafe(0)),
+      expiresAt: grantIsoTime(entry.expiresAt),
+      decidedBy: textOrNull(entry.decidedBy),
+      decidedAt: approvedAt ?? deniedAt ?? revokedAt,
+      revokedAt,
+    });
+  }
+  return out;
+};
+
 const TICKET_ACTIVITIES = new Set(["working", "queued", "verifying", "triaging", "unassigned"]);
 
 /** Copies each named field that is a non-empty string. */
@@ -827,6 +892,7 @@ export const domainPulseFromHub = (
       ? record(raw.ticketCounts)
       : null;
   const holds = holdsFromHub(raw.holds);
+  const permissionGrants = permissionGrantsFromHub(raw.permissionGrants);
   const tickets = Array.isArray(raw.tickets)
     ? list(raw.tickets)
         .map(record)
@@ -880,6 +946,7 @@ export const domainPulseFromHub = (
       ? { sweepState: raw.sweepState as "queued" | "running" }
       : {}),
     ...(holds === null ? {} : { holds }),
+    ...(permissionGrants === null ? {} : { permissionGrants }),
     ...(tickets === null ? {} : { tickets }),
     ...(raw.ticketsTruncated === true ? { ticketsTruncated: true } : {}),
     ...(raw.ticketsUnavailable === true ? { ticketsUnavailable: true } : {}),

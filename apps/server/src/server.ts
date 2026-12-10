@@ -970,7 +970,12 @@ const layerMakeRoutes = Layer.mergeAll(
   // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.
   Layer.provide(PeerLinkRequests.layer),
   // Scoped expiring permission grants: created in Tracker from /mcp, decided via Caddy Eric proxy.
-  Layer.provide(PermissionRequests.layer),
+  Layer.provide(
+    PermissionRequests.layer.pipe(
+      Layer.provide(TrackerHub.layer),
+      Layer.provide(RuntimeLayer.layerProjectService),
+    ),
+  ),
   // Share the service so HTTP/WS clients single-flight reads and invalidate each other's cached patches.
   Layer.provide(layerPullRequestService),
   Layer.provide(layerThreadIssueService),

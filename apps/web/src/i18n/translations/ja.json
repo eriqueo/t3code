@@ -3269,7 +3269,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "(このページを開いたコンピューター上)"]
+      "c": [
+        " ",
+        "(このページを開いたコンピューター上)"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3281,7 +3284,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· 実行した人にこのアクセス権が付与されます"]
+      "c": [
+        " ",
+        "· 実行した人にこのアクセス権が付与されます"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "自分で開始したばかりのサインインだけを承認してください。",
@@ -12490,9 +12496,13 @@
   "7fe6ac101c7980f3": "{count} live",
   "c1b5ef4c5adfae42": "{count} need owner",
   "c518d8d88c75f4f4": "{count} overdue",
+  "accbdfa6455cec6d": "Decide",
   "f4b16f1114bdc3f1": "{id} · {kind}",
   "d8fb2a3ada357cc9": "Question",
   "2eeb0f544e7d7eea": "Decision",
+  "9a974e7bf9a19aac": "Do by hand",
+  "9eea65d4c23534fb": "For your information",
+  "de570747e1e7cdfa": "On hold",
   "ddbcdcf439be8dff": "Waiting, Watching & Held",
   "2032b8dcc76743ee": "Recent Movement & Acknowledged",
   "e1271c2fe0387d94": "This tracker hub has no switch yet. Update the hub to use it.",
@@ -12541,8 +12551,6 @@
   "3a16e63273d7d383": "プロジェクト",
   "f3035173b75098cd": "リリーストレイン",
   "131ddc32962c2660": "あなたの判断や対応を待っている項目はありません。",
-  "f96c6efdf0aa67c2": "Decide",
-  "9223583be7fb0275": "Do by hand",
   "eb57c2a262c354ce": "No active projects in this domain.",
   "d0eeb0aeac3424c6": "Waiting on Others",
   "0a91e2d737e85101": "Watching",
@@ -12551,6 +12559,103 @@
   "572ce48c87d1fbae": "Acknowledged Waits",
   "97d2e43c5d37d68a": "Unacknowledge",
   "3751a2ece1549944": "Auto-run trains",
+  "f50586290f275099": "Could not refresh grant state.",
+  "c8f10d28dead0ebb": "Pending approval",
+  "901e31add5842c65": "Approved",
+  "6c0a826340f2156c": "Denied",
+  "88d6a24eb3363af4": "Revoked",
+  "938b13d6685a4df3": "Uses exhausted",
+  "b5c92f97f5878728": "Failed to {decision} permission grant. Refresh to verify current state.",
+  "6f066c127f2ce4ff": "15 min",
+  "e8ee3c10be8c2336": "1 hour",
+  "7d4532ba0a36a4c7": "4 hours",
+  "34f6821b2455b3c2": "{hours} hours",
+  "9b6e42bfd1456f7b": "{mins} min",
+  "bc5f6dcf10c43c7f": "Permission request: {enforcer} {action}",
+  "efe11341ee18b32d": "Refresh permission grant status",
+  "fdd799f7ec175ed8": "{duration} (until {time})",
+  "e65532db4fe88b48": "{uses} (unlimited)",
+  "8b9fa521cecb4f8d": "Uses",
+  "bb6822a8949a8479": "Grant ID",
+  "08e6d64778a89a1a": "Agent reason (untrusted)",
+  "8d29d59dfbfe7d71": "Grant for",
+  "fde333fc6fedde2a": [
+    "Use cap reached (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "/",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    ") · expires at",
+    " ",
+    {
+      "i": 3,
+      "k": "_gt_value_3",
+      "v": "v"
+    },
+    "."
+  ],
+  "2253b56c76a09052": [
+    "Use cap reached (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "/",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    ")."
+  ],
+  "6c172d1fec602b57": [
+    "Active grant · expires at ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "."
+  ],
+  "b991067118ad8b26": "Active grant.",
+  "c065321f5aab5e00": [
+    "Revoked at ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ". Future enforcer checks will be refused."
+  ],
+  "2f15b06fa371b4a9": "Revoked. Future enforcer checks will be refused.",
+  "5fe8367c7f4ebc24": [
+    "Denied at ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "."
+  ],
+  "165c44969afc426b": "Denied.",
+  "3da30905d400066c": [
+    "Expired at ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "."
+  ],
+  "4ee2e1ce15e8c406": "Expired.",
   "2dcec84d9f40687d": "The Tracker review connection is unavailable.",
   "3ace284f9754c327": "The original review changed. Copy any edits you want to keep before refreshing.",
   "74e692f68258548b": "This reply already has a different decision in Tracker.",

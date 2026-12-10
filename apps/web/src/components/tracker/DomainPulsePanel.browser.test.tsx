@@ -2057,3 +2057,160 @@ it("opens both outgoing replies from one digest action and saves the exact edite
     },
   ]);
 });
+
+it("renders permission grants in Pulse with Approve/Revoke, opens thread links in-app, and never clips at 280px", async () => {
+  const originalFetch = window.fetch;
+  const fetchCalls: Array<{
+    readonly url: string;
+    readonly method: string;
+    readonly body: unknown;
+  }> = [];
+  window.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (!url.startsWith("/api/tracker-eric/v1/grants/")) {
+      return originalFetch(input, init);
+    }
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
+    fetchCalls.push({ url, method: init?.method ?? "GET", body });
+    const isApprove = url.endsWith("/approve");
+    return new Response(
+      JSON.stringify({
+        grantId: isApprove ? "pg_pending_1" : "pg_active_2",
+        enforcer: "firestore-broker",
+        action: "write",
+        resource:
+          "projects/jt-supercharged-db/databases/(default)/documents/in_chat_permission_smoke/test_doc",
+        scopeHash: "scope-pending-1",
+        ttlSeconds: isApprove ? 900 : 300,
+        maxUses: 1,
+        uses: 0,
+        reason: "Approve from Pulse",
+        status: isApprove ? "approved" : "revoked",
+        createdAt: 1796850000,
+        approvedAt: isApprove ? 1796850120 : 1796850060,
+        expiresAt: isApprove ? 1796851020 : 1796850360,
+        deniedAt: null,
+        revokedAt: isApprove ? null : 1796850180,
+        decidedBy: "eric",
+      }),
+      {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json",
+          "X-Hwc-Tracker-Proxy": "1",
+        },
+      },
+    );
+  }) as typeof window.fetch;
+  onTestFinished(() => {
+    window.fetch = originalFetch;
+  });
+
+  state.refresh.mockClear();
+  state.navigate.mockClear();
+  state.pulse = {
+    ...samplePulse(),
+    permissionGrants: [
+      {
+        id: "pg_pending_1",
+        enforcer: "firestore-broker",
+        action: "write",
+        resource:
+          "projects/jt-supercharged-db/databases/(default)/documents/in_chat_permission_smoke/very_long_document_name_for_wrapping_check",
+        scopeHash: "scope-pending-1",
+        ttlSeconds: 300,
+        maxUses: 1,
+        uses: 0,
+        reason: "Need one write to verify permission flow.",
+        status: "pending",
+        threadId: "thread-child-99",
+        host: "hwc-work",
+        domain: "infra",
+        project: "in-chat-agent-permissions",
+        projectTitle: "Approve blocked agent actions in T3 chat",
+        threadLink: "t3-thread://v2/env-1/thread-child-99",
+        createdAt: "2026-12-10T20:00:00.000Z",
+        expiresAt: null,
+        decidedBy: null,
+        decidedAt: null,
+        revokedAt: null,
+      },
+      {
+        id: "pg_active_2",
+        enforcer: "hwc-mcp-gateway",
+        action: "send",
+        resource: "hwc_mail/send",
+        scopeHash: "scope-active-2",
+        ttlSeconds: 300,
+        maxUses: 1,
+        uses: 0,
+        reason: "Already approved earlier.",
+        status: "approved",
+        threadId: "thread-child-99",
+        host: "hwc-work",
+        domain: "infra",
+        project: "in-chat-agent-permissions",
+        projectTitle: "Approve blocked agent actions in T3 chat",
+        createdAt: "2026-12-10T19:55:00.000Z",
+        expiresAt: "2026-12-10T20:05:00.000Z",
+        decidedBy: "eric",
+        decidedAt: "2026-12-10T19:56:00.000Z",
+        revokedAt: null,
+      },
+    ],
+  };
+
+  await page.viewport(280, 900);
+  await using screen = await render(
+    <div style={{ width: "280px" }}>
+      <DomainPulsePanel
+        environmentId={environmentId}
+        threadId="t-orch"
+        domainId="infra"
+        domainLabel="Infra"
+        domainColour={null}
+        onSendToConversation={undefined}
+      />
+    </div>,
+  );
+
+  // Only the pending grant (not already-approved grant) increments the Pulse badge count (1 grant + 1 decision + 1 wait = 3).
+  expect(screen.getByRole("tab", { name: /^Pulse/ }).element().textContent).toBe("Pulse3");
+
+  // 280px layout must not clip horizontally.
+  const scrollport = screen.container.querySelector<HTMLElement>("[data-domain-pulse]")!;
+  expect(scrollport.scrollWidth).toBeLessThanOrEqual(scrollport.clientWidth + 1);
+  const cards = [...screen.container.querySelectorAll<HTMLElement>("[data-grant-id]")];
+  expect(cards).toHaveLength(2);
+  for (const card of cards) {
+    expect(card.getBoundingClientRect().right).toBeLessThanOrEqual(
+      scrollport.getBoundingClientRect().right + 1,
+    );
+  }
+
+  // Opening threadLink navigates in the app rather than launching a browser tab.
+  await screen.getByRole("link", { name: "Open thread" }).first().click();
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: "env-1", threadId: "thread-child-99" },
+  });
+
+  // Approve pending grant and Revoke active grant directly in Pulse.
+  await screen.getByRole("button", { name: "Approve" }).first().click();
+  await expect.poll(() => fetchCalls.length).toBe(1);
+  expect(fetchCalls[0]).toEqual({
+    url: "/api/tracker-eric/v1/grants/pg_pending_1/approve",
+    method: "POST",
+    body: { expectedScopeHash: "scope-pending-1", ttlSeconds: 300 },
+  });
+  expect(state.refresh).toHaveBeenCalledTimes(1);
+
+  await screen.getByRole("button", { name: "Revoke" }).last().click();
+  await expect.poll(() => fetchCalls.length).toBe(2);
+  expect(fetchCalls[1]).toEqual({
+    url: "/api/tracker-eric/v1/grants/pg_active_2/revoke",
+    method: "POST",
+    body: {},
+  });
+  expect(state.refresh).toHaveBeenCalledTimes(2);
+});

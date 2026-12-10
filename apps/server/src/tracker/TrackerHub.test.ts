@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -2039,5 +2040,83 @@ describe("native ticket reads (infra-269)", () => {
       TrackerHub.ticketFromHub({ ticket: { id: "infra-269", title: "Links" } }),
       null,
     );
+  });
+
+  it("decodes pulse permissionGrants with ISO timestamps and optional thread links", () => {
+    const pulse = TrackerHub.domainPulseFromHub(
+      {
+        domain: "infra",
+        decisionSurface: "t3",
+        orchestrator: "infra-orch",
+        target: null,
+        hash: "h1",
+        held: [],
+        permissionGrants: [
+          {
+            grantId: "pg_1234",
+            enforcer: "firestore-broker",
+            action: "write",
+            resource: "projects/p/databases/(default)/documents/a/b",
+            scopeHash: "hash-1",
+            ttlSeconds: 300,
+            maxUses: 1,
+            uses: 0,
+            reason: "Smoke test",
+            status: "pending",
+            threadId: "thread-child",
+            host: "hwc-work",
+            domain: "infra",
+            project: "in-chat-agent-permissions",
+            projectTitle: "Approve blocked agent actions in T3 chat",
+            threadLink: "t3-thread://v2/env-1/thread-child",
+            createdAt: 1796850000,
+            approvedAt: null,
+            expiresAt: null,
+            deniedAt: null,
+            revokedAt: null,
+            decidedBy: null,
+          },
+        ],
+        digest: {
+          groupKey: "infra",
+          title: "Infra",
+          decisions: [],
+          waits: [],
+          acknowledgedWaits: [],
+          activeProjects: [],
+          moved: [],
+          watching: [],
+        },
+        cursor: null,
+      },
+      context,
+    );
+
+    assert.isNotNull(pulse);
+    assert.deepStrictEqual(pulse?.permissionGrants, [
+      {
+        id: "pg_1234",
+        enforcer: "firestore-broker",
+        action: "write",
+        resource: "projects/p/databases/(default)/documents/a/b",
+        scopeHash: "hash-1",
+        ttlSeconds: 300,
+        maxUses: 1,
+        uses: 0,
+        reason: "Smoke test",
+        status: "pending",
+        threadId: "thread-child",
+        host: "hwc-work",
+        domain: "infra",
+        project: "in-chat-agent-permissions",
+        projectTitle: "Approve blocked agent actions in T3 chat",
+        threadLink: "t3-thread://v2/env-1/thread-child",
+        createdAt: DateTime.formatIso(DateTime.makeUnsafe(1796850000 * 1000)),
+        expiresAt: null,
+        decidedBy: null,
+        decidedAt: null,
+        revokedAt: null,
+      },
+    ]);
   });
 });
