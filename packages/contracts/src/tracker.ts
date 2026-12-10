@@ -726,6 +726,13 @@ export const TrackerPermissionGrantSummary = Schema.Struct({
 });
 export type TrackerPermissionGrantSummary = typeof TrackerPermissionGrantSummary.Type;
 
+export const TrackerDomainPulseSweepOutcome = Schema.Struct({
+  status: Schema.Literals(["completed", "failed", "delivered"]),
+  at: Schema.String,
+  reason: Schema.optionalKey(Schema.String),
+});
+export type TrackerDomainPulseSweepOutcome = typeof TrackerDomainPulseSweepOutcome.Type;
+
 export const TrackerDomainPulse = Schema.Struct({
   host: Schema.String,
   hubUrl: Schema.String,
@@ -755,6 +762,8 @@ export const TrackerDomainPulse = Schema.Struct({
   sweepActive: Schema.optionalKey(Schema.Boolean),
   /** With `sweepActive`: `queued` (wake not yet delivered) or `running`. */
   sweepState: Schema.optionalKey(Schema.Literals(["queued", "running"])),
+  /** Last completed/failed/delivered sweep outcome when no sweep is active (infra-309). */
+  sweepOutcome: Schema.optionalKey(TrackerDomainPulseSweepOutcome),
   /** Active domain tickets (open/owned/claimed/reopened/stalled); absent on older hubs. */
   tickets: Schema.optionalKey(Schema.Array(TrackerDomainPulseTicket)),
   ticketCounts: Schema.optionalKey(TrackerDomainPulseTicketCounts),

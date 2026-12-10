@@ -945,6 +945,31 @@ export const domainPulseFromHub = (
     ...(raw.sweepActive === true && (raw.sweepState === "queued" || raw.sweepState === "running")
       ? { sweepState: raw.sweepState as "queued" | "running" }
       : {}),
+    ...(raw.sweepActive !== true &&
+    typeof raw.sweepOutcome === "object" &&
+    raw.sweepOutcome !== null &&
+    !Array.isArray(raw.sweepOutcome) &&
+    ((raw.sweepOutcome as Record<string, unknown>).status === "completed" ||
+      (raw.sweepOutcome as Record<string, unknown>).status === "failed" ||
+      (raw.sweepOutcome as Record<string, unknown>).status === "delivered") &&
+    typeof (raw.sweepOutcome as Record<string, unknown>).at === "string" &&
+    ((raw.sweepOutcome as Record<string, unknown>).at as string).trim() !== ""
+      ? {
+          sweepOutcome: {
+            status: (raw.sweepOutcome as Record<string, unknown>).status as
+              | "completed"
+              | "failed"
+              | "delivered",
+            at: (raw.sweepOutcome as Record<string, unknown>).at as string,
+            ...(typeof (raw.sweepOutcome as Record<string, unknown>).reason === "string" &&
+            ((raw.sweepOutcome as Record<string, unknown>).reason as string).trim() !== ""
+              ? {
+                  reason: ((raw.sweepOutcome as Record<string, unknown>).reason as string).trim(),
+                }
+              : {}),
+          },
+        }
+      : {}),
     ...(holds === null ? {} : { holds }),
     ...(permissionGrants === null ? {} : { permissionGrants }),
     ...(tickets === null ? {} : { tickets }),

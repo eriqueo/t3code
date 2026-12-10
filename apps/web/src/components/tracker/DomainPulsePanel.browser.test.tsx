@@ -2214,3 +2214,107 @@ it("renders permission grants in Pulse with Approve/Revoke, opens thread links i
   });
   expect(state.refresh).toHaveBeenCalledTimes(2);
 });
+
+it("keeps sweep completion status, time, and reason across refresh when tickets remain open (infra-309)", async () => {
+  await page.viewport(1360, 900);
+  const openTicket = {
+    id: "workbench-16",
+    title: "Silent sweep leaves ticket open",
+    status: "open",
+    kind: "bug",
+    urgent: false,
+    activity: "unassigned" as const,
+  };
+  const basePulse = samplePulse();
+  state.pulse = {
+    ...basePulse,
+    fetchedAt: "2026-12-10T13:57:20-07:00",
+    tickets: [openTicket],
+    ticketCounts: { total: 1, open: 1, owned: 0, claimed: 0, urgent: 0 },
+    sweepOutcome: {
+      status: "completed",
+      at: "2026-12-10T13:57:15-07:00",
+      reason: "Left workbench-16 open pending repro",
+    },
+  };
+  await using screen = await render(
+    <DomainPulsePanel
+      environmentId={environmentId}
+      threadId="t-orch"
+      domainId="workbench"
+      domainLabel="Workbench"
+      domainColour={null}
+      onSendToConversation={undefined}
+    />,
+  );
+  await screen.getByRole("tab", { name: /^Tickets/ }).click();
+  const completed = screen.container.querySelector('[data-tickets-sweep-status="completed"]');
+  expect(completed?.textContent).toContain("Last sweep completed");
+  expect(completed?.textContent).toContain("Left workbench-16 open pending repro");
+
+  // Re-poll with the exact same open ticket: completed status & reason survive refresh.
+  state.pulse = {
+    ...state.pulse,
+    fetchedAt: "2026-12-10T13:57:25-07:00",
+  };
+  await screen.rerender(
+    <DomainPulsePanel
+      environmentId={environmentId}
+      threadId="t-orch"
+      domainId="workbench"
+      domainLabel="Workbench"
+      domainColour={null}
+      onSendToConversation={undefined}
+    />,
+  );
+  expect(
+    screen.container.querySelector('[data-tickets-sweep-status="completed"]')?.textContent,
+  ).toContain("Left workbench-16 open pending repro");
+
+  // A merely delivered wake never displays as completed.
+  state.pulse = {
+    ...state.pulse,
+    fetchedAt: "2026-12-10T13:58:00-07:00",
+    sweepOutcome: {
+      status: "delivered",
+      at: "2026-12-10T13:57:55-07:00",
+    },
+  };
+  await screen.rerender(
+    <DomainPulsePanel
+      environmentId={environmentId}
+      threadId="t-orch"
+      domainId="workbench"
+      domainLabel="Workbench"
+      domainColour={null}
+      onSendToConversation={undefined}
+    />,
+  );
+  const delivered = screen.container.querySelector('[data-tickets-sweep-status="delivered"]');
+  expect(delivered?.textContent).toContain("waiting for completion");
+  expect(delivered?.textContent).not.toContain("completed");
+
+  // A failed wake displays failed + reason, never completed.
+  state.pulse = {
+    ...state.pulse,
+    fetchedAt: "2026-12-10T13:58:10-07:00",
+    sweepOutcome: {
+      status: "failed",
+      at: "2026-12-10T13:58:05-07:00",
+      reason: "t3 unreachable",
+    },
+  };
+  await screen.rerender(
+    <DomainPulsePanel
+      environmentId={environmentId}
+      threadId="t-orch"
+      domainId="workbench"
+      domainLabel="Workbench"
+      domainColour={null}
+      onSendToConversation={undefined}
+    />,
+  );
+  const failed = screen.container.querySelector('[data-tickets-sweep-status="failed"]');
+  expect(failed?.textContent).toContain("Last sweep failed");
+  expect(failed?.textContent).toContain("t3 unreachable");
+});

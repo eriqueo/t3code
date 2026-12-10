@@ -13,6 +13,7 @@ import {
   type TrackerDomainPulseActiveProject,
   type TrackerDomainPulseCounts,
   type TrackerDomainPulseDecision,
+  type TrackerDomainPulseSweepOutcome,
   type TrackerDomainPulseTicket,
   type TrackerDomainPulseTicketCounts,
   type TrackerTicketActivity,
@@ -945,6 +946,7 @@ function DomainTicketList(props: {
   readonly unavailable: boolean;
   readonly sweepActive: boolean;
   readonly sweepState: "queued" | "running" | undefined;
+  readonly sweepOutcome: TrackerDomainPulseSweepOutcome | undefined;
   readonly investigating: boolean;
   readonly canInvestigate: boolean;
   readonly investigateNotice: string | null;
@@ -1130,6 +1132,41 @@ function DomainTicketList(props: {
             className="text-xs leading-relaxed wrap-anywhere text-foreground"
           >
             {props.investigateNotice}
+          </p>
+        ) : props.sweepOutcome !== undefined ? (
+          <p
+            role="status"
+            data-tickets-sweep-status={props.sweepOutcome.status}
+            className={cn(
+              "text-xs leading-relaxed wrap-anywhere",
+              props.sweepOutcome.status === "failed"
+                ? "text-destructive-foreground"
+                : "text-muted-foreground",
+            )}
+          >
+            {(() => {
+              const parsed = Date.parse(props.sweepOutcome.at);
+              const when = Number.isNaN(parsed)
+                ? props.sweepOutcome.at
+                : new Date(parsed).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+              const reason = props.sweepOutcome.reason?.trim() ?? "";
+              if (props.sweepOutcome.status === "completed") {
+                return reason !== ""
+                  ? gt("Last sweep completed {when} · {reason}", { when, reason })
+                  : openTriageCount > 0
+                    ? gt(
+                        "Last sweep completed {when} · {count, plural, one {# ticket still open} other {# tickets still open}}",
+                        { when, count: openTriageCount },
+                      )
+                    : gt("Last sweep completed {when}", { when });
+              }
+              if (props.sweepOutcome.status === "failed") {
+                return reason !== ""
+                  ? gt("Last sweep failed {when} · {reason}", { when, reason })
+                  : gt("Last sweep failed {when}", { when });
+              }
+              return gt("Sweep wake delivered {when} · waiting for completion", { when });
+            })()}
           </p>
         ) : null}
       </div>
@@ -2412,6 +2449,7 @@ export function DomainPulsePanel(props: {
             unavailable={pulse.ticketsUnavailable === true}
             sweepActive={pulse.sweepActive === true}
             sweepState={pulse.sweepState}
+            sweepOutcome={pulse.sweepOutcome}
             investigating={
               investigatingTickets || (queuedAtFetch !== null && pulse.fetchedAt === queuedAtFetch)
             }
