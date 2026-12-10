@@ -533,6 +533,79 @@ it.effect(
   },
 );
 
+it.effect.each([false, true])(
+  "dispatches a bound one-shot exactly once or records its refusal (archived: %s)",
+  (archived) => {
+    const harness = makeHarness();
+    const layerScheduledTasks = ScheduledTasks.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          harness.layer,
+          NodeCrypto.layer,
+          Scheduler.layer,
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          ManagedPolicy.layerTest(),
+        ),
+      ),
+    );
+    const verify = Effect.gen(function* () {
+      const tasks = yield* ScheduledTasks.ScheduledTaskService;
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const { threadId } = yield* launches.launch({
+        ...launchInput({ command: "command:one-shot", thread: "thread:one-shot" }),
+        createdBy: "agent",
+        creationSource: "mcp",
+        linkOrigin: { sessionId: "mcp-session:linked", label: "Linked host" },
+        delegatedFrom: {
+          environmentId: EnvironmentId.make("environment:linked"),
+          threadId: ThreadId.make("thread:remote-parent"),
+          title: "Remote parent",
+        },
+      });
+      assert.deepEqual(
+        yield* threads.listProjectThreads({ projectId, includeSubagents: false }),
+        [],
+      );
+      const runAt = "2026-12-10T16:55:00.000Z";
+      const { task } = yield* tasks.upsert({
+        ...scheduledTaskInput("scheduled-task:one-shot", projectId),
+        enabled: true,
+        schedule: { type: "once", runAt },
+        threadId,
+        workspaceStrategy: { type: "root" },
+      });
+      assert.equal(task.nextRunAt, runAt);
+      if (archived) {
+        yield* threads.dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make("command:one-shot:archive"),
+          threadId,
+        });
+      }
+
+      yield* TestClock.adjust("15 seconds");
+      const [recorded] = (yield* tasks.list()).tasks;
+      assert.equal(recorded?.lastRunAt, runAt);
+      assert.equal(recorded?.lastRunStatus, archived ? "failed" : "succeeded");
+      assert.equal(
+        recorded?.lastRunError,
+        archived ? `Thread ${threadId} is archived and cannot receive messages.` : null,
+      );
+      assert.equal(recorded?.runCount, 1);
+      assert.isNull(recorded?.nextRunAt);
+      const projection = yield* threads.getThreadProjection(threadId);
+      assert.equal(projection.thread.archivedAt !== null, archived);
+      assert.lengthOf(projection.runs, archived ? 0 : 1);
+      assert.deepEqual(
+        projection.messages.map((message) => message.scheduledTaskId),
+        archived ? [] : [task.id],
+      );
+    }).pipe(Effect.provide(Layer.mergeAll(harness.layer, layerScheduledTasks)));
+    return Effect.andThen(TestClock.setTime(Date.parse("2026-12-10T16:54:55.000Z")), verify);
+  },
+);
+
 it.effect("leaves delegated tasks and workflow agent steps out of the top-level list", () => {
   const harness = makeHarness();
   return Effect.gen(function* () {
