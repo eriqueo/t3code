@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({
   ownerWorkId: "infra-orchestrator" as string | null,
   commands: [] as Array<unknown>,
   sentMessages: [] as Array<string>,
+  scheduledTasks: [] as Array<unknown>,
   refresh: vi.fn(),
   answerCmd: { tag: "answer" },
   ackCmd: { tag: "ack" },
@@ -96,6 +97,14 @@ vi.mock("~/state/use-atom-command", () => ({
       },
     };
   },
+}));
+
+vi.mock("~/state/query", async (original) => ({
+  ...(await original<typeof import("~/state/query")>()),
+  useEnvironmentQuery: () => ({
+    data: { tasks: state.scheduledTasks, timeZone: "America/Denver" },
+    error: null,
+  }),
 }));
 
 vi.mock("@effect/atom-react", async (original) => ({
@@ -222,7 +231,8 @@ it("navigates Pulse, Projects and Trains with live counts and answers decisions 
   const projectsTab = screen.getByRole("tab", { name: /^Projects/ });
   await expect.element(pulseTab).toHaveAttribute("aria-selected", "true");
   expect(pulseTab.element().textContent).toBe("Pulse2");
-  expect(projectsTab.element().textContent).toBe("Projects14");
+  // The Projects tab says how many are running right now.
+  expect(projectsTab.element().textContent).toBe("Projects145 live");
   await expect.element(screen.getByText("Choose rollout targets")).toBeVisible();
   await expect.element(screen.getByText("Waiting for host choice")).not.toBeVisible();
   await expect
@@ -361,7 +371,7 @@ it("switches automatic trains for every domain from the Trains tab", async () =>
     />,
   );
 
-  await screen.getByRole("tab", { name: "Trains" }).click();
+  await screen.getByRole("tab", { name: /^Trains/ }).click();
   const toggle = screen.getByRole("switch", { name: "Auto-run trains" });
   await expect.element(toggle).toBeChecked();
   await expect.element(toggle).toBeEnabled();
@@ -394,7 +404,7 @@ it("disables the automatic trains switch on a hub that predates it", async () =>
     />,
   );
 
-  await screen.getByRole("tab", { name: "Trains" }).click();
+  await screen.getByRole("tab", { name: /^Trains/ }).click();
   const toggle = screen.getByRole("switch", { name: "Auto-run trains" });
   await expect.element(toggle).toBeDisabled();
   await expect
@@ -1025,4 +1035,350 @@ it("keeps Tickets cards, titles, owners, filters, and expanded details within a 
   for (const title of titles) {
     expect(title.scrollWidth).toBeLessThanOrEqual(title.clientWidth + 1);
   }
+});
+
+const sampleHolds = (): NonNullable<TrackerDomainPulse["holds"]> => ({
+  trains: [
+    {
+      repo: "nixos",
+      start: "count",
+      threshold: 5,
+      maxWaitHours: 8,
+      autoStart: true,
+      oldestAt: "2026-12-10T11:00:00-07:00",
+      waiting: 3,
+      inFlight: 1,
+      items: [
+        {
+          state: "in-flight",
+          item: "fix-fwupd",
+          title: "Fix laptop firmware refresh",
+          branch: "fix-infra-275-fwupd-switch-race",
+          head: "abcdef1234567890",
+          check: "systemctl is-active -q fwupd-refresh.timer",
+          hosts: ["hwc-xps"],
+          at: "2026-12-10T11:00:00-07:00",
+          ageSec: 420,
+        },
+        {
+          state: "waiting",
+          item: "soak-work",
+          title: "Soak work",
+          branch: "soak-work",
+          check: "true",
+          at: "2026-12-10T11:30:00-07:00",
+          ageSec: 7500,
+        },
+      ],
+    },
+  ],
+  watches: [
+    {
+      id: "pr-contractorcto-datax-1856-on-prod-served",
+      kind: "pr-deployed",
+      item: "datax-orchestrator",
+      itemTitle: "DataX Orchestrator",
+      repo: "ContractorCTO/datax",
+      number: 1856,
+      branch: "prod",
+      served: "datax-web",
+      note: "After datax-web reports a build containing the merge on prod, record the build ID from https://datax.to/api/version/with/a/very-long-unbroken-path-segment-that-must-wrap-1234567890.\nThen compare counts. No writes.",
+      fromProject: "fix-datax-57-sync-health-count",
+      at: "2026-12-10T10:57:18-07:00",
+      url: "https://github.com/ContractorCTO/datax/pull/1856",
+    },
+    {
+      id: "pr-contractorcto-dx-mcp-217",
+      kind: "pr-merged",
+      item: "datax-orchestrator",
+      itemTitle: "DataX Orchestrator",
+      repo: "ContractorCTO/dx-mcp",
+      number: 217,
+      at: "2026-12-03T22:34:19-07:00",
+      fired: "pending",
+      url: "https://github.com/ContractorCTO/dx-mcp/pull/217",
+    },
+    {
+      id: "ticket-infra-7",
+      kind: "ticket-resolved",
+      item: "infra-orchestrator",
+      itemTitle: "Infra Orchestrator",
+      ticket: "infra-7",
+      note: "Re-run the storage audit once infra-7 is verified.",
+      at: "2026-12-09T10:00:00-07:00",
+    },
+  ],
+  soaks: [
+    {
+      project: "decouple-policy",
+      projectTitle: "Decouple mutable policy",
+      on: "external",
+      phase: "P6",
+      phaseTitle: "Revisit open branches",
+      ask: "Revisit after the four open branches land.",
+      since: "2026-12-01",
+      until: "2026-12-09",
+      severity: "red",
+      check: "No branch still edits isolation/index.nix.",
+      next: [
+        { id: "P7", title: "Move runner scripts", status: "next", check: "Runner reads policy" },
+      ],
+    },
+    {
+      project: "dax-provider-migration",
+      projectTitle: "Migrate DX2 inference to Dax",
+      on: "agent",
+      phase: "P1",
+      phaseTitle: "Confirm the live Dax contract",
+      until: "2026-12-17",
+      severity: "amber",
+    },
+  ],
+});
+
+const sampleTimer = {
+  id: "task-soak-check",
+  title: "Nightly soak check",
+  prompt: "Read the journal for restarts since the deploy and report the count.",
+  enabled: true,
+  schedule: { kind: "interval", everyMinutes: 1440 },
+  projectId: "project-1",
+  threadId: "t-orch",
+  workspaceStrategy: { kind: "project-root" },
+  createdAt: "2026-12-01T00:00:00Z",
+  updatedAt: "2026-12-01T00:00:00Z",
+  nextRunAt: "2026-12-11T05:30:00Z",
+  lastRunAt: null,
+  lastRunStatus: "never",
+  lastRunError: null,
+  runCount: 0,
+};
+
+it("classifies trains, PR waits, soaks, timers and dependencies with drill-down follow-ups in the Trains tab", async () => {
+  state.pulse = { ...samplePulse(), trainAutoStart: true, holds: sampleHolds() };
+  state.scheduledTasks = [sampleTimer, { ...sampleTimer, id: "other", threadId: "t-other" }];
+  onTestFinished(() => {
+    state.scheduledTasks = [];
+  });
+
+  await using screen = await render(
+    <DomainPulsePanel
+      environmentId={environmentId}
+      threadId="t-orch"
+      domainId="infra"
+      domainLabel="Infra"
+      domainColour={null}
+      onSendToConversation={async () => {}}
+    />,
+  );
+
+  // 2 train items + 2 PR waits + 2 soaks + 1 timer (only this thread's) + 1 dependency;
+  // an overdue soak is flagged on the tab itself.
+  const trainsTab = screen.getByRole("tab", { name: /^Trains/ });
+  expect(trainsTab.element().textContent).toBe("Trains81 overdue");
+  await trainsTab.click();
+
+  const section = (id: string) =>
+    screen.container.querySelector<HTMLElement>(`[data-hold-section="${id}"]`)!;
+  expect(section("trains").textContent).toContain("Release Trains2");
+  expect(section("pr").textContent).toContain("PR & Deploy Waits2");
+  expect(section("soaks").textContent).toContain("Soaks & Timers3");
+  expect(section("deps").textContent).toContain("Dependency Watches1");
+
+  // What, where, when and who handed it over, at a glance.
+  await expect.element(screen.getByText("Shipping now")).toBeVisible();
+  await expect.element(screen.getByText("in flight 7m")).toBeVisible();
+  await expect.element(screen.getByText("queued 2h 5m ago")).toBeVisible();
+  await expect.element(screen.getByText("3 waiting · 1 in flight (all domains)")).toBeVisible();
+  await expect
+    .element(screen.getByText("datax#1856 to reach prod and be served by datax-web"))
+    .toBeVisible();
+  await expect
+    .element(screen.getByText("handed over by fix-datax-57-sync-health-count"))
+    .toBeVisible();
+  await expect.element(screen.getByText("dx-mcp#217 to merge or close")).toBeVisible();
+  await expect.element(screen.getByText("Fired · waking")).toBeVisible();
+  await expect.element(screen.getByText("Due 2026-12-09 · overdue")).toBeVisible();
+  await expect.element(screen.getByText("Until 2026-12-17")).toBeVisible();
+  await expect.element(screen.getByText("Nightly soak check")).toBeVisible();
+  await expect.element(screen.getByText("Ticket infra-7 to be verified or dropped")).toBeVisible();
+  // Train controls stay with the trains.
+  await expect.element(screen.getByRole("switch", { name: "Auto-run trains" })).toBeChecked();
+
+  // Drill into the served-build watch: its follow-up note and links.
+  const servedRow = screen.container.querySelector<HTMLElement>(
+    '[data-hold-watch="pr-contractorcto-datax-1856-on-prod-served"]',
+  )!;
+  servedRow.querySelector("summary")!.click();
+  await expect.element(screen.getByText(/record the build ID from/)).toBeVisible();
+  const prLink = [...servedRow.querySelectorAll("a")].find((a) => a.textContent === "Open PR")!;
+  expect(prLink.getAttribute("href")).toBe("https://github.com/ContractorCTO/datax/pull/1856");
+  // A watch with no recorded follow-up says so rather than looking complete.
+  const bare = screen.container.querySelector<HTMLElement>(
+    '[data-hold-watch="pr-contractorcto-dx-mcp-217"]',
+  )!;
+  bare.querySelector("summary")!.click();
+  await expect
+    .element(screen.getByText("No follow-up recorded. Add a note so this wait is not lost."))
+    .toBeVisible();
+  // Sibling drill-downs share one group: opening one closes the other.
+  expect(servedRow.querySelector("details")!.open).toBe(false);
+
+  // Soak drill-down shows the pass check and the phases after it.
+  const soakRow = screen.container.querySelector<HTMLElement>(
+    '[data-hold-soak="decouple-policy/P6"]',
+  )!;
+  soakRow.querySelector("summary")!.click();
+  await expect
+    .element(screen.getByText("No branch still edits isolation/index.nix."))
+    .toBeVisible();
+  await expect.element(screen.getByText("Move runner scripts")).toBeVisible();
+
+  // Filter to one class.
+  await screen.getByRole("button", { name: /^PR waits/ }).click();
+  await expect
+    .element(screen.getByRole("button", { name: /^PR waits/ }))
+    .toHaveAttribute("aria-pressed", "true");
+  expect(section("trains")).toBeNull();
+  expect(section("soaks")).toBeNull();
+  expect(section("pr")).not.toBeNull();
+  await screen.getByRole("button", { name: /^All/ }).click();
+  expect(section("soaks")).not.toBeNull();
+});
+
+it("says when the hub predates holds and hides another conversation's timers", async () => {
+  state.pulse = samplePulse();
+  state.scheduledTasks = [sampleTimer];
+  onTestFinished(() => {
+    state.scheduledTasks = [];
+  });
+  await using screen = await render(
+    <DomainPulsePanel
+      environmentId={environmentId}
+      threadId="t-somewhere-else"
+      domainId="infra"
+      domainLabel="Infra"
+      domainColour={null}
+      onSendToConversation={undefined}
+    />,
+  );
+  await screen.getByRole("tab", { name: /^Trains/ }).click();
+  await expect
+    .element(
+      screen.getByText(
+        "This tracker hub does not report PR waits or soaks yet. Update the hub to see them.",
+      ),
+    )
+    .toBeVisible();
+  await expect.element(screen.getByText("Nightly soak check")).not.toBeInTheDocument();
+  await expect
+    .element(
+      screen.getByText(
+        "No soaks or dated waits. Open the orchestrator conversation to see its timers.",
+      ),
+    )
+    .toBeVisible();
+});
+
+it("keeps the Trains tab and its open drill-downs inside a 378px sidebar without clipping", async () => {
+  await page.viewport(1360, 900);
+  state.pulse = { ...samplePulse(), holds: sampleHolds() };
+  await using screen = await render(
+    <div style={{ width: 378, height: 878 }} className="flex min-h-0 flex-col">
+      <div
+        data-testid="tracker-scrollport"
+        className="scrollbar-gutter-both h-full min-h-0 min-w-0 overflow-y-auto"
+      >
+        <div className="mx-auto flex w-full min-w-0 max-w-2xl flex-col gap-4 p-4">
+          <DomainPulsePanel
+            environmentId={environmentId}
+            threadId="t-orch"
+            domainId="infra"
+            domainLabel="Infra"
+            domainColour={null}
+            onSendToConversation={async () => {}}
+          />
+        </div>
+      </div>
+    </div>,
+  );
+  await screen.getByRole("tab", { name: /^Trains/ }).click();
+  screen.container
+    .querySelector<HTMLElement>(
+      '[data-hold-watch="pr-contractorcto-datax-1856-on-prod-served"] summary',
+    )!
+    .click();
+  await expect.element(screen.getByText(/record the build ID from/)).toBeVisible();
+
+  const scrollport = screen.container.querySelector<HTMLElement>(
+    '[data-testid="tracker-scrollport"]',
+  )!;
+  const right = scrollport.getBoundingClientRect().right;
+  const rows = [
+    ...screen.container.querySelectorAll<HTMLElement>(
+      "[data-hold-watch], [data-hold-soak], [data-hold-train-item], [data-hold-follow-up] p",
+    ),
+  ];
+  const diagnostics = {
+    scrollWidth: scrollport.scrollWidth,
+    clientWidth: scrollport.clientWidth,
+    right,
+    maxRowRight: Math.max(...rows.map((row) => row.getBoundingClientRect().right)),
+  };
+  expect(diagnostics.scrollWidth, JSON.stringify(diagnostics)).toBeLessThanOrEqual(
+    diagnostics.clientWidth + 1,
+  );
+  expect(diagnostics.maxRowRight, JSON.stringify(diagnostics)).toBeLessThanOrEqual(right + 1);
+});
+
+it("shows who is on each ticket now, with a live count on the Tickets tab", async () => {
+  state.pulse = {
+    ...samplePulse(),
+    sweepActive: false,
+    tickets: [
+      {
+        id: "infra-1",
+        status: "owned",
+        title: "Worked ticket",
+        owner: "fix-1",
+        activity: "working",
+        ownerSummary: "Reproducing the race",
+      },
+      { id: "infra-2", status: "owned", title: "Parked owner", owner: "fix-2", activity: "queued" },
+      { id: "infra-3", status: "claimed", title: "Claimed fix", activity: "verifying" },
+      { id: "infra-4", status: "open", title: "Nobody yet", activity: "unassigned" },
+      // An older hub sends no activity: open tickets fall back on the sweep state.
+      { id: "infra-5", status: "open", title: "Old hub ticket" },
+    ],
+    ticketCounts: { open: 2, owned: 2, claimed: 1, total: 5 },
+  };
+  await using screen = await render(
+    <DomainPulsePanel
+      environmentId={environmentId}
+      threadId="t-orch"
+      domainId="infra"
+      domainLabel="Infra"
+      domainColour={null}
+      onSendToConversation={async () => {}}
+    />,
+  );
+  const ticketsTab = screen.getByRole("tab", { name: /^Tickets/ });
+  expect(ticketsTab.element().textContent).toBe("Tickets51 live");
+  await ticketsTab.click();
+
+  const ribbon = screen.container.querySelector<HTMLElement>("[data-ticket-activity-ribbon]")!;
+  expect(ribbon.textContent).toContain("Orchestrator triage: not running");
+  const tally = (id: string) =>
+    ribbon.querySelector(`[data-ticket-activity-count="${id}"]`)?.textContent ?? null;
+  expect(tally("working")).toBe("1 Being worked now");
+  expect(tally("queued")).toBe("1 Owned · not running");
+  expect(tally("verifying")).toBe("1 Awaiting verification");
+  expect(tally("unassigned")).toBe("2 Unassigned · nobody on it");
+  await expect.element(screen.getByText("Owner says: Reproducing the race")).toBeVisible();
+  const badge = (id: string) =>
+    screen.container
+      .querySelector(`[data-ticket-id="${id}"] [data-ticket-activity]`)
+      ?.getAttribute("data-ticket-activity");
+  expect(badge("infra-1")).toBe("working");
+  expect(badge("infra-5")).toBe("unassigned");
 });

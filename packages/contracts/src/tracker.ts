@@ -513,8 +513,112 @@ export const TrackerDomainPulseTicket = Schema.Struct({
   revision: Schema.optionalKey(Schema.String),
   attempts: Schema.optionalKey(Schema.Number),
   updatedAt: Schema.optionalKey(Schema.String),
+  /**
+   * Who is on the ticket right now: `working` (owner conversation running), `queued`
+   * (owned, owner idle), `verifying` (claimed, orchestrator to verify), `triaging`
+   * (unowned during an orchestrator sweep) or `unassigned`. Absent on older hubs.
+   */
+  activity: Schema.optionalKey(
+    Schema.Literals(["working", "queued", "verifying", "triaging", "unassigned"]),
+  ),
+  /** The owner project's one-line status, when it has one. */
+  ownerSummary: Schema.optionalKey(Schema.String),
 });
 export type TrackerDomainPulseTicket = typeof TrackerDomainPulseTicket.Type;
+export type TrackerTicketActivity = NonNullable<TrackerDomainPulseTicket["activity"]>;
+
+/** One project's entry on a release train (`GET /api/v1/trains/{repo}`), this domain only. */
+export const TrackerHoldTrainItem = Schema.Struct({
+  state: Schema.Literals(["waiting", "in-flight"]),
+  item: Schema.String,
+  title: Schema.String,
+  branch: Schema.optionalKey(Schema.String),
+  head: Schema.optionalKey(Schema.String),
+  check: Schema.optionalKey(Schema.String),
+  requires: Schema.optionalKey(Schema.String),
+  hosts: Schema.optionalKey(Schema.Array(Schema.String)),
+  at: Schema.optionalKey(Schema.String),
+  ageSec: Schema.optionalKey(Schema.Number),
+  link: Schema.optionalKey(Schema.String),
+});
+export type TrackerHoldTrainItem = typeof TrackerHoldTrainItem.Type;
+
+export const TrackerHoldTrain = Schema.Struct({
+  repo: Schema.String,
+  /** What starts the train: `count` (threshold), `command` (Run train) or `rides-with`. */
+  start: Schema.optionalKey(Schema.String),
+  threshold: Schema.optionalKey(Schema.Number),
+  maxWaitHours: Schema.optionalKey(Schema.Number),
+  autoStart: Schema.optionalKey(Schema.Boolean),
+  oldestAt: Schema.optionalKey(Schema.String),
+  /** Whole-queue counts across every domain. */
+  waiting: Schema.Number,
+  inFlight: Schema.Number,
+  items: Schema.Array(TrackerHoldTrainItem),
+});
+export type TrackerHoldTrain = typeof TrackerHoldTrain.Type;
+
+/** An open hub watch: a PR merge/deploy/served build, a ticket, a phase or a project close. */
+export const TrackerHoldWatch = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.String,
+  /** The project that holds the watch (its conversation wakes). */
+  item: Schema.String,
+  itemTitle: Schema.String,
+  repo: Schema.optionalKey(Schema.String),
+  number: Schema.optionalKey(Schema.Number),
+  branch: Schema.optionalKey(Schema.String),
+  served: Schema.optionalKey(Schema.String),
+  ticket: Schema.optionalKey(Schema.String),
+  project: Schema.optionalKey(Schema.String),
+  phase: Schema.optionalKey(Schema.String),
+  /** What to do once it fires. */
+  note: Schema.optionalKey(Schema.String),
+  /** The project that handed the watch over. */
+  fromProject: Schema.optionalKey(Schema.String),
+  at: Schema.optionalKey(Schema.String),
+  snoozedUntil: Schema.optionalKey(Schema.String),
+  /** Set while the met condition's wake is being delivered (`pending`) or failed. */
+  fired: Schema.optionalKey(Schema.String),
+  url: Schema.optionalKey(Schema.String),
+  link: Schema.optionalKey(Schema.String),
+});
+export type TrackerHoldWatch = typeof TrackerHoldWatch.Type;
+
+export const TrackerHoldSoakStep = Schema.Struct({
+  id: Schema.optionalKey(Schema.String),
+  title: Schema.optionalKey(Schema.String),
+  status: Schema.optionalKey(Schema.String),
+  check: Schema.optionalKey(Schema.String),
+});
+export type TrackerHoldSoakStep = typeof TrackerHoldSoakStep.Type;
+
+/** A phase waiting on an outside party or a date (soak, parked-until, upstream review). */
+export const TrackerHoldSoak = Schema.Struct({
+  project: Schema.String,
+  projectTitle: Schema.String,
+  on: Schema.String,
+  phase: Schema.optionalKey(Schema.String),
+  phaseTitle: Schema.optionalKey(Schema.String),
+  ask: Schema.optionalKey(Schema.String),
+  since: Schema.optionalKey(Schema.String),
+  until: Schema.optionalKey(Schema.String),
+  severity: Schema.optionalKey(Schema.Literals(["red", "amber"])),
+  check: Schema.optionalKey(Schema.String),
+  gate: Schema.optionalKey(Schema.String),
+  budget: Schema.optionalKey(Schema.String),
+  next: Schema.optionalKey(Schema.Array(TrackerHoldSoakStep)),
+  link: Schema.optionalKey(Schema.String),
+});
+export type TrackerHoldSoak = typeof TrackerHoldSoak.Type;
+
+/** Everything in a domain waiting on time or an outside trigger (the sidebar's Trains tab). */
+export const TrackerDomainHolds = Schema.Struct({
+  trains: Schema.Array(TrackerHoldTrain),
+  watches: Schema.Array(TrackerHoldWatch),
+  soaks: Schema.Array(TrackerHoldSoak),
+});
+export type TrackerDomainHolds = typeof TrackerDomainHolds.Type;
 
 export const TrackerDomainPulseTicketCounts = Schema.Struct({
   open: Schema.Number,
@@ -585,6 +689,8 @@ export const TrackerDomainPulse = Schema.Struct({
   trainAutoStart: Schema.optionalKey(Schema.Boolean),
   /** Pending risky-release approvals from `GET /api/v1/releases` (`status === "pending"`). */
   pendingReleases: Schema.optionalKey(Schema.Array(TrackerPendingRelease)),
+  /** Trains, watches and soaks in this domain; absent on older hubs. */
+  holds: Schema.optionalKey(TrackerDomainHolds),
   /** True while the domain orchestrator's background sweep is pending delivery or actively running. */
   sweepActive: Schema.optionalKey(Schema.Boolean),
   /** Active domain tickets (open/owned/claimed/reopened/stalled); absent on older hubs. */

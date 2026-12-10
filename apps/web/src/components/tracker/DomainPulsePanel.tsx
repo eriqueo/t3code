@@ -14,6 +14,7 @@ import {
   type TrackerDomainPulseDecision,
   type TrackerDomainPulseTicket,
   type TrackerDomainPulseTicketCounts,
+  type TrackerTicketActivity,
   type TrackerDomainPulseWait,
   type TrackerPendingRelease,
 } from "@t3tools/contracts";
@@ -44,6 +45,7 @@ import { toastManager } from "../ui/toast";
 import { TrackerHubNotice } from "./TrackerPanel";
 import { UnifiedDecisionCard, type UnifiedImmediateSubmission } from "./UnifiedDecisionCard";
 import { UnifiedProjectTitle } from "./UnifiedProjectTitle";
+import { DomainHoldsPanel, holdCounts, useOrchestratorTimers } from "./DomainHoldsPanel";
 import { WaitActionBody } from "./WaitActionBody";
 import { requestTrackerReleaseDecision, withTrackerEricProxy } from "./trackerEricProxy";
 import { TRACKER_PUBLIC_URL } from "./tracker.logic";
@@ -695,6 +697,51 @@ function waitReceiptKey(wait: TrackerDomainPulseWait & { readonly key: string })
 }
 
 type TicketFilterId = "all" | "open" | "owned" | "claimed" | "urgent";
+
+/**
+ * Who is on a ticket now. The hub says so (`activity`); an older hub does not, so an owned
+ * ticket's state is unknown there rather than guessed.
+ */
+function ticketActivityOf(
+  ticket: TrackerDomainPulseTicket,
+  sweepActive: boolean,
+): TrackerTicketActivity | null {
+  if (ticket.activity !== undefined) return ticket.activity;
+  if (ticket.status === "claimed") return "verifying";
+  if (ticket.status === "owned") return null;
+  return sweepActive ? "triaging" : "unassigned";
+}
+
+function ticketActivityBadge(
+  activity: TrackerTicketActivity | null,
+  gt: ReturnType<typeof useGT>,
+): { readonly label: string; readonly variant: "info" | "warning" | "secondary" | "outline" } {
+  switch (activity) {
+    case "working":
+      return { label: gt("Being worked now"), variant: "info" };
+    case "triaging":
+      return { label: gt("Triage running"), variant: "info" };
+    case "queued":
+      return { label: gt("Owned · not running"), variant: "warning" };
+    case "verifying":
+      return { label: gt("Awaiting verification"), variant: "secondary" };
+    case "unassigned":
+      return { label: gt("Unassigned · nobody on it"), variant: "warning" };
+    case null:
+      return { label: gt("Owned"), variant: "outline" };
+  }
+}
+
+/** How many tickets someone is actively on right now (for the tab label). */
+function liveTicketCount(
+  tickets: ReadonlyArray<TrackerDomainPulseTicket>,
+  sweepActive: boolean,
+): number {
+  return tickets.filter((ticket) => {
+    const activity = ticketActivityOf(ticket, sweepActive);
+    return activity === "working" || activity === "triaging";
+  }).length;
+}
 type TicketGroupId = "triage" | "in-progress" | "ready-to-verify";
 
 function isTriageStatus(status: string): boolean {
@@ -926,6 +973,8 @@ function DomainTicketList(props: {
           ) : null}
         </div>
 
+        <TicketActivityRibbon tickets={sorted} sweepActive={props.sweepActive} />
+
         {props.sweepActive ? (
           <p
             role="status"
@@ -1085,6 +1134,23 @@ function DomainTicketList(props: {
                               <span className="font-mono text-xs font-medium text-foreground">
                                 {ticket.id}
                               </span>
+                              {(() => {
+                                const badge = ticketActivityBadge(
+                                  ticketActivityOf(ticket, props.sweepActive),
+                                  gt,
+                                );
+                                return (
+                                  <Badge
+                                    variant={badge.variant}
+                                    size="sm"
+                                    data-ticket-activity={
+                                      ticketActivityOf(ticket, props.sweepActive) ?? "unknown"
+                                    }
+                                  >
+                                    {badge.label}
+                                  </Badge>
+                                );
+                              })()}
                               <Badge
                                 variant={
                                   ticket.status === "claimed"
@@ -1114,6 +1180,12 @@ function DomainTicketList(props: {
                             <p className="min-w-0 text-sm font-medium leading-snug wrap-anywhere text-foreground">
                               {ticket.title}
                             </p>
+
+                            {ticket.ownerSummary !== undefined ? (
+                              <p className="min-w-0 text-xs leading-relaxed wrap-anywhere text-foreground">
+                                {gt("Owner says: {summary}", { summary: ticket.ownerSummary })}
+                              </p>
+                            ) : null}
 
                             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                               {ticket.owner !== undefined ? (
@@ -1245,6 +1317,55 @@ function DomainTicketList(props: {
   );
 }
 
+/** At-a-glance answer to "is anyone on these tickets?": counts by who is on them now. */
+function TicketActivityRibbon(props: {
+  readonly tickets: ReadonlyArray<TrackerDomainPulseTicket>;
+  readonly sweepActive: boolean;
+}) {
+  const gt = useGT();
+  if (props.tickets.length === 0) return null;
+  const tally = new Map<TrackerTicketActivity | null, number>();
+  for (const ticket of props.tickets) {
+    const activity = ticketActivityOf(ticket, props.sweepActive);
+    tally.set(activity, (tally.get(activity) ?? 0) + 1);
+  }
+  const order: ReadonlyArray<TrackerTicketActivity | null> = [
+    "working",
+    "triaging",
+    "queued",
+    null,
+    "verifying",
+    "unassigned",
+  ];
+  return (
+    <div
+      className="flex min-w-0 flex-col gap-1.5 border border-border bg-card p-2.5"
+      data-ticket-activity-ribbon="true"
+    >
+      <p className="text-xs font-medium text-foreground">
+        {props.sweepActive
+          ? gt("Orchestrator triage: running now")
+          : gt("Orchestrator triage: not running")}
+      </p>
+      <ul className="flex min-w-0 flex-wrap gap-1.5">
+        {order
+          .filter((activity) => (tally.get(activity) ?? 0) > 0)
+          .map((activity) => {
+            const badge = ticketActivityBadge(activity, gt);
+            return (
+              <li key={activity ?? "unknown"} data-ticket-activity-count={activity ?? "unknown"}>
+                <Badge variant={badge.variant} size="sm">
+                  <span className="font-mono tabular-nums">{tally.get(activity)}</span>{" "}
+                  {badge.label}
+                </Badge>
+              </li>
+            );
+          })}
+      </ul>
+    </div>
+  );
+}
+
 /**
  * Live domain status and pending-decision surface for standing orchestrator threads,
  * in the T3 Tracker right sidebar.
@@ -1264,6 +1385,7 @@ export function DomainPulsePanel(props: {
 }) {
   const gt = useGT();
   const polled = useTrackerDomainPulse(props.environmentId, props.domainId);
+  const orchestratorTimers = useOrchestratorTimers(props.environmentId, props.threadId);
   const answerCard = useAtomCommand(serverEnvironment.trackerAnswerDomainCard, {
     reportFailure: false,
   });
@@ -1364,6 +1486,7 @@ export function DomainPulsePanel(props: {
   const domainHubUrl = `${TRACKER_PUBLIC_URL}/d/${encodeURIComponent(props.domainId)}`;
   const activeTickets = pulse.tickets ?? [];
   const totalTickets = pulse.ticketCounts?.total ?? activeTickets.length;
+  const liveTickets = liveTicketCount(activeTickets, pulse.sweepActive === true);
 
   const pendingReleases = (pulse.pendingReleases ?? []).filter(
     (release) => release.status === "pending",
@@ -1371,6 +1494,17 @@ export function DomainPulsePanel(props: {
   const pulseCount = pendingReleases.length + digest.decisions.length + ericWaits.length;
   const tier3Count = externalWaits.length + digest.watching.length + pulse.held.length;
   const tier4Count = digest.moved.length + acknowledgedWaits.length;
+  const timers = targetMatchesThisThread ? orchestratorTimers.tasks : [];
+  const holdTotals = holdCounts(pulse.holds, {
+    pendingReleases: pendingReleases.length,
+    timers: timers.length,
+  });
+  const holdsCount = holdTotals.trains + holdTotals.pr + holdTotals.soaks + holdTotals.deps;
+  const shippingHolds = (pulse.holds?.trains ?? []).reduce(
+    (sum, train) => sum + train.items.filter((item) => item.state === "in-flight").length,
+    0,
+  );
+  const overdueHolds = (pulse.holds?.soaks ?? []).filter((soak) => soak.severity === "red").length;
 
   const handleReleaseDecided = (releaseId: string, outcome: ReleaseDecisionOutcome) => {
     setDecidedReleases((current) => ({ ...current, [releaseId]: outcome }));
@@ -1789,15 +1923,44 @@ export function DomainPulsePanel(props: {
           <Tabs.Tab value="tickets" className={PULSE_TAB_CLASS}>
             <T>Tickets</T>
             <span className="font-mono text-sm tabular-nums">{totalTickets}</span>
+            {liveTickets > 0 ? (
+              <span
+                className="font-mono text-xs tabular-nums text-info-foreground"
+                data-tab-live="tickets"
+              >
+                {gt("{count} live", { count: liveTickets })}
+              </span>
+            ) : null}
           </Tabs.Tab>
           <Tabs.Tab value="projects" className={PULSE_TAB_CLASS}>
             <T>Projects</T>
             <span className="font-mono text-sm tabular-nums">{counts.active}</span>
+            {counts.running > 0 ? (
+              <span
+                className="font-mono text-xs tabular-nums text-info-foreground"
+                data-tab-live="projects"
+              >
+                {gt("{count} live", { count: counts.running })}
+              </span>
+            ) : null}
           </Tabs.Tab>
           <Tabs.Tab value="trains" className={PULSE_TAB_CLASS}>
             <T>Trains</T>
-            {pendingReleases.length > 0 ? (
-              <span className="font-mono text-sm tabular-nums">{pendingReleases.length}</span>
+            <span className="font-mono text-sm tabular-nums">{holdsCount}</span>
+            {overdueHolds > 0 ? (
+              <span
+                className="font-mono text-xs tabular-nums text-destructive-foreground"
+                data-tab-live="trains-overdue"
+              >
+                {gt("{count} overdue", { count: overdueHolds })}
+              </span>
+            ) : shippingHolds > 0 ? (
+              <span
+                className="font-mono text-xs tabular-nums text-info-foreground"
+                data-tab-live="trains"
+              >
+                {gt("{count} live", { count: shippingHolds })}
+              </span>
             ) : null}
           </Tabs.Tab>
         </Tabs.List>
@@ -2119,18 +2282,31 @@ export function DomainPulsePanel(props: {
           ) : null}
         </Tabs.Panel>
 
-        <Tabs.Panel value="trains" keepMounted className="min-w-0 space-y-3 pt-3">
-          <PendingReleaseApprovalList
+        <Tabs.Panel value="trains" keepMounted className="min-w-0 pt-3">
+          <DomainHoldsPanel
             environmentId={props.environmentId}
-            releases={pendingReleases}
-            decided={decidedReleases}
-            onDecided={handleReleaseDecided}
-          />
-          <TrainAutoStartRow
-            value={pendingTrainAutoStart ?? pulse.trainAutoStart}
-            pending={pendingTrainAutoStart !== null}
-            canChange={canSetTrainAutoStart}
-            onChange={handleTrainAutoStart}
+            domainId={props.domainId}
+            holds={pulse.holds}
+            pendingReleaseCount={pendingReleases.length}
+            timers={timers}
+            timeZone={orchestratorTimers.timeZone}
+            timersVisible={targetMatchesThisThread}
+            trainControls={
+              <div className="flex min-w-0 flex-col gap-3" data-train-controls="true">
+                <PendingReleaseApprovalList
+                  environmentId={props.environmentId}
+                  releases={pendingReleases}
+                  decided={decidedReleases}
+                  onDecided={handleReleaseDecided}
+                />
+                <TrainAutoStartRow
+                  value={pendingTrainAutoStart ?? pulse.trainAutoStart}
+                  pending={pendingTrainAutoStart !== null}
+                  canChange={canSetTrainAutoStart}
+                  onChange={handleTrainAutoStart}
+                />
+              </div>
+            }
           />
         </Tabs.Panel>
       </Tabs.Root>

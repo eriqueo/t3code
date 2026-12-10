@@ -1757,6 +1757,124 @@ describe("TrackerHub", () => {
     assert.strictEqual(pulse.ticketCounts?.urgent, 1);
   });
 
+  it("parses holds and ticket activity, dropping malformed entries", () => {
+    const base = {
+      domain: "datax",
+      decisionSurface: "t3",
+      orchestrator: "datax-orchestrator",
+      target: null,
+      hash: "h-1",
+      held: [],
+      digest: {
+        groupKey: "domain-pulse:datax",
+        title: "DataX pulse",
+        decisions: [],
+        waits: [],
+        acknowledgedWaits: [],
+        activeProjects: [],
+        moved: [],
+        watching: [],
+      },
+      cursor: null,
+    };
+    const pulse = TrackerHub.domainPulseFromHub(
+      {
+        ...base,
+        tickets: [
+          {
+            id: "datax-1",
+            status: "owned",
+            title: "A",
+            activity: "working",
+            ownerSummary: "On it",
+          },
+          { id: "datax-2", status: "open", title: "B", activity: "bogus" },
+        ],
+        holds: {
+          trains: [
+            {
+              repo: "nixos",
+              start: "count",
+              threshold: 5,
+              waiting: 2,
+              inFlight: 0,
+              items: [
+                { state: "waiting", item: "p1", title: "P1", hosts: ["hwc-work", ""], ageSec: 60 },
+                { state: "waiting", title: "no item" },
+              ],
+            },
+            { items: [] },
+          ],
+          watches: [
+            {
+              id: "pr-a-b-1-on-prod-served",
+              kind: "pr-deployed",
+              item: "datax-orchestrator",
+              itemTitle: "DataX Orchestrator",
+              repo: "a/b",
+              number: 1,
+              branch: "prod",
+              served: "datax-web",
+              note: "Verify served build",
+              fromProject: "fix-x",
+              snoozedUntil: null,
+            },
+            { id: "", kind: "pr-merged", item: "x" },
+          ],
+          soaks: [
+            {
+              project: "p2",
+              projectTitle: "P2",
+              on: "external",
+              until: "2026-12-12",
+              severity: "red",
+              next: [{ id: "P3", title: "Then", status: "next" }],
+            },
+            { severity: "amber" },
+          ],
+        },
+      },
+      context,
+    );
+    assert.ok(pulse !== null);
+    assert.strictEqual(pulse.tickets?.[0]?.activity, "working");
+    assert.strictEqual(pulse.tickets?.[0]?.ownerSummary, "On it");
+    assert.strictEqual(pulse.tickets?.[1]?.activity, undefined);
+    assert.deepStrictEqual(pulse.holds?.trains, [
+      {
+        repo: "nixos",
+        start: "count",
+        threshold: 5,
+        waiting: 2,
+        inFlight: 0,
+        items: [{ state: "waiting", item: "p1", title: "P1", hosts: ["hwc-work"], ageSec: 60 }],
+      },
+    ]);
+    assert.deepStrictEqual(pulse.holds?.watches, [
+      {
+        id: "pr-a-b-1-on-prod-served",
+        kind: "pr-deployed",
+        item: "datax-orchestrator",
+        itemTitle: "DataX Orchestrator",
+        repo: "a/b",
+        branch: "prod",
+        served: "datax-web",
+        note: "Verify served build",
+        fromProject: "fix-x",
+        number: 1,
+      },
+    ]);
+    assert.strictEqual(pulse.holds?.soaks.length, 1);
+    assert.strictEqual(pulse.holds?.soaks[0]?.severity, "red");
+    assert.deepStrictEqual(pulse.holds?.soaks[0]?.next, [
+      { id: "P3", title: "Then", status: "next" },
+    ]);
+
+    const older = TrackerHub.domainPulseFromHub(base, context);
+    assert.ok(older !== null);
+    assert.strictEqual(older.holds, undefined);
+  });
+
   it.effect(
     "investigateTickets maps queued, busy, empty, cooldown, blocked, and 404 outcomes",
     () => {

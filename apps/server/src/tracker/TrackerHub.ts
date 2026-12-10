@@ -22,6 +22,8 @@ import {
   type TrackerLinkedThread,
   type TrackerLinkThreadInput,
   type TrackerPendingRelease,
+  type TrackerDomainHolds,
+  type TrackerTicketActivity,
   type TrackerUnlinkThreadInput,
   type TrackerPortfolio,
   TRACKER_TERMINAL_STATUSES,
@@ -651,6 +653,111 @@ const pendingReleasesFromHub = (value: unknown): ReadonlyArray<TrackerPendingRel
       requestedAt: text(entry.requestedAt),
     }));
 
+const TICKET_ACTIVITIES = new Set(["working", "queued", "verifying", "triaging", "unassigned"]);
+
+/** Copies each named field that is a non-empty string. */
+const optionalTexts = <K extends string>(
+  entry: Record<string, unknown>,
+  keys: ReadonlyArray<K>,
+): Partial<Record<K, string>> => {
+  const out: Partial<Record<K, string>> = {};
+  for (const key of keys) {
+    const value = textOrNull(entry[key]);
+    if (value !== null) out[key] = value;
+  }
+  return out;
+};
+
+/** The pulse's `holds` (trains, watches, soaks), or `null` on a hub that predates it. */
+const holdsFromHub = (value: unknown): TrackerDomainHolds | null => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const raw = record(value);
+  const trains = list(raw.trains)
+    .map(record)
+    .filter((train) => text(train.repo) !== "")
+    .map((train) => ({
+      repo: text(train.repo),
+      ...optionalTexts(train, ["start", "oldestAt"] as const),
+      ...(typeof train.threshold === "number" ? { threshold: train.threshold } : {}),
+      ...(typeof train.maxWaitHours === "number" ? { maxWaitHours: train.maxWaitHours } : {}),
+      ...(typeof train.autoStart === "boolean" ? { autoStart: train.autoStart } : {}),
+      waiting: count(train.waiting),
+      inFlight: count(train.inFlight),
+      items: list(train.items)
+        .map(record)
+        .filter((item) => text(item.item) !== "")
+        .map((item) => ({
+          state: item.state === "in-flight" ? ("in-flight" as const) : ("waiting" as const),
+          item: text(item.item),
+          title: text(item.title) || text(item.item),
+          ...optionalTexts(item, ["branch", "head", "check", "requires", "at", "link"] as const),
+          ...(Array.isArray(item.hosts)
+            ? {
+                hosts: list(item.hosts)
+                  .map(text)
+                  .filter((host) => host !== ""),
+              }
+            : {}),
+          ...(typeof item.ageSec === "number" ? { ageSec: item.ageSec } : {}),
+        })),
+    }));
+  const watches = list(raw.watches)
+    .map(record)
+    .filter((watch) => text(watch.id) !== "" && text(watch.item) !== "")
+    .map((watch) => ({
+      id: text(watch.id),
+      kind: text(watch.kind),
+      item: text(watch.item),
+      itemTitle: text(watch.itemTitle) || text(watch.item),
+      ...optionalTexts(watch, [
+        "repo",
+        "branch",
+        "served",
+        "ticket",
+        "project",
+        "phase",
+        "note",
+        "fromProject",
+        "at",
+        "snoozedUntil",
+        "fired",
+        "url",
+        "link",
+      ] as const),
+      ...(typeof watch.number === "number" ? { number: watch.number } : {}),
+    }));
+  const soaks = list(raw.soaks)
+    .map(record)
+    .filter((soak) => text(soak.project) !== "")
+    .map((soak) => ({
+      project: text(soak.project),
+      projectTitle: text(soak.projectTitle) || text(soak.project),
+      on: text(soak.on) || "external",
+      ...optionalTexts(soak, [
+        "phase",
+        "phaseTitle",
+        "ask",
+        "since",
+        "until",
+        "check",
+        "gate",
+        "budget",
+        "link",
+      ] as const),
+      ...(soak.severity === "red" || soak.severity === "amber"
+        ? { severity: soak.severity as "red" | "amber" }
+        : {}),
+      ...(Array.isArray(soak.next)
+        ? {
+            next: list(soak.next)
+              .map(record)
+              .map((step) => optionalTexts(step, ["id", "title", "status", "check"] as const)),
+          }
+        : {}),
+    }));
+  return { trains, watches, soaks };
+};
+
 /** The hub's live domain pulse read (`GET /api/v1/domains/{domain}/pulse`), or `null` if malformed. */
 export const domainPulseFromHub = (
   value: unknown,
@@ -686,6 +793,7 @@ export const domainPulseFromHub = (
     !Array.isArray(raw.ticketCounts)
       ? record(raw.ticketCounts)
       : null;
+  const holds = holdsFromHub(raw.holds);
   const tickets = Array.isArray(raw.tickets)
     ? list(raw.tickets)
         .map(record)
@@ -700,7 +808,14 @@ export const domainPulseFromHub = (
           const url = textOrNull(entry.url);
           const revision = textOrNull(entry.revision);
           const updatedAt = textOrNull(entry.updatedAt);
+          const ownerSummary = textOrNull(entry.ownerSummary);
+          const activity =
+            typeof entry.activity === "string" && TICKET_ACTIVITIES.has(entry.activity)
+              ? (entry.activity as TrackerTicketActivity)
+              : null;
           return {
+            ...(activity === null ? {} : { activity }),
+            ...(ownerSummary === null ? {} : { ownerSummary }),
             id: text(entry.id),
             status: text(entry.status) || "open",
             title: text(entry.title),
@@ -728,6 +843,7 @@ export const domainPulseFromHub = (
     ...(typeof raw.attentionHash === "string" ? { attentionHash: raw.attentionHash } : {}),
     ...(typeof raw.trainAutoStart === "boolean" ? { trainAutoStart: raw.trainAutoStart } : {}),
     ...(raw.sweepActive === true ? { sweepActive: true } : {}),
+    ...(holds === null ? {} : { holds }),
     ...(tickets === null ? {} : { tickets }),
     ...(raw.ticketsTruncated === true ? { ticketsTruncated: true } : {}),
     ...(raw.ticketsUnavailable === true ? { ticketsUnavailable: true } : {}),
