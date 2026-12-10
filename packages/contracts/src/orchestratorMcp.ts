@@ -1001,29 +1001,13 @@ export type OrchestratorMcpEnvironmentUnlinkResult =
   typeof OrchestratorMcpEnvironmentUnlinkResult.Type;
 
 export const OrchestratorMcpRequestPermissionInput = Schema.Struct({
-  enforcer: TrimmedNonEmptyString.check(Schema.isMaxLength(120)).annotate({
-    description:
-      "Enforcer name (e.g. 'firestore-broker', 'hwc-mcp-gateway', 'mailflow-door').",
-  }),
-  action: TrimmedNonEmptyString.check(Schema.isMaxLength(120)).annotate({
-    description: "Action requested on the enforcer (e.g. 'write', 'create', 'delete', 'send').",
-  }),
-  resource: TrimmedNonEmptyString.check(Schema.isMaxLength(512)).annotate({
-    description:
-      "Exact resource scope (e.g. 'projects/p/databases/(default)/documents/jobs/123').",
-  }),
-  ttlSeconds: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 60, maximum: 14400 }))).annotate({
-    description: "Requested duration in seconds (60 to 14400; default 14400).",
-  }),
-  maxUses: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 }))).annotate({
-    description: "Optional maximum number of verified uses before expiry.",
-  }),
-  reason: Schema.String.check(Schema.isMaxLength(1000)).annotate({
-    description: "Short plain-English explanation of why this blocked action is needed.",
-  }),
-  clientRequestId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(128))).annotate({
-    description: "Optional idempotency key for retrying the same request.",
-  }),
+  enforcer: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+  action: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+  resource: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
+  ttlSeconds: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 60, maximum: 14400 }))),
+  maxUses: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 }))),
+  reason: Schema.String.check(Schema.isMaxLength(1000)),
+  clientRequestId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
 });
 export type OrchestratorMcpRequestPermissionInput =
   typeof OrchestratorMcpRequestPermissionInput.Type;

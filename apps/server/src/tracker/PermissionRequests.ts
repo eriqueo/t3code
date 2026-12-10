@@ -13,6 +13,7 @@
  *   4. Returns `{ status: "pending", grantId, claimSecret, scopeHash, turnItemId }`
  *      immediately so provider CLIs never time out waiting for Eric.
  */
+// @effect-diagnostics-next-line nodeBuiltinImport:off - reads the host's agenix caller key file once per request.
 import * as fs from "node:fs";
 import * as os from "node:os";
 
@@ -26,8 +27,10 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -55,10 +58,13 @@ interface TrackerCreateGrantResponse {
   readonly claimSecret: string;
 }
 
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
+
 function toIsoTimestamp(value: number | string | null | undefined): string | null {
   if (value === null || value === undefined) return null;
   if (typeof value === "number" && Number.isFinite(value)) {
-    return new Date(value * 1000).toISOString();
+    return DateTime.formatIso(DateTime.makeUnsafe(value * 1000));
   }
   return typeof value === "string" && value.trim().length > 0 ? value : null;
 }
@@ -194,70 +200,64 @@ const make = Effect.gen(function* () {
     const hubUrl = trackerBaseUrl();
     const created = yield* Effect.tryPromise({
       try: async () => {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), TRACKER_TIMEOUT_MS);
+        // @effect-diagnostics-next-line globalFetchInEffect:off - loopback/tailnet call to Tracker grant API.
+        const response = await fetch(`${hubUrl}/api/v1/grants`, {
+          method: "POST",
+          headers: {
+            Accept: "application/json",
+            "Content-Type": "application/json",
+            "X-Hwc-Caller-Key": callerKey,
+          },
+          body: encodeJson({
+            enforcer: input.enforcer,
+            action: input.action,
+            resource: input.resource,
+            ttlSeconds,
+            ...(input.maxUses === undefined ? {} : { maxUses: input.maxUses }),
+            reason: input.reason,
+            threadId,
+            environmentId,
+            host,
+          }),
+          signal: AbortSignal.timeout(TRACKER_TIMEOUT_MS),
+        });
+        const text = await response.text();
+        let parsed: unknown = null;
         try {
-          // @effect-diagnostics-next-line globalFetchInEffect:off - loopback/tailnet call to Tracker grant API.
-          const response = await fetch(`${hubUrl}/api/v1/grants`, {
-            method: "POST",
-            headers: {
-              Accept: "application/json",
-              "Content-Type": "application/json",
-              "X-Hwc-Caller-Key": callerKey,
-            },
-            body: JSON.stringify({
-              enforcer: input.enforcer,
-              action: input.action,
-              resource: input.resource,
-              ttlSeconds,
-              ...(input.maxUses === undefined ? {} : { maxUses: input.maxUses }),
-              reason: input.reason,
-              threadId,
-              environmentId,
-              host,
-            }),
-            signal: controller.signal,
-          });
-          const text = await response.text();
-          let parsed: unknown = null;
-          try {
-            parsed = text ? JSON.parse(text) : null;
-          } catch {
-            parsed = null;
-          }
-          if (!response.ok) {
-            let detail = text || response.statusText;
-            if (parsed && typeof parsed === "object" && "error" in parsed) {
-              const errVal = (parsed as { error?: unknown }).error;
-              if (typeof errVal === "string") {
-                detail = errVal;
-              } else if (errVal && typeof errVal === "object" && "detail" in errVal) {
-                detail = String((errVal as { detail?: unknown }).detail ?? response.statusText);
-              }
-            }
-            throw new Error(`Tracker refused permission grant (${response.status}): ${detail}`);
-          }
-          if (
-            !parsed ||
-            typeof parsed !== "object" ||
-            !("grantId" in parsed) ||
-            !("claimSecret" in parsed)
-          ) {
-            throw new Error("Tracker returned an unexpected permission grant payload.");
-          }
-          const payload = parsed as TrackerCreateGrantResponse;
-          if (
-            typeof payload.grantId !== "string" ||
-            !payload.grantId ||
-            typeof payload.claimSecret !== "string" ||
-            !payload.claimSecret
-          ) {
-            throw new Error("Tracker response is missing grantId or claimSecret.");
-          }
-          return payload;
-        } finally {
-          clearTimeout(timer);
+          parsed = text ? decodeJson(text) : null;
+        } catch {
+          parsed = null;
         }
+        if (!response.ok) {
+          let detail = text || response.statusText;
+          if (parsed && typeof parsed === "object" && "error" in parsed) {
+            const errVal = (parsed as { error?: unknown }).error;
+            if (typeof errVal === "string") {
+              detail = errVal;
+            } else if (errVal && typeof errVal === "object" && "detail" in errVal) {
+              detail = String((errVal as { detail?: unknown }).detail ?? response.statusText);
+            }
+          }
+          throw new Error(`Tracker refused permission grant (${response.status}): ${detail}`);
+        }
+        if (
+          !parsed ||
+          typeof parsed !== "object" ||
+          !("grantId" in parsed) ||
+          !("claimSecret" in parsed)
+        ) {
+          throw new Error("Tracker returned an unexpected permission grant payload.");
+        }
+        const payload = parsed as TrackerCreateGrantResponse;
+        if (
+          typeof payload.grantId !== "string" ||
+          !payload.grantId ||
+          typeof payload.claimSecret !== "string" ||
+          !payload.claimSecret
+        ) {
+          throw new Error("Tracker response is missing grantId or claimSecret.");
+        }
+        return payload;
       },
       catch: (error) =>
         new OrchestratorMcpFailure({

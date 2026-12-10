@@ -369,7 +369,7 @@ const permissionDependencies = [...dependencies, PermissionRequests.PermissionRe
 
 const RequestPermissionTool = Tool.make("t3_request_permission", {
   description:
-    "Request a narrowly scoped, expiring permission grant from Eric in this chat (for a blocked brokered API, MCP tool, or guarded door). Returns `pending` with `grantId` and `claimSecret` immediately; do not poll. End your turn and wait for the Tracker approval wake, then claim the token via Tracker /api/v1/grants/{grantId}/claim. Never echo `claimSecret` or the claimed token in chat or logs.",
+    "Ask Eric in chat for a scoped expiring permission grant. Returns `pending` with `grantId` and `claimSecret`; end turn and wait for wake. Never echo secrets.",
   parameters: OrchestratorMcpRequestPermissionInput,
   success: OrchestratorMcpRequestPermissionResult,
   failure: OrchestratorMcpFailure,
@@ -378,7 +378,8 @@ const RequestPermissionTool = Tool.make("t3_request_permission", {
 })
   .annotate(Tool.Title, "Request permission grant")
   .annotate(Tool.Destructive, false)
-  .annotate(Tool.OpenWorld, true);
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 export const OrchestratorToolkit = Toolkit.make(
   OrchestratorCapabilitiesTool,
