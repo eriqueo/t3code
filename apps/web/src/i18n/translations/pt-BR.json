@@ -3271,10 +3271,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "no computador que abriu esta página"
-      ]
+      "c": [" ", "no computador que abriu esta página"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3286,10 +3283,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· quem executar recebe este acesso"
-      ]
+      "c": [" ", "· quem executar recebe este acesso"]
     }
   ],
   "c54cc9c75db9dc58": "Aprove apenas um login que você acabou de iniciar.",
@@ -12480,6 +12474,12 @@
   "24632f883bb86a58": "Investigate tickets ({count})",
   "abea424e261a3787": "Investigate tickets",
   "fc0fdb0e3654789a": "Sweep active on {domain} orchestrator. Ticket updates appear automatically.",
+  "a71ad40eba76e3e5": "Last sweep completed {when} · {reason}",
+  "fb011d79718aeac4": "Last sweep completed {when} · {count, plural, one {# ticket still open} other {# tickets still open}}",
+  "5aea4047ad3ad8f0": "Last sweep completed {when}",
+  "0760a673f6dc897e": "Last sweep failed {when} · {reason}",
+  "253320b7a15ecd17": "Last sweep failed {when}",
+  "0ad5fb89ce33272e": "Sweep wake delivered {when} · waiting for completion",
   "a56fc48dcad051a6": "Filter tickets by status",
   "e2cf9ac8aebcf7ab": "Filter tickets…",
   "d3c19a575a53dd98": "Search tickets",
@@ -12706,6 +12706,8 @@
     "."
   ],
   "4ee2e1ce15e8c406": "Expired.",
+  "620f14b0f179c79c": "O rascunho mudou. Atualize a revisão e leia novamente.",
+  "a1c6a8fcdd97251c": "A conexão para revisar no Messenger está indisponível.",
   "2dcec84d9f40687d": "The Tracker review connection is unavailable.",
   "3ace284f9754c327": "The original review changed. Copy any edits you want to keep before refreshing.",
   "74e692f68258548b": "This reply already has a different decision in Tracker.",
@@ -12713,15 +12715,32 @@
   "0dcf5d61ca2dcb0d": "Rework requested",
   "dd74adec70affefd": "Approved for manual posting",
   "0553d9dd0a469c36": "Approved to finish in CRM",
+  "9df98b33ecbacab1": "Enviado no Messenger",
+  "3796c22fd19ea178": "Resposta do Messenger não enviada",
+  "89ddc595c683b020": "Entrega no Messenger incerta",
+  "175645bf3eed589d": "Conflito na confirmação do Messenger",
+  "8f278eb4faa7dc30": "Verificando a entrega no Messenger…",
+  "8b876a2de0b9d2f8": "Ver revisão salva",
   "3e9461a90b8f0551": "Reply review",
   "ac841ec0fec93abf": "Replies",
   "13db487e276e50b4": "Captured {time}",
+  "ee7af1d660c595c5": "Verificar entrega no Messenger",
+  "43e908c646ca5c1a": "O Tracker não conseguiu verificar a confirmação do Messenger e continuará tentando.",
   "0d2dfa1662d21396": "Loading replies…",
   "d42bb7f265730697": "What they said",
+  "b5919302908371a4": "Abrir conversa do Messenger",
   "c9ec97cb36d89c75": "Open original post",
+  "b9316aef17d120cf": "Última mensagem no Messenger",
+  "4871eb13644e37c9": "Heartwood Craft",
+  "c2c5a7c81bfc5578": "A mensagem não tem texto. Abra o Messenger para vê-la.",
+  "56800a985b6434eb": "Verificando a conversa do Messenger…",
+  "05fd1c99978d317d": "Atualizar revisão da resposta",
   "8f65a07f16117f4c": "Reply draft",
   "43327e5f20dcd255": "Edited",
+  "396160a2e9526cd1": "Verificar entrega no CRM",
   "4a6688c4a201e79c": "Copy & Open CRM",
+  "9279bc7c4eea32fe": "Salvar e enviar",
+  "1a3dc3ffea4814ad": "Enviar sem alterações",
   "6461c836502006a9": "Approve Edited Reply for CRM",
   "c11bcb86bf53523d": "Approve Reply for CRM",
   "25d79a6cd3aea5c6": "Copy Edited Reply & Open Post",

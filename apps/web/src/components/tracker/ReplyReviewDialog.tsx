@@ -1,8 +1,8 @@
 import { Tabs } from "@base-ui/react/tabs";
 import type { EnvironmentId, TrackerDomainPulseDecision } from "@t3tools/contracts";
-import { isTrackerProxyRefusal } from "@t3tools/shared/trackerHubProtocol";
+import { hubRecord, hubText, isTrackerProxyRefusal } from "@t3tools/shared/trackerHubProtocol";
 import { T, useGT } from "gt-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { errorText } from "~/state/tracker";
 import { Button } from "../ui/button";
@@ -10,7 +10,11 @@ import { Dialog, DialogPanel, DialogPopup, DialogTitle, DialogTrigger } from "..
 import { Textarea } from "../ui/textarea";
 import { formatMonthDayTime } from "../../timestampFormat";
 import { TRACKER_PUBLIC_URL } from "./tracker.logic";
-import { type ManualReplyDecision, withTrackerEricProxy } from "./trackerEricProxy";
+import {
+  type ManualReplyDecision,
+  type MessengerPreview,
+  withTrackerEricProxy,
+} from "./trackerEricProxy";
 
 interface Review {
   readonly revision: string;
@@ -23,9 +27,32 @@ interface Review {
     readonly draft: string;
     readonly sourceUrl: string;
     readonly crmMessengerLeadId: string;
+    readonly crmMessengerPsid: string;
+    readonly crmMessengerSend: boolean;
     readonly postedAt: string;
     readonly capturedAt: string;
   }>;
+}
+
+function messengerStatus(decision: Readonly<Record<string, unknown>> | undefined) {
+  return hubText(hubRecord(decision?.crmSend).status);
+}
+
+function retryable(decision: Readonly<Record<string, unknown>> | undefined) {
+  return ["failed", "refused", "not_found"].includes(messengerStatus(decision));
+}
+
+function waitingForReceipt(decision: Readonly<Record<string, unknown>>) {
+  return ["queued", "checking", "unavailable", "sending", "uncertain", "conflict"].includes(
+    messengerStatus(decision),
+  );
+}
+
+function nextEditable(review: Review) {
+  return review.rows.find((row) => {
+    const decision = review.saved.find((saved) => saved.id === row.id);
+    return !decision || retryable(decision);
+  })?.id;
 }
 
 export function ReplyReviewDialog(props: {
@@ -39,6 +66,14 @@ export function ReplyReviewDialog(props: {
   const { project, cardId, title } = props.decision;
   const connection = { environmentId: props.environmentId };
   const [review, setReview] = useState<Review>();
+  const [open, setOpen] = useState(false);
+  const [receiptError, setReceiptError] = useState(false);
+  const [preview, setPreview] = useState<{
+    readonly key: string;
+    readonly data?: MessengerPreview;
+    readonly error?: string;
+  }>();
+  const previewRequest = useRef(0);
   const [selected, setSelected] = useState("");
   const [texts, setTexts] = useState<Record<string, string>>({});
   const [notes, setNotes] = useState<Record<string, string>>({});
@@ -49,15 +84,95 @@ export function ReplyReviewDialog(props: {
 
   const current = review?.rows.find((row) => row.id === selected);
   const crmLead = current?.crmMessengerLeadId;
+  const direct = current?.crmMessengerSend === true;
   const crmUrl = crmLead
     ? `https://crm.hwc.iheartwoodcraft.com/pipeline?lead=${encodeURIComponent(crmLead)}&tab=emails`
     : undefined;
   const decision = review?.saved.find((row) => row.id === selected);
-  const text =
-    typeof decision?.text === "string" ? decision.text : (texts[selected] ?? current?.draft ?? "");
+  const needsReview = !decision || retryable(decision);
+  const text = needsReview
+    ? (texts[selected] ??
+      (typeof decision?.text === "string" ? decision.text : (current?.draft ?? "")))
+    : typeof decision.text === "string"
+      ? decision.text
+      : (current?.draft ?? "");
   const edited = current !== undefined && text !== current.draft;
-  const pending = review?.rows.filter((row) => !review.saved.some((saved) => saved.id === row.id));
-  const count = pending?.length ?? props.decision.replyReview ?? 0;
+  const count = props.decision.replyReview ?? 0;
+  const keyFor = (
+    row: Review["rows"][number],
+    saved: Readonly<Record<string, unknown>> | undefined,
+  ) => JSON.stringify([row, hubText(hubRecord(saved?.crmSend).requestId)]);
+  const previewKey = direct && current && needsReview ? keyFor(current, decision) : "";
+  const shownPreview = preview?.key === previewKey ? preview : undefined;
+  const hasPendingSend = review?.saved.some(waitingForReceipt) === true;
+  const { environmentId, onSaved } = props;
+
+  function selectRow(snapshot: Review, id: string) {
+    setSelected(id);
+    const serial = ++previewRequest.current;
+    const row = snapshot.rows.find((item) => item.id === id);
+    const saved = snapshot.saved.find((item) => item.id === id);
+    if (!row?.crmMessengerSend || (saved && !retryable(saved))) {
+      setPreview(undefined);
+      return;
+    }
+    const key = keyFor(row, saved);
+    setPreview({ key });
+    void withTrackerEricProxy(
+      (proxy) => proxy.readMessengerPreview(project, cardId, id),
+      connection,
+    ).then(
+      (data) => {
+        if (serial !== previewRequest.current) return;
+        if (data?.proof && JSON.stringify(data.row) !== JSON.stringify(row)) {
+          setPreview({
+            key,
+            error: gt("The draft changed. Refresh the review and read it again."),
+          });
+          return;
+        }
+        setPreview(
+          data
+            ? { key, data }
+            : { key, error: gt("The Messenger review connection is unavailable.") },
+        );
+      },
+      (failure: unknown) => {
+        if (serial === previewRequest.current) setPreview({ key, error: errorText(failure) });
+      },
+    );
+  }
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Owns the receipt polling timer while the review is open.
+  useEffect(() => {
+    if (!open || !hasPendingSend) return;
+    let active = true;
+    let reading = false;
+    const poll = window.setInterval(() => {
+      if (reading || inFlight.current) return;
+      reading = true;
+      void withTrackerEricProxy((proxy) => proxy.readManualReplyReview(project, cardId), {
+        environmentId,
+      })
+        .then(
+          (data) => {
+            if (!active || inFlight.current) return;
+            setReceiptError(!data);
+            if (data) setReview(data);
+          },
+          () => {
+            if (active) setReceiptError(true);
+          },
+        )
+        .finally(() => {
+          reading = false;
+        });
+    }, 3000);
+    return () => {
+      active = false;
+      window.clearInterval(poll);
+    };
+  }, [cardId, environmentId, hasPendingSend, open, project]);
 
   async function load() {
     if (inFlight.current) return;
@@ -71,11 +186,7 @@ export function ReplyReviewDialog(props: {
       );
       if (data) {
         setReview(data);
-        setSelected(
-          data.rows.find((row) => !data.saved.some((saved) => saved.id === row.id))?.id ??
-            data.rows[0]?.id ??
-            "",
-        );
+        selectRow(data, nextEditable(data) ?? data.rows[0]?.id ?? "");
       } else {
         setError(gt("The Tracker review connection is unavailable."));
       }
@@ -87,7 +198,7 @@ export function ReplyReviewDialog(props: {
   }
 
   async function save(disposition: ManualReplyDecision["disposition"]) {
-    if (!review || !current || decision || inFlight.current || !text.trim()) return;
+    if (!review || !current || !needsReview || inFlight.current || !text.trim()) return;
     const note = notes[current.id]?.trim();
     if (disposition === "rework" && !note) return;
     const answer: ManualReplyDecision = {
@@ -127,7 +238,7 @@ export function ReplyReviewDialog(props: {
             );
           }
           const previous = snapshot.saved.find((saved) => saved.id === answer.id);
-          if (previous) {
+          if (previous && !retryable(previous)) {
             if (
               previous.text === answer.text &&
               previous.disposition === answer.disposition &&
@@ -145,10 +256,7 @@ export function ReplyReviewDialog(props: {
       if (result) {
         setReview(result);
         setRework(false);
-        setSelected(
-          result.rows.find((row) => !result.saved.some((saved) => saved.id === row.id))?.id ??
-            current.id,
-        );
+        selectRow(result, nextEditable(result) ?? current.id);
         props.onSaved();
       } else {
         setError(gt("The Tracker review connection is unavailable."));
@@ -160,30 +268,107 @@ export function ReplyReviewDialog(props: {
     setBusy(false);
   }
 
-  function status(value: unknown) {
-    if (value === "held") return gt("Held");
-    if (value === "rework") return gt("Rework requested");
-    if (value === "approved_for_manual_posting") return gt("Approved for manual posting");
-    if (value === "approved_for_crm_handoff") return gt("Approved to finish in CRM");
-    return gt("Pending");
+  async function sendMessenger() {
+    const messenger = shownPreview?.data;
+    if (!current || !messenger?.proof || inFlight.current || !text.trim()) return;
+    inFlight.current = true;
+    setBusy(true);
+    setError(undefined);
+    setPreview(undefined);
+    try {
+      const result = await withTrackerEricProxy(async (proxy) => {
+        await proxy.confirmMessenger(project, cardId, current.id, messenger, text);
+        return proxy.readManualReplyReview(project, cardId);
+      }, connection);
+      if (result) {
+        setReview(result);
+        selectRow(result, nextEditable(result) ?? current.id);
+        setRework(false);
+        onSaved();
+      } else {
+        setError(gt("The Messenger review connection is unavailable."));
+      }
+    } catch (failure) {
+      setError(errorText(failure));
+      // Re-read before any further click. This recovers a lost POST response and
+      // gives Eric a chance to inspect any changed original.
+      try {
+        const fresh = await withTrackerEricProxy(
+          (proxy) => proxy.readManualReplyReview(project, cardId),
+          connection,
+        );
+        if (fresh) {
+          setReview(fresh);
+          selectRow(fresh, current.id);
+        }
+      } catch {
+        // The saved decision will be read on reopening or refreshing.
+      }
+    }
+    inFlight.current = false;
+    setBusy(false);
+  }
+
+  function status(saved: Readonly<Record<string, unknown>> | undefined) {
+    switch (saved?.disposition) {
+      case "held":
+        return gt("Held");
+      case "rework":
+        return gt("Rework requested");
+      case "approved_for_manual_posting":
+        return gt("Approved for manual posting");
+      case "approved_for_crm_handoff":
+        return gt("Approved to finish in CRM");
+      case "crm_messenger_send":
+        switch (messengerStatus(saved)) {
+          case "sent":
+            return gt("Sent in Messenger");
+          case "failed":
+          case "refused":
+          case "not_found":
+            return gt("Messenger reply not sent");
+          case "uncertain":
+            return gt("Messenger delivery uncertain");
+          case "conflict":
+            return gt("Messenger receipt conflict");
+          default:
+            return gt("Checking Messenger delivery…");
+        }
+      default:
+        return gt("Pending");
+    }
   }
 
   return (
     <section className="min-w-0 space-y-2 rounded-md border p-3">
       <p className="text-sm font-medium">{title}</p>
+      {Boolean(props.decision.messengerReviewAttention) && (
+        <p className="text-sm">
+          <T>Check Messenger delivery</T>
+        </p>
+      )}
       <Dialog
         onOpenChange={(open) => {
           props.onOpenChange(open);
-          if (open) void load();
+          setOpen(open);
+          if (open) {
+            setReceiptError(false);
+            void load();
+          }
         }}
       >
         <DialogTrigger render={<Button size="sm" disabled={props.disabled} />}>
-          {gt("Review ({count})", { count })}
+          {count ? gt("Review ({count})", { count }) : gt("View saved review")}
         </DialogTrigger>
         <DialogPopup className="max-w-2xl">
           <DialogTitle>{review?.source || gt("Reply review")}</DialogTitle>
           <DialogPanel>
             {error && <p role="alert">{error}</p>}
+            {hasPendingSend && receiptError && (
+              <p role="status">
+                <T>Tracker could not check the Messenger receipt. It will keep checking.</T>
+              </p>
+            )}
             {busy && !review && (
               <p role="status">
                 <T>Loading replies…</T>
@@ -198,7 +383,7 @@ export function ReplyReviewDialog(props: {
               <Tabs.Root
                 value={selected}
                 onValueChange={(id) => {
-                  setSelected(String(id));
+                  selectRow(review, String(id));
                   setRework(false);
                 }}
               >
@@ -212,7 +397,7 @@ export function ReplyReviewDialog(props: {
                           key={row.id}
                           value={row.id}
                           disabled={busy}
-                          aria-label={`${row.recipient} · ${status(saved?.disposition)}`}
+                          aria-label={`${row.recipient} · ${status(saved)}`}
                         >
                           <span
                             aria-hidden
@@ -249,14 +434,49 @@ export function ReplyReviewDialog(props: {
                       {current.excerpt}
                     </blockquote>
                     <a
-                      href={current.sourceUrl}
+                      href={direct && crmUrl ? crmUrl : current.sourceUrl}
                       target="_blank"
                       rel="noreferrer"
                       className="text-sm underline"
                     >
-                      <T>Open original post</T>
+                      {direct ? <T>Open Messenger conversation</T> : <T>Open original post</T>}
                     </a>
                   </div>
+                  {direct && shownPreview?.data?.newest.date && (
+                    <div className="space-y-2">
+                      <h3 className="font-medium">
+                        <T>Latest in Messenger</T>
+                      </h3>
+                      <p className="text-sm">
+                        {shownPreview.data.newest.direction === "out" ? (
+                          <T>Heartwood Craft</T>
+                        ) : (
+                          shownPreview.data.name || current.recipient
+                        )}
+                        {" · "}
+                        {formatMonthDayTime(shownPreview.data.newest.date)}
+                      </p>
+                      <blockquote className="whitespace-pre-wrap wrap-break-word rounded-md border p-3 text-sm">
+                        {shownPreview.data.newest.text || (
+                          <T>Message has no text. Open Messenger to see it.</T>
+                        )}
+                      </blockquote>
+                    </div>
+                  )}
+                  {shownPreview && !shownPreview.data && !shownPreview.error && (
+                    <p role="status">
+                      <T>Checking Messenger conversation…</T>
+                    </p>
+                  )}
+                  {shownPreview?.data?.message && <p role="status">{shownPreview.data.message}</p>}
+                  {direct && needsReview && (!shownPreview || shownPreview.error) && (
+                    <div>
+                      {shownPreview?.error && <p role="alert">{shownPreview.error}</p>}
+                      <Button variant="outline" onClick={() => void load()}>
+                        <T>Refresh reply review</T>
+                      </Button>
+                    </div>
+                  )}
                   <label className="block space-y-1 text-sm">
                     <T>Reply draft</T>
                     {edited && (
@@ -268,13 +488,26 @@ export function ReplyReviewDialog(props: {
                       maxLength={2000}
                       rows={6}
                       value={text}
-                      readOnly={busy || Boolean(decision)}
+                      readOnly={busy || !needsReview}
                       onChange={(event) => setTexts({ ...texts, [selected]: event.target.value })}
                     />
                   </label>
-                  {decision ? (
+                  {decision && (
                     <div className="space-y-1">
-                      <p role="status">{status(decision.disposition)}</p>
+                      <p role="status">{status(decision)}</p>
+                      {hubText(hubRecord(decision.crmSend).message) && (
+                        <p>{hubText(hubRecord(decision.crmSend).message)}</p>
+                      )}
+                      {crmUrl && ["uncertain", "conflict"].includes(messengerStatus(decision)) && (
+                        <a
+                          href={crmUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-sm underline"
+                        >
+                          <T>Check delivery in CRM</T>
+                        </a>
+                      )}
                       {crmUrl && decision.disposition === "approved_for_crm_handoff" && (
                         <Button
                           onClick={() => {
@@ -288,18 +521,34 @@ export function ReplyReviewDialog(props: {
                         </Button>
                       )}
                     </div>
-                  ) : (
+                  )}
+                  {needsReview && (
                     <div className="space-y-3">
                       <div className="flex flex-wrap gap-2">
                         <Button
-                          disabled={busy || props.disabled || !text.trim()}
+                          disabled={
+                            busy ||
+                            props.disabled ||
+                            !text.trim() ||
+                            (direct && !shownPreview?.data?.proof)
+                          }
                           onClick={() =>
-                            void save(
-                              crmUrl ? "approved_for_crm_handoff" : "approved_for_manual_posting",
-                            )
+                            direct
+                              ? void sendMessenger()
+                              : void save(
+                                  crmUrl
+                                    ? "approved_for_crm_handoff"
+                                    : "approved_for_manual_posting",
+                                )
                           }
                         >
-                          {crmUrl ? (
+                          {direct ? (
+                            edited ? (
+                              <T>Save &amp; Send</T>
+                            ) : (
+                              <T>Send as is</T>
+                            )
+                          ) : crmUrl ? (
                             edited ? (
                               <T>Approve Edited Reply for CRM</T>
                             ) : (
@@ -352,7 +601,9 @@ export function ReplyReviewDialog(props: {
                       )}
                     </div>
                   )}
-                  {pending?.length === 0 && (
+                  {review.rows.every((row) =>
+                    review.saved.some((saved) => saved.id === row.id),
+                  ) && (
                     <a
                       className="text-sm underline"
                       href={`${TRACKER_PUBLIC_URL}/p/${encodeURIComponent(project)}/decisions?card=${encodeURIComponent(cardId)}`}

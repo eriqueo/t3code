@@ -312,6 +312,40 @@ function projectPath(workId: string) {
   return `/v1/projects/${encodeURIComponent(workId)}`;
 }
 
+function messengerPath(workId: string, cardId: string, rowId: string) {
+  return `${projectPath(workId)}/cards/${encodeURIComponent(cardId)}/messenger/${encodeURIComponent(rowId)}`;
+}
+
+function readReplyRow(value: unknown) {
+  const row = hubRecord(value);
+  const source = URL.parse(hubText(row.sourceUrl));
+  if (!source || source.protocol !== "https:" || source.username || source.password) {
+    throw new Error("Tracker returned an invalid source link.");
+  }
+  return {
+    id: hubText(row.id),
+    recipient: hubText(row.recipient),
+    excerpt: hubText(row.excerpt),
+    draft: hubText(row.draft),
+    sourceUrl: source.href,
+    crmMessengerLeadId: hubText(row.crmMessengerLeadId),
+    crmMessengerPsid: hubText(row.crmMessengerPsid),
+    crmMessengerSend: row.crmMessengerSend === true,
+    postedAt: hubText(row.postedAt),
+    capturedAt: hubText(row.capturedAt),
+  };
+}
+
+export interface MessengerPreview {
+  readonly row?: ReturnType<typeof readReplyRow>;
+  readonly target: Readonly<Record<string, unknown>>;
+  readonly proof: string;
+  readonly previousRequestId: string | null;
+  readonly name: string;
+  readonly message: string;
+  readonly newest: { readonly text: string; readonly date: string; readonly direction: string };
+}
+
 export interface ManualReplyDecision {
   readonly id: string;
   readonly disposition:
@@ -375,23 +409,7 @@ function makeTrackerEricProxy(connection?: ProxyConnection) {
         .map(hubRecord)
         .find((row) => row.id === cardId);
       const review = hubRecord(stored?.replyReview);
-      const rows = hubList(review.rows).map((value) => {
-        const row = hubRecord(value);
-        const source = URL.parse(hubText(row.sourceUrl));
-        if (!source || source.protocol !== "https:" || source.username || source.password) {
-          throw new Error("Tracker returned an invalid source link.");
-        }
-        return {
-          id: hubText(row.id),
-          recipient: hubText(row.recipient),
-          excerpt: hubText(row.excerpt),
-          draft: hubText(row.draft),
-          sourceUrl: source.href,
-          crmMessengerLeadId: hubText(row.crmMessengerLeadId),
-          postedAt: hubText(row.postedAt),
-          capturedAt: hubText(row.capturedAt),
-        };
-      });
+      const rows = hubList(review.rows).map(readReplyRow);
       if (!revision || rows.length === 0 || rows.some((row) => !row.id)) {
         throw new Error("Tracker did not return a reply review.");
       }
@@ -399,6 +417,50 @@ function makeTrackerEricProxy(connection?: ProxyConnection) {
         hubRecord(hubRecord(hubRecord(project.decisions).cards)[cardId]).replyDecisions,
       ).map(hubRecord);
       return { revision, rows, source: hubText(review.source), saved };
+    },
+
+    async readMessengerPreview(
+      workId: string,
+      cardId: string,
+      rowId: string,
+    ): Promise<MessengerPreview> {
+      const preview = await send(messengerPath(workId, cardId, rowId), undefined, false);
+      const newest = hubRecord(preview.newestMessage);
+      return {
+        ...(preview.row ? { row: readReplyRow(preview.row) } : {}),
+        target: hubRecord(preview.target),
+        proof: hubText(preview.proof),
+        previousRequestId: hubText(preview.previousRequestId) || null,
+        name: hubText(preview.name),
+        message: hubText(preview.message),
+        newest: {
+          text: hubText(newest.text),
+          date: hubText(newest.sent_at),
+          direction: hubText(newest.direction),
+        },
+      };
+    },
+
+    async confirmMessenger(
+      workId: string,
+      cardId: string,
+      rowId: string,
+      preview: MessengerPreview,
+      text: string,
+    ) {
+      const response = await send(
+        messengerPath(workId, cardId, rowId),
+        {
+          schemaVersion: 1,
+          target: preview.target,
+          proof: preview.proof,
+          previousRequestId: preview.previousRequestId,
+          text,
+        },
+        false,
+      );
+      if (!hubText(response.requestId))
+        throw new Error("Tracker did not confirm the Messenger send.");
     },
 
     async saveManualReplyReview(

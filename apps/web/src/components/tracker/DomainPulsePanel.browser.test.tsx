@@ -2442,3 +2442,134 @@ it("counts pending permissionGrants in the Pulse waiting badge even when waiting
     "1 waiting",
   );
 });
+
+it("sends the exact edited Messenger reply with the reviewed conversation and a saved receipt", async () => {
+  const pulse = samplePulse();
+  state.pulse = {
+    ...pulse,
+    digest: {
+      ...pulse.digest,
+      decisions: [
+        {
+          ...pulse.digest.decisions[0]!,
+          kind: "hub",
+          options: [],
+          cardId: "M1",
+          title: "Review Messenger reply",
+          replyReview: 1,
+        },
+      ],
+    },
+  };
+  state.protocol = "https:";
+  const originalFetch = globalThis.fetch;
+  const target = {
+    pageId: "900000000000001",
+    psid: "900000000001001",
+    sourceVersion: "mv1:fixture",
+  };
+  const edited = "  Edited reply exactly.\nResponding to the question.  ";
+  const posts: Array<unknown> = [];
+  let sent = false;
+  let changedBeforePreview = true;
+  const row = {
+    id: "reply",
+    recipient: "Fixture recipient",
+    excerpt: "The earlier original.",
+    draft: "Proposed response",
+    sourceUrl: "https://example.test/conversation",
+    crmMessengerLeadId: "00000000-0000-4000-8000-000000001001",
+    crmMessengerSend: true,
+  };
+  vi.stubGlobal("fetch", async (input: string | Request | URL, init?: RequestInit) => {
+    if (typeof input !== "string" || !input.startsWith("/api/tracker-eric/"))
+      return originalFetch(input, init);
+    if (input.endsWith("/messenger/reply")) {
+      if (init?.method === "POST") {
+        posts.push(JSON.parse(String(init.body)));
+        return Response.json({ requestId: "messenger-fixture-id" });
+      }
+      return Response.json({
+        row: changedBeforePreview ? { ...row, draft: "Changed while opening." } : row,
+        target,
+        proof: "fixture-proof",
+        previousRequestId: null,
+        name: "Fixture recipient",
+        newestMessage: {
+          sent_at: "2026-10-05T17:55:00+00:00",
+          text: "Latest question in CRM.",
+          direction: "in",
+        },
+      });
+    }
+    return Response.json({
+      revision: "revision-messenger",
+      cards: [{ id: "M1", status: "open" }],
+      decisions: {
+        cards: {
+          M1: {
+            replyDecisions: posts.length
+              ? [
+                  {
+                    id: "reply",
+                    disposition: "crm_messenger_send",
+                    text: edited,
+                    crmSend: {
+                      requestId: "messenger-fixture-id",
+                      status: sent ? "sent" : "checking",
+                    },
+                  },
+                ]
+              : [],
+          },
+        },
+      },
+      record: {
+        cards: [
+          {
+            id: "M1",
+            replyReview: {
+              source: "Messenger",
+              rows: [row],
+            },
+          },
+        ],
+      },
+    });
+  });
+  onTestFinished(() => {
+    state.protocol = "http:";
+    vi.unstubAllGlobals();
+  });
+  await using screen = await render(
+    <DomainPulsePanel
+      environmentId={environmentId}
+      threadId="t-orch"
+      domainId="infra"
+      domainLabel="Infra"
+      domainColour={null}
+      onSendToConversation={undefined}
+    />,
+  );
+  await screen.getByRole("button", { name: "Review (1)" }).click();
+  const dialog = page.getByRole("dialog", { name: "Messenger" });
+  await expect
+    .element(dialog.getByText("The draft changed. Refresh the review and read it again."))
+    .toBeVisible();
+  await expect.element(dialog.getByRole("button", { name: "Send as is" })).toBeDisabled();
+  expect(posts).toHaveLength(0);
+  changedBeforePreview = false;
+  await dialog.getByRole("button", { name: "Refresh reply review" }).click();
+  await expect.element(dialog.getByText("Latest question in CRM.")).toBeVisible();
+  await expect.element(dialog.getByRole("button", { name: "Send as is" })).toBeEnabled();
+  await dialog.getByRole("textbox").fill(edited);
+  await dialog.getByRole("button", { name: "Save & Send" }).click();
+  await expect.element(dialog.getByText("Checking Messenger delivery…")).toBeVisible();
+  expect(posts).toEqual([
+    { schemaVersion: 1, target, proof: "fixture-proof", previousRequestId: null, text: edited },
+  ]);
+  sent = true;
+  await expect.element(dialog.getByText("Sent in Messenger")).toBeVisible();
+  await expect.element(dialog.getByRole("textbox")).toHaveValue(edited);
+  expect(posts).toHaveLength(1);
+});

@@ -2343,7 +2343,7 @@ export function DomainPulsePanel(props: {
                   <ol className="flex min-w-0 flex-col gap-3">
                     {visibleDecisions.map((decision) => (
                       <li key={decision.key} className="list-none border-l-2 border-info">
-                        {decision.replyReview ? (
+                        {decision.replyReview !== undefined && decision.replyReview !== null ? (
                           <ReplyReviewDialog
                             environmentId={props.environmentId}
                             decision={decision}
