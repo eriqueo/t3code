@@ -1083,8 +1083,9 @@ export const layer = Layer.effect(
         const prompt = webhook?.prompt ?? active.prompt;
         const threadMode = scheduledTaskThreadMode(active);
 
-        // A bound thread can move to another project (No project to a project) while
-        // this fires. Follow it; one move needs at most two retries. Same ids replay safely.
+        // A bound thread can move to another project while this fires; follow it (at most
+        // two retries; same ids replay safely). An archived bound thread is restored first,
+        // as Tracker's wakes do: its relay archives idle background threads (infra-284).
         const sendBound = (
           threadId: ThreadId,
           projectId: ProjectId,
@@ -1117,6 +1118,20 @@ export const layer = Layer.effect(
                             : sendBound(threadId, shell.projectId, retries - 1),
                         ),
                       ),
+                ThreadManagementThreadArchivedError: (error) =>
+                  retries === 0
+                    ? Effect.fail(error)
+                    : threadManagement
+                        .dispatch({
+                          type: "thread.unarchive",
+                          commandId: CommandId.make(`${commandId}:unarchive:${retries}`),
+                          threadId,
+                        })
+                        .pipe(
+                          // Another writer may have restored it first; the retried send decides.
+                          Effect.ignore,
+                          Effect.andThen(sendBound(threadId, projectId, retries - 1)),
+                        ),
               }),
             );
 

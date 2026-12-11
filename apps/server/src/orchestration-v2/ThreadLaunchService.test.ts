@@ -534,7 +534,7 @@ it.effect(
 );
 
 it.effect.each([false, true])(
-  "dispatches a bound one-shot exactly once or records its refusal (archived: %s)",
+  "dispatches a bound one-shot exactly once, restoring a thread archived while it waited (archived: %s)",
   (archived) => {
     const harness = makeHarness();
     const layerScheduledTasks = ScheduledTasks.layer.pipe(
@@ -587,19 +587,17 @@ it.effect.each([false, true])(
       yield* TestClock.adjust("15 seconds");
       const [recorded] = (yield* tasks.list()).tasks;
       assert.equal(recorded?.lastRunAt, runAt);
-      assert.equal(recorded?.lastRunStatus, archived ? "failed" : "succeeded");
-      assert.equal(
-        recorded?.lastRunError,
-        archived ? `Thread ${threadId} is archived and cannot receive messages.` : null,
-      );
+      // infra-284: Tracker archives idle background threads; the one-shot still runs there.
+      assert.equal(recorded?.lastRunStatus, "succeeded");
+      assert.isNull(recorded?.lastRunError);
       assert.equal(recorded?.runCount, 1);
       assert.isNull(recorded?.nextRunAt);
       const projection = yield* threads.getThreadProjection(threadId);
-      assert.equal(projection.thread.archivedAt !== null, archived);
-      assert.lengthOf(projection.runs, archived ? 0 : 1);
+      assert.isNull(projection.thread.archivedAt);
+      assert.lengthOf(projection.runs, 1);
       assert.deepEqual(
         projection.messages.map((message) => message.scheduledTaskId),
-        archived ? [] : [task.id],
+        [task.id],
       );
     }).pipe(Effect.provide(Layer.mergeAll(harness.layer, layerScheduledTasks)));
     return Effect.andThen(TestClock.setTime(Date.parse("2026-12-10T16:54:55.000Z")), verify);
