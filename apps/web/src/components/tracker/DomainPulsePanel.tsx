@@ -1138,27 +1138,42 @@ function DomainTicketList(props: {
             )}
           >
             {(() => {
-              const parsed = Date.parse(props.sweepOutcome.at);
+              const outcome = props.sweepOutcome;
+              const parsed = Date.parse(outcome.at);
               const when = Number.isNaN(parsed)
-                ? props.sweepOutcome.at
+                ? outcome.at
                 : new Date(parsed).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-              const reason = props.sweepOutcome.reason?.trim() ?? "";
-              if (props.sweepOutcome.status === "completed") {
-                return reason !== ""
-                  ? gt("Last sweep completed {when} · {reason}", { when, reason })
-                  : openTriageCount > 0
+              const reason = outcome.reason?.trim() ?? "";
+              // What the sweep left behind, from the hub's tally when it sends one.
+              const stillOpen = outcome.open ?? openTriageCount;
+              const tally =
+                outcome.assigned !== undefined
+                  ? gt(
+                      "{assigned} assigned · {open, plural, one {# still open} other {# still open}}",
+                      { assigned: outcome.assigned, open: stillOpen },
+                    )
+                  : stillOpen > 0
                     ? gt(
-                        "Last sweep completed {when} · {count, plural, one {# ticket still open} other {# tickets still open}}",
-                        { when, count: openTriageCount },
+                        "{count, plural, one {# ticket still open} other {# tickets still open}}",
+                        { count: stillOpen },
                       )
-                    : gt("Last sweep completed {when}", { when });
+                    : null;
+              if (outcome.status === "completed") {
+                return [gt("Last sweep completed {when}", { when }), tally, reason || null]
+                  .filter((part): part is string => part !== null)
+                  .join(" · ");
               }
-              if (props.sweepOutcome.status === "failed") {
+              if (outcome.status === "failed") {
                 return reason !== ""
                   ? gt("Last sweep failed {when} · {reason}", { when, reason })
                   : gt("Last sweep failed {when}", { when });
               }
-              return gt("Sweep wake delivered {when} · waiting for completion", { when });
+              return [
+                gt("Sweep wake delivered {when} · waiting for completion", { when }),
+                outcome.assigned !== undefined ? tally : null,
+              ]
+                .filter((part): part is string => part !== null)
+                .join(" · ");
             })()}
           </p>
         ) : null}

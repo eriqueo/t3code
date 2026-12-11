@@ -1758,6 +1758,78 @@ describe("TrackerHub", () => {
     assert.strictEqual(pulse.ticketCounts?.urgent, 1);
   });
 
+  it("keeps a finished sweep's start, tally and hold reason, dropping malformed tallies (infra-371)", () => {
+    const base = {
+      domain: "infra",
+      decisionSurface: "t3",
+      orchestrator: "infra-orchestrator",
+      target: null,
+      hash: "h-1",
+      held: [],
+      digest: {
+        groupKey: "domain-pulse:infra",
+        title: "Infra pulse",
+        decisions: [],
+        waits: [],
+        acknowledgedWaits: [],
+        activeProjects: [],
+        moved: [],
+        watching: [],
+      },
+      cursor: null,
+    };
+    const pulse = TrackerHub.domainPulseFromHub(
+      {
+        ...base,
+        sweepOutcome: {
+          status: "completed",
+          at: "2026-12-11T08:54:31-07:00",
+          startedAt: "2026-12-11T08:54:31-07:00",
+          assigned: 3,
+          open: 30,
+          reason: " Held 30: Codex at weekly quota until Dec 16 ",
+        },
+      },
+      context,
+    );
+    assert.ok(pulse !== null);
+    assert.deepStrictEqual(pulse.sweepOutcome, {
+      status: "completed",
+      at: "2026-12-11T08:54:31-07:00",
+      startedAt: "2026-12-11T08:54:31-07:00",
+      assigned: 3,
+      open: 30,
+      reason: "Held 30: Codex at weekly quota until Dec 16",
+    });
+
+    const malformed = TrackerHub.domainPulseFromHub(
+      {
+        ...base,
+        sweepOutcome: {
+          status: "delivered",
+          at: "2026-12-11T08:54:31-07:00",
+          assigned: -1,
+          open: "30",
+        },
+      },
+      context,
+    );
+    assert.deepStrictEqual(malformed?.sweepOutcome, {
+      status: "delivered",
+      at: "2026-12-11T08:54:31-07:00",
+    });
+
+    const running = TrackerHub.domainPulseFromHub(
+      {
+        ...base,
+        sweepActive: true,
+        sweepOutcome: { status: "completed", at: "2026-12-11T08:54:31-07:00" },
+      },
+      context,
+    );
+    assert.strictEqual(running?.sweepOutcome, undefined);
+  });
+
   it("parses holds and ticket activity, dropping malformed entries", () => {
     const base = {
       domain: "datax",

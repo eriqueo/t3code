@@ -6,6 +6,7 @@ import {
   type TrackerAnswerDomainCardInput,
   type TrackerCardSeen,
   type TrackerDomainPulse,
+  type TrackerDomainPulseSweepOutcome,
   type TrackerDoneDecidingInput,
   type TrackerAgentStart,
   type TrackerCreatedSubdomain,
@@ -857,6 +858,31 @@ const holdsFromHub = (value: unknown): TrackerDomainHolds | null => {
 };
 
 /** The hub's live domain pulse read (`GET /api/v1/domains/{domain}/pulse`), or `null` if malformed. */
+/** The hub's last-sweep outcome, kept only when its status and time are present. */
+function sweepOutcomeOf(value: unknown): { sweepOutcome?: TrackerDomainPulseSweepOutcome } {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+  const raw = value as Record<string, unknown>;
+  const status = raw.status;
+  if (status !== "completed" && status !== "failed" && status !== "delivered") return {};
+  if (typeof raw.at !== "string" || raw.at.trim() === "") return {};
+  const reason = typeof raw.reason === "string" ? raw.reason.trim() : "";
+  const startedAt = typeof raw.startedAt === "string" ? raw.startedAt.trim() : "";
+  const tally = (n: unknown) =>
+    typeof n === "number" && Number.isInteger(n) && n >= 0 ? n : undefined;
+  const assigned = tally(raw.assigned);
+  const open = tally(raw.open);
+  return {
+    sweepOutcome: {
+      status,
+      at: raw.at,
+      ...(reason !== "" ? { reason } : {}),
+      ...(startedAt !== "" ? { startedAt } : {}),
+      ...(assigned !== undefined ? { assigned } : {}),
+      ...(open !== undefined ? { open } : {}),
+    },
+  };
+}
+
 export const domainPulseFromHub = (
   value: unknown,
   context: HubReadContext,
@@ -945,31 +971,7 @@ export const domainPulseFromHub = (
     ...(raw.sweepActive === true && (raw.sweepState === "queued" || raw.sweepState === "running")
       ? { sweepState: raw.sweepState as "queued" | "running" }
       : {}),
-    ...(raw.sweepActive !== true &&
-    typeof raw.sweepOutcome === "object" &&
-    raw.sweepOutcome !== null &&
-    !Array.isArray(raw.sweepOutcome) &&
-    ((raw.sweepOutcome as Record<string, unknown>).status === "completed" ||
-      (raw.sweepOutcome as Record<string, unknown>).status === "failed" ||
-      (raw.sweepOutcome as Record<string, unknown>).status === "delivered") &&
-    typeof (raw.sweepOutcome as Record<string, unknown>).at === "string" &&
-    ((raw.sweepOutcome as Record<string, unknown>).at as string).trim() !== ""
-      ? {
-          sweepOutcome: {
-            status: (raw.sweepOutcome as Record<string, unknown>).status as
-              | "completed"
-              | "failed"
-              | "delivered",
-            at: (raw.sweepOutcome as Record<string, unknown>).at as string,
-            ...(typeof (raw.sweepOutcome as Record<string, unknown>).reason === "string" &&
-            ((raw.sweepOutcome as Record<string, unknown>).reason as string).trim() !== ""
-              ? {
-                  reason: ((raw.sweepOutcome as Record<string, unknown>).reason as string).trim(),
-                }
-              : {}),
-          },
-        }
-      : {}),
+    ...(raw.sweepActive !== true ? sweepOutcomeOf(raw.sweepOutcome) : {}),
     ...(holds === null ? {} : { holds }),
     ...(permissionGrants === null ? {} : { permissionGrants }),
     ...(tickets === null ? {} : { tickets }),

@@ -2364,6 +2364,75 @@ it("keeps sweep completion status, time, and reason across refresh when tickets 
   expect(failed?.textContent).toContain("t3 unreachable");
 });
 
+it("shows a finished sweep's tally and hold reason instead of going blank (infra-371)", async () => {
+  await page.viewport(1360, 900);
+  const held = (n: number) => ({
+    id: `infra-${n}`,
+    title: `Held ticket ${n}`,
+    status: "open",
+    kind: "bug",
+    urgent: false,
+    activity: "unassigned" as const,
+  });
+  const basePulse = samplePulse();
+  state.pulse = {
+    ...basePulse,
+    fetchedAt: "2026-12-11T09:05:00-07:00",
+    tickets: [held(1), held(2)],
+    ticketCounts: { total: 33, open: 30, owned: 3, claimed: 0, urgent: 0 },
+    sweepOutcome: {
+      status: "completed",
+      at: "2026-12-11T08:54:31-07:00",
+      startedAt: "2026-12-11T08:54:31-07:00",
+      assigned: 3,
+      open: 30,
+      reason: "Held 30: Codex at weekly quota until Dec 16",
+    },
+  };
+  await using screen = await render(
+    <DomainPulsePanel
+      environmentId={environmentId}
+      threadId="t-orch"
+      domainId="infra"
+      domainLabel="Infra"
+      domainColour={null}
+      onSendToConversation={undefined}
+    />,
+  );
+  await screen.getByRole("tab", { name: /^Tickets/ }).click();
+  const completed = screen.container.querySelector('[data-tickets-sweep-status="completed"]');
+  expect(completed?.textContent).toContain("Last sweep completed");
+  expect(completed?.textContent).toContain("3 assigned");
+  expect(completed?.textContent).toContain("30 still open");
+  expect(completed?.textContent).toContain("Held 30: Codex at weekly quota until Dec 16");
+
+  // Without a hold reason, the tally alone still says what the sweep left.
+  state.pulse = {
+    ...state.pulse,
+    fetchedAt: "2026-12-11T09:06:00-07:00",
+    sweepOutcome: {
+      status: "completed",
+      at: "2026-12-11T08:54:31-07:00",
+      startedAt: "2026-12-11T08:54:31-07:00",
+      assigned: 3,
+      open: 30,
+    },
+  };
+  await screen.rerender(
+    <DomainPulsePanel
+      environmentId={environmentId}
+      threadId="t-orch"
+      domainId="infra"
+      domainLabel="Infra"
+      domainColour={null}
+      onSendToConversation={undefined}
+    />,
+  );
+  const tallyOnly = screen.container.querySelector('[data-tickets-sweep-status="completed"]');
+  expect(tallyOnly?.textContent).toContain("3 assigned");
+  expect(tallyOnly?.textContent).toContain("30 still open");
+});
+
 it("counts pending permissionGrants in the Pulse waiting badge even when waitingOnEric is 0 (infra-313)", async () => {
   const base = samplePulse();
   state.pulse = {

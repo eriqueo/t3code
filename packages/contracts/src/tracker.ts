@@ -731,6 +731,12 @@ export const TrackerDomainPulseSweepOutcome = Schema.Struct({
   status: Schema.Literals(["completed", "failed", "delivered"]),
   at: Schema.String,
   reason: Schema.optionalKey(Schema.String),
+  /** When the sweep's wake was delivered; absent on older hubs. */
+  startedAt: Schema.optionalKey(Schema.String),
+  /** Tickets moved from triage to an owner since the sweep started. */
+  assigned: Schema.optionalKey(Schema.Number),
+  /** Tickets still open, reopened or stalled. */
+  open: Schema.optionalKey(Schema.Number),
 });
 export type TrackerDomainPulseSweepOutcome = typeof TrackerDomainPulseSweepOutcome.Type;
 
