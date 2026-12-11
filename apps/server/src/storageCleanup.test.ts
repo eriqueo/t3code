@@ -4457,3 +4457,91 @@ it.effect("keeps saved usage data when removing a settled checkout", () =>
     }),
   ),
 );
+
+describe("idle worktree dependencies", () => {
+  const dependencyFixture = Effect.fnUntraced(function* () {
+    yield* TestClock.setTime(NOW_MS);
+    // Worktree removal rules stay off: only the default dependency pruning applies.
+    const fixture = yield* cleanupFixture(DEFAULT_SERVER_SETTINGS.storageCleanup);
+    const { fs, worktree } = fixture;
+    yield* fs.writeFileString(`${worktree}/package-lock.json`, "{}\n");
+    yield* fs.makeDirectory(`${worktree}/node_modules/left-pad`, { recursive: true });
+    yield* fs.writeFileString(`${worktree}/node_modules/left-pad/index.js`, "x".repeat(8192));
+    // A package with no lockfile beside it cannot be reinstalled as it was.
+    yield* fs.makeDirectory(`${worktree}/tools/node_modules/local`, { recursive: true });
+    // Not gitignored here, so it may be someone's work.
+    yield* fs.makeDirectory(`${worktree}/.next/cache`, { recursive: true });
+    yield* fs.writeFileString(`${worktree}/next.config.mjs`, "export default {}\n");
+    return fixture;
+  });
+
+  it.effect(
+    "removes gitignored, reinstallable dependencies once every thread has idled a day",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          const fixture = yield* dependencyFixture();
+          const { fs, worktree } = fixture;
+          const report = yield* fixture.service.runNow;
+          expect(report.entries).toHaveLength(1);
+          expect(report.entries[0]).toMatchObject({
+            kind: "worktree",
+            outcome: "removed",
+            reason: "Removed reinstallable dependencies after 30 idle days (node_modules)",
+            threadId: "thread-1",
+          });
+          expect(report.entries[0]?.bytes).toBeGreaterThanOrEqual(8192);
+          expect(yield* fs.exists(`${worktree}/node_modules`)).toBe(false);
+          expect(yield* fs.exists(`${worktree}/tools/node_modules/local`)).toBe(true);
+          expect(yield* fs.exists(`${worktree}/.next/cache`)).toBe(true);
+          expect(yield* fs.readFileString(`${worktree}/tracked.txt`)).toBe("original\n");
+          expect(yield* fs.exists(`${worktree}/package-lock.json`)).toBe(true);
+          // Nothing is left to prune, so the next sweep reports nothing.
+          expect((yield* fixture.service.runNow).entries).toHaveLength(0);
+        }),
+      ),
+  );
+
+  it.effect.each([
+    ["recent activity", { latestRunCompletedAt: at(-60 * 60 * 1_000) }],
+    ["a running turn", { status: "running", activeRunId: "run-1" }],
+    [
+      "pending background work",
+      { pendingBackgroundTasks: [{ taskId: "shell-1", kind: "command" }] },
+    ],
+  ] as const)("keeps dependencies for a thread with %s", ([, overrides]) =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const fixture = yield* dependencyFixture();
+        fixture.setThreads([
+          shell({
+            branch: "feature",
+            worktreePath: fixture.worktree,
+            ...(overrides as Partial<OrchestrationV2ThreadShell>),
+          }),
+        ]);
+        expect((yield* fixture.service.runNow).entries).toEqual([]);
+        expect(yield* fixture.fs.exists(`${fixture.worktree}/node_modules/left-pad`)).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect("keeps dependencies while a terminal is open in the worktree, or when turned off", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const fixture = yield* dependencyFixture();
+        yield* fixture.openTerminal({ cwd: `${fixture.worktree}/tools`, worktreePath: null });
+        expect((yield* fixture.service.runNow).entries).toHaveLength(0);
+        yield* fixture.setTerminals([]);
+        fixture.setSettings({
+          storageCleanup: {
+            ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+            worktreeDependenciesAfterDays: null,
+          },
+        });
+        expect((yield* fixture.service.runNow).entries).toHaveLength(0);
+        expect(yield* fixture.fs.exists(`${fixture.worktree}/node_modules/left-pad`)).toBe(true);
+      }),
+    ),
+  );
+});

@@ -63,6 +63,7 @@ import {
   awaitingProviderThreadId,
   cancelledRosterTaskWork,
   cancelledTurnItemWork,
+  unfinishedRosterTasks,
   latestStartedRun,
   mergeRestartCancelledBackgroundWork,
 } from "./RestartBackgroundNote.ts";
@@ -1283,7 +1284,7 @@ export const layerWithOptions = (
           // Either this release or the run's consumer ended it; a late completion means it finished.
           const lostItemIds = new Set(lostItems.map((item) => item.id));
           const lost = [
-            ...lostTasks.map((task) => ({
+            ...unfinishedRosterTasks(lostTasks).map((task) => ({
               providerThreadId: released.providerThreadId,
               work: cancelledRosterTaskWork(task),
             })),

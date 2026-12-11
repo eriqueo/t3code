@@ -39,6 +39,7 @@ import {
   awaitingProviderThreadId,
   cancelledRosterTaskWork,
   cancelledTurnItemWork,
+  unfinishedRosterTasks,
   mergeRestartCancelledBackgroundWork,
   latestStartedRun,
   neverStarted,
@@ -929,7 +930,7 @@ export const make = Effect.gen(function* () {
           continue;
         }
         if (providerThread.ownerNodeId === null) {
-          for (const task of providerThread.pendingBackgroundTasks ?? []) {
+          for (const task of unfinishedRosterTasks(providerThread.pendingBackgroundTasks)) {
             // A subagent already recorded covers the shells it started.
             if (
               cancelledBackgroundNativeIds.has(task.taskId) ||

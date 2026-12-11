@@ -26,12 +26,14 @@ import {
   awaitingProviderThreadId,
   cancelledRosterTaskWork,
   cancelledTurnItemWork,
+  unfinishedRosterTasks,
   continuationFailedBeforePrompt,
   isAwaitedWork,
   isRestartContinuationSource,
   cancelledBeforeStart,
   isRestartNoteSource,
   neverStarted,
+  interruptedForegroundCommandsNote,
   restartCancelledBackgroundWorkNote,
   restartContinuationNote,
 } from "./RestartBackgroundNote.ts";
@@ -160,7 +162,7 @@ function hasOpenAwaitedWork(
   return (
     openItem ||
     (providerThread.ownerNodeId === null &&
-      (providerThread.pendingBackgroundTasks ?? []).some((task) =>
+      unfinishedRosterTasks(providerThread.pendingBackgroundTasks).some((task) =>
         isAwaitedWork(cancelledRosterTaskWork(task)),
       ))
   );
@@ -326,12 +328,25 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       note.work.length === 0
         ? undefined
         : restartCancelledBackgroundWorkNote(note.work, input.cause);
+    // A settled run had no turn to cut short; only a live one loses foreground commands.
+    const interruptedText = note.settled
+      ? undefined
+      : interruptedForegroundCommandsNote(
+          (yield* threads.getThreadRecords(input.threadId, ["turnItems"], {
+            turnItemTypes: ["command_execution"],
+            turnItemRunIds: [source.id],
+            turnItemStatuses: ["cancelled"],
+          })).turnItems.filter((item) => item.runId === source.id),
+          note.work,
+        );
+    const continuePrompt =
+      interruptedText === undefined ? CONTINUE_PROMPT : `${interruptedText}\n\n${CONTINUE_PROMPT}`;
     const text =
       noteText === undefined
-        ? CONTINUE_PROMPT
+        ? continuePrompt
         : note.settled
           ? noteText
-          : `${noteText}\n\n${CONTINUE_PROMPT}`;
+          : `${noteText}\n\n${continuePrompt}`;
     yield* threads
       .dispatch({
         type: "message.dispatch",

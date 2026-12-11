@@ -436,6 +436,7 @@ function CleanupSection() {
     return (
       settings.storageCleanup.browserArtifactsAfterDays !== null ||
       settings.storageCleanup.logsAfterDays !== null ||
+      settings.storageCleanup.worktreeDependenciesAfterDays !== null ||
       enabled(resolveWorktreeCleanup(settings, null)) ||
       Object.values(settings.projectSettingsOverrides).some(
         (override) =>
@@ -891,6 +892,18 @@ export function StorageCleanupSections() {
     targets.some(
       (target) => target.settings.storageCleanup.logsAfterDays !== settings.logsAfterDays,
     );
+  const dependenciesMixed =
+    targets.length > 1 &&
+    targets.some(
+      (target) =>
+        target.settings.storageCleanup.worktreeDependenciesAfterDays !==
+        settings.worktreeDependenciesAfterDays,
+    );
+  const settledDependenciesStatus = useDebouncedValue(`${targetIdsKey}:${dependenciesMixed}`, 300);
+  const dependenciesStatus =
+    targets.length > 1 && settledDependenciesStatus === `${targetIdsKey}:true`
+      ? gt("Mixed across selected machines")
+      : undefined;
   const settledArtifactsStatus = useDebouncedValue(`${targetIdsKey}:${artifactsMixed}`, 300);
   const settledLogsStatus = useDebouncedValue(`${targetIdsKey}:${logsMixed}`, 300);
   const artifactsStatus =
@@ -961,6 +974,26 @@ export function StorageCleanupSections() {
                 label={gt("Delete old rotated logs")}
                 value={settings.logsAfterDays}
                 onChange={(logsAfterDays, onFailed) => update({ logsAfterDays }, { onFailed })}
+              />
+            }
+          />
+        </AnimatedHeight>
+        <AnimatedHeight>
+          <SettingsRow
+            title={gt("Delete idle worktree dependencies")}
+            status={dependenciesStatus}
+            managedPaths={["storageCleanup.worktreeDependenciesAfterDays"]}
+            description={gt(
+              "Delete gitignored node_modules and .next folders from a worktree after its threads sit idle this many days. The code and branch are kept; reinstall to resume.",
+            )}
+            serverScoped
+            control={
+              <RetentionControl
+                label={gt("Delete idle worktree dependencies")}
+                value={settings.worktreeDependenciesAfterDays}
+                onChange={(worktreeDependenciesAfterDays, onFailed) =>
+                  update({ worktreeDependenciesAfterDays }, { onFailed })
+                }
               />
             }
           />

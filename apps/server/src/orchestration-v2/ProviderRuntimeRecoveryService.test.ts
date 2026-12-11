@@ -360,6 +360,99 @@ it.effect(
   },
 );
 
+it.effect(
+  "leaves a finished shell still owed its wake out of the restart note, but reports unfinished work",
+  () => {
+    const threadId = ThreadId.make("thread_owed_wake_note");
+    const runId = RunId.make("run_owed_wake_note");
+    const providerThreadId = ProviderThreadId.make("provider_thread_owed_wake_note");
+    const claude = ProviderInstanceId.make("claude");
+    let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
+      null;
+    const projection = {
+      thread: { id: threadId },
+      runtimeRequests: [],
+      providerSessions: [],
+      providerThreads: [
+        {
+          id: providerThreadId,
+          ownerNodeId: null,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          providerInstanceId: claude,
+          status: "idle",
+          pendingBackgroundTasks: [
+            // Claude reported this shell done (exit 0); the restart came before its wake.
+            { taskId: "bh4peix1n", kind: "command", description: "Run checks", ended: true },
+            { taskId: "bwatch01", kind: "monitor", description: "Watch the deploy" },
+          ],
+        },
+      ],
+      providerTurns: [],
+      runs: [
+        {
+          id: runId,
+          ordinal: 1,
+          status: "completed",
+          providerInstanceId: claude,
+          providerThreadId,
+        },
+      ],
+      attempts: [],
+      nodes: [],
+      subagents: [],
+      messages: [],
+      turnItems: [],
+    } as unknown as OrchestrationV2ThreadProjection;
+    const layer = ProviderRuntimeRecovery.layer.pipe(
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getRecoveryThreadIds: () => Effect.succeed([threadId]),
+            getRuntimeRecoveryProjection: () => Effect.succeed(projection),
+          }),
+          Layer.mock(EventSink.EventSinkV2)({
+            commitCommand: (input) => {
+              committedInput = input;
+              return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
+            },
+          }),
+          IdAllocator.layer,
+          Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({
+            runRecoveryOnce: Effect.succeed(false),
+          }),
+          Layer.mock(EffectOutbox.EffectOutboxV2)({
+            reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
+          }),
+        ),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService).reconcile("startup");
+      const events = committedInput?.events ?? [];
+      const recorded = events.flatMap((event) =>
+        event.type === "run.background-work-cancelled"
+          ? event.payload.restartCancelledBackgroundWork
+          : [],
+      );
+      assert.deepEqual(
+        recorded.map((work) => ({ kind: work.kind, id: work.id })),
+        [{ kind: "monitor", id: "bwatch01" }],
+      );
+      // The stale roster still clears, so nothing holds the thread open afterwards.
+      assert.isTrue(
+        events.some(
+          (event) =>
+            event.type === "provider-thread.updated" &&
+            event.payload.id === providerThreadId &&
+            (event.payload.pendingBackgroundTasks ?? []).length === 0,
+        ),
+      );
+    }).pipe(Effect.provide(layer));
+  },
+);
+
 it.effect("cancels a stale waiting run when no checkpoint capture can finish it", () => {
   const threadId = ThreadId.make("thread_stale_waiting");
   const runId = RunId.make("run_stale_waiting");

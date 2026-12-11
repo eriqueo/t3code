@@ -109,6 +109,17 @@ function statusMeta(
   }
 }
 
+const PLAN_VERIFYING_ENFORCERS = new Set(["operator-exec", "firestore-broker"]);
+
+/** These enforcers refuse a plan/ grant unless its reason matches the registered steps verbatim. */
+function isEnforcerVerifiedPlan(enforcer: string, resource: string): boolean {
+  return (
+    PLAN_VERIFYING_ENFORCERS.has(enforcer) &&
+    resource.startsWith("plan/") &&
+    resource.length > "plan/".length
+  );
+}
+
 /** Shared card for a scoped permission grant in chat and the domain Pulse sidebar. */
 export function PermissionGrantCard(props: {
   readonly environmentId: EnvironmentId;
@@ -163,9 +174,9 @@ export function PermissionGrantCard(props: {
       setLiveState({ key: grantVersionKey, grant: latest });
     } catch (err) {
       setError(err instanceof Error ? err.message : gt("Could not refresh grant state."));
-    } finally {
-      setBusyAction(null);
     }
+    // After the catch rather than in `finally`, which React Compiler cannot compile; the catch never rethrows.
+    setBusyAction(null);
   };
 
   const status: OrchestrationV2PermissionRequestStatus = liveGrant?.status ?? grant.status;
@@ -205,10 +216,9 @@ export function PermissionGrantCard(props: {
               decision,
             }),
       );
-    } finally {
-      inFlightRef.current = false;
-      setBusyAction(null);
     }
+    inFlightRef.current = false;
+    setBusyAction(null);
   };
 
   const ttlPresets = [
@@ -312,7 +322,17 @@ export function PermissionGrantCard(props: {
         </div>
       </dl>
 
-      {grant.reason.trim().length > 0 ? (
+      {grant.reason.trim().length > 0 && isEnforcerVerifiedPlan(enforcer, resource) ? (
+        <div data-grant-verified-plan className="min-w-0 border-t border-border/60 pt-2 text-xs">
+          <p className="flex items-center gap-1.5 font-medium text-muted-foreground">
+            <ShieldCheckIcon className="size-3.5 shrink-0" aria-hidden />
+            <T>
+              Plan steps (verified by <Var>{enforcer}</Var>)
+            </T>
+          </p>
+          <p className="mt-1.5 whitespace-pre-wrap wrap-anywhere text-foreground">{grant.reason}</p>
+        </div>
+      ) : grant.reason.trim().length > 0 ? (
         <details className="min-w-0 border-t border-border/60 pt-2 text-xs">
           <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground">
             <T>Agent reason (untrusted)</T>

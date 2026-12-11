@@ -89,6 +89,23 @@ export function assertClaudeBackgroundTaskWakeOutput(
     },
   ]);
 
+  // Once Claude reports it done, the task stays listed only for its owed wake, marked ended so a
+  // restart in that window does not report finished work as cancelled.
+  const endedFlags = result.domainEvents.flatMap((event) =>
+    event.type === "provider-thread.updated"
+      ? (event.payload.pendingBackgroundTasks ?? [])
+          .filter((task) => task.taskId === BACKGROUND_TASK_ID)
+          .map((task) => task.ended === true)
+      : [],
+  );
+  assert.isFalse(endedFlags[0], "the running task is not ended");
+  assert.isTrue(endedFlags.at(-1), "the owed-wake entry is ended");
+  assert.deepEqual(
+    endedFlags,
+    [...endedFlags].sort((a, b) => Number(a) - Number(b)),
+    "a task never returns to running once ended",
+  );
+
   assert.lengthOf(projection.subagents, 0);
   assert.isFalse(projection.nodes.some((node) => node.kind === "subagent"));
 }

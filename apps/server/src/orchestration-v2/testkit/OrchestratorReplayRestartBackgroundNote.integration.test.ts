@@ -133,6 +133,8 @@ const runRestart = Effect.fn("runRestart")(function* (input: {
   readonly resumedPrompts: ReadonlyArray<string>;
   readonly userMessagesAfterRestart: ReadonlyArray<string>;
   readonly continueThreadsAfterServerUpdate: boolean;
+  /** Leave a delivered shell completion on the roster, as an owed wake does when T3 stops. */
+  readonly staleEndedShell?: boolean;
 }) {
   const transcript = yield* readRestartTranscript(input.resumedPrompts);
   const workspace = yield* checkpointWorkspace(SCENARIO);
@@ -191,8 +193,37 @@ const runRestart = Effect.fn("runRestart")(function* (input: {
       // Snapshot the legacy running task before exit cleanup settles it, then
       // seed the stopped session that older runtimes could leave after a crash.
       const now = yield* DateTime.now;
+      const providerThread = projection.providerThreads[0];
+      if (input.staleEndedShell === true && providerThread === undefined) {
+        return yield* Effect.die("restart scenario has no provider thread");
+      }
       yield* eventSink.write({
         events: [
+          ...(input.staleEndedShell === true && providerThread !== undefined
+            ? [
+                {
+                  id: EventId.make("event:restart-background-note:stale-ended-shell"),
+                  type: "provider-thread.updated" as const,
+                  threadId,
+                  driver: providerThread.driver,
+                  providerInstanceId: providerThread.providerInstanceId,
+                  occurredAt: now,
+                  payload: {
+                    ...providerThread,
+                    pendingBackgroundTasks: [
+                      ...(providerThread.pendingBackgroundTasks ?? []),
+                      {
+                        taskId: "bh4peix1n",
+                        kind: "command" as const,
+                        description: "Run the 855 checks",
+                        ended: true as const,
+                      },
+                    ],
+                    updatedAt: now,
+                  },
+                },
+              ]
+            : []),
           {
             id: EventId.make("event:restart-background-note:stopped-provider-session"),
             type: "provider-session.updated",
@@ -294,6 +325,28 @@ describe("restart-cancelled background work", () => {
           Layer.merge(IdAllocator.layer, Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         ),
       ),
+  );
+
+  // The resumed prompt must match NOTE exactly: a listed shell would fail the replay.
+  it.effect("leaves a finished shell owed its wake out of the note, but reports the subagent", () =>
+    Effect.gen(function* () {
+      const projection = yield* runRestart({
+        resumedPrompts: [`${NOTE}\n\nUser message:\n${FIRST_AFTER_RESTART}`, SECOND_AFTER_RESTART],
+        userMessagesAfterRestart: [FIRST_AFTER_RESTART, SECOND_AFTER_RESTART],
+        continueThreadsAfterServerUpdate: false,
+        staleEndedShell: true,
+      });
+      assert.deepEqual(
+        (projection.runs[0]?.restartCancelledBackgroundWork ?? []).map((work) => work.kind),
+        ["subagent"],
+      );
+      assert.deepEqual(projection.providerThreads[0]?.pendingBackgroundTasks ?? [], []);
+    }).pipe(
+      provideDeterministicTestRuntime,
+      Effect.provide(
+        Layer.merge(IdAllocator.layer, Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
   );
 
   it.effect("sends a slash command verbatim and tells the next user turn instead", () =>

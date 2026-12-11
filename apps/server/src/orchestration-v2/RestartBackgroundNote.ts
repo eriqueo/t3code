@@ -112,6 +112,16 @@ function restartWorkKind(task: OrchestrationV2PendingBackgroundTask): Work["kind
   }
 }
 
+/**
+ * Roster work a lost process leaves the agent needing to hear about: what it cut short, and
+ * finished work the agent was waiting on. Other finished work was not cancelled, so it is left out.
+ */
+export function unfinishedRosterTasks(
+  tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask> | undefined,
+): ReadonlyArray<OrchestrationV2PendingBackgroundTask> {
+  return (tasks ?? []).filter((task) => task.ended !== true || task.awaited === true);
+}
+
 export function cancelledRosterTaskWork(task: OrchestrationV2PendingBackgroundTask): Work {
   if (task.parentTaskId !== undefined) {
     return {
@@ -130,10 +140,40 @@ export function cancelledRosterTaskWork(task: OrchestrationV2PendingBackgroundTa
       ) ?? "background task",
     id: task.taskId,
     ...(task.awaited === true ? { awaited: true as const } : {}),
+    ...(task.ended === true ? { ended: true as const } : {}),
   };
 }
 
 const MAX_NOTE_ENTRIES = 10;
+
+/**
+ * Foreground commands a restart killed mid-run, newest last. A release switch restarts the server
+ * and its process tree, so these end with exit 137 and no result; the agent needs each one named
+ * to retry it once instead of guessing what was cut short.
+ */
+export function interruptedForegroundCommandsNote(
+  items: ReadonlyArray<OrchestrationV2TurnItem>,
+  backgroundWork: ReadonlyArray<Work>,
+): string | undefined {
+  const background = new Set(
+    backgroundWork.flatMap((work) => (work.id === undefined ? [] : [work.id])),
+  );
+  const commands = items.flatMap((item) =>
+    item.type === "command_execution" &&
+    item.status === "cancelled" &&
+    item.monitor !== true &&
+    !background.has(item.id)
+      ? [compactLabel(item.input) ?? compactLabel(item.title) ?? "a command"]
+      : [],
+  );
+  if (commands.length === 0) return undefined;
+  const shown = commands.slice(-MAX_NOTE_ENTRIES);
+  return [
+    "The restart stopped this foreground command before it returned, so it has no result. Check whether it took effect, then run it again once if you still need it:",
+    ...shown.map((command) => `- ${command}`),
+    ...(commands.length > shown.length ? [`- and ${commands.length - shown.length} earlier`] : []),
+  ].join("\n");
+}
 
 /** Why background work stopped: a T3 server restart, or the provider process exiting under a live server. */
 export type BackgroundWorkLossCause = "server_restart" | "provider_exit";
@@ -143,12 +183,30 @@ export function restartCancelledBackgroundWorkNote(
   work: ReadonlyArray<Work>,
   cause: BackgroundWorkLossCause = "server_restart",
 ): string {
-  const omitted = work.length - MAX_NOTE_ENTRIES;
+  const event =
+    cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted";
+  const entries = (list: ReadonlyArray<Work>) => [
+    ...list.slice(0, MAX_NOTE_ENTRIES).map((entry) => `- ${entry.kind}: ${entry.label}`),
+    ...(list.length > MAX_NOTE_ENTRIES ? [`- and ${list.length - MAX_NOTE_ENTRIES} more`] : []),
+  ];
+  const cancelled = work.filter((entry) => entry.ended !== true);
+  const ended = work.filter((entry) => entry.ended === true);
   return [
-    `Note: ${cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted"}, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:`,
-    ...work.slice(0, MAX_NOTE_ENTRIES).map((entry) => `- ${entry.kind}: ${entry.label}`),
-    ...(omitted > 0 ? [`- and ${omitted} more`] : []),
-  ].join("\n");
+    cancelled.length === 0
+      ? ""
+      : [
+          `Note: ${event}, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:`,
+          ...entries(cancelled),
+        ].join("\n"),
+    ended.length === 0
+      ? ""
+      : [
+          `Note: ${event} after this background work finished but before its result reached you. It will not report back, so read its output instead of running it again:`,
+          ...entries(ended),
+        ].join("\n"),
+  ]
+    .filter((part) => part !== "")
+    .join("\n\n");
 }
 
 /**

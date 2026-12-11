@@ -39,7 +39,9 @@ export function assertClaudeBackgroundMonitorWakeOutput(
     .filter((task) => task.taskId === MONITOR_TASK_ID);
   // The first roster precedes task_started linking the Monitor call, so that entry reads command.
   assert.isAbove(rosterTasks.length, 1);
-  for (const { runId, ...task } of rosterTasks.slice(1)) {
+  // After the monitor stops, it stays listed only for its owed wake, marked ended.
+  assert.isTrue(rosterTasks.at(-1)?.ended);
+  for (const { runId, ended: _ended, ...task } of rosterTasks.slice(1)) {
     // Adapter rosters carry no run; server rewrites of the stored thread carry the projection's stamp.
     if (runId !== undefined) assert.equal(runId, monitorItem?.runId);
     assert.deepEqual(task, {

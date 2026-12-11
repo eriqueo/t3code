@@ -20,6 +20,8 @@ import {
   restartContinuationNote,
   stoppedDelegatedTasksNote,
   mergeRestartCancelledBackgroundWork,
+  restartCancelledBackgroundWorkNote,
+  unfinishedRosterTasks,
 } from "./RestartBackgroundNote.ts";
 
 const claudeThread = ProviderThreadId.make("provider-thread:claude");
@@ -328,4 +330,36 @@ it("tells the next completed turn about delegated tasks its Stop interrupted, on
   assert.deepEqual(pending([spawning, racing, run(3, claudeThread, { requestedAt: at(2) })]), []);
   // A fresh-context turn on another provider thread never carried the note.
   assert.deepEqual(pending([spawning, run(3, codexThread, { requestedAt: at(2) })]), [stopped]);
+});
+
+it("leaves finished roster work out of the cancelled list, and wakes the agent only for awaited work", () => {
+  const roster = [
+    {
+      taskId: "bh4peix1n",
+      kind: "command" as const,
+      description: "Run checks",
+      ended: true as const,
+    },
+    {
+      taskId: "bwait01",
+      kind: "command" as const,
+      description: "Build release",
+      ended: true as const,
+      awaited: true as const,
+    },
+    { taskId: "bwatch01", kind: "monitor" as const, description: "Watch the deploy" },
+  ];
+  const work = unfinishedRosterTasks(roster).map(cancelledRosterTaskWork);
+  assert.deepEqual(
+    work.map((entry) => entry.id),
+    ["bwait01", "bwatch01"],
+  );
+  assert.deepEqual(restartCancelledBackgroundWorkNote(work).split("\n"), [
+    "Note: the T3 server restarted, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:",
+    "- monitor: Watch the deploy (id bwatch01)",
+    "",
+    "Note: the T3 server restarted after this background work finished but before its result reached you. It will not report back, so read its output instead of running it again:",
+    "- shell: Build release (id bwait01)",
+  ]);
+  assert.isTrue(isAwaitedWork(work[0]!));
 });

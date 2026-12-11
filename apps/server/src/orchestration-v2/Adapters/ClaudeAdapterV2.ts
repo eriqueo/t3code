@@ -7273,7 +7273,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               !roster.has(task.taskId) &&
               (yield* isKnownOpaqueBackgroundTaskOnNativeThread(nativeThreadId, task.taskId))
             )
-              tasks.push(task);
+              // Off the live roster means Claude stopped it; only the wake is still owed.
+              tasks.push(task.ended === true ? task : { ...task, ended: true });
           }
           return tasks;
         });

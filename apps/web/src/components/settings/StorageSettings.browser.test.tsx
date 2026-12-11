@@ -106,6 +106,7 @@ function setup() {
       worktreeOnMerge: false,
       worktreeOnDelete: false,
       worktreeUnchanged: false,
+      worktreeDependenciesAfterDays: null,
       browserArtifactsAfterDays: null,
       logsAfterDays: null,
     },
@@ -157,6 +158,25 @@ it("keeps cleanup disabled when settled retention and all other rules are off", 
   expect(button.disabled).toBe(true);
   await act(async () => button.click());
   expect(state.run).not.toHaveBeenCalled();
+});
+
+it("shows and saves the idle worktree dependency retention", async () => {
+  setup();
+  state.settings = {
+    ...state.settings,
+    storageCleanup: { ...state.settings.storageCleanup, worktreeDependenciesAfterDays: 1 },
+  };
+  state.targets = state.targets.map((target) => ({ ...target, settings: state.settings }));
+  await using screen = await render(panel());
+  const dependencyRule = "Delete idle worktree dependencies";
+  await expect.element(screen.getByRole("switch", { name: dependencyRule })).toBeChecked();
+  // A rule that only deletes reinstallable folders still counts as cleanup to run.
+  expect(deleteButton(screen.container).disabled).toBe(false);
+  await userEvent.click(screen.getByLabelText(`${dependencyRule} in days`));
+  await userEvent.keyboard("{Control>}a{/Control}3{Enter}");
+  expect(state.update.mock.calls.map(([patch]) => patch.storageCleanup)).toEqual([
+    { worktreeDependenciesAfterDays: 3 },
+  ]);
 });
 
 const rule = "Delete old browser artifacts";

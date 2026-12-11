@@ -106,10 +106,30 @@ class WorktreeDirectoryReadError extends Schema.TaggedError<WorktreeDirectoryRea
 }
 
 const DAY_MS = 86_400_000;
+// Event sweeps run often; the dependency walk waits days, so once an hour is plenty.
+const DEPENDENCY_PRUNE_INTERVAL_MS = 3_600_000;
 // Give settle scripts time to open terminals that protect the worktree.
 const SETTLE_SCRIPT_GRACE_MS = 60_000;
 // Worktree creation can precede its thread row, including review-guide checkouts.
 const ORPHAN_WORKTREE_GRACE_MS = 60 * 60 * 1_000;
+
+// A lockfile or framework config beside the folder means one install or build brings it back.
+const REINSTALLABLE_FOLDERS = new Map<string, ReadonlyArray<string>>([
+  [
+    "node_modules",
+    [
+      "package-lock.json",
+      "npm-shrinkwrap.json",
+      "pnpm-lock.yaml",
+      "yarn.lock",
+      "bun.lock",
+      "bun.lockb",
+    ],
+  ],
+  [".next", ["next.config.js", "next.config.mjs", "next.config.cjs", "next.config.ts"]],
+]);
+// Task folders nest repositories a level or two down; packages sit at their roots.
+const REINSTALLABLE_FOLDER_MAX_DEPTH = 4;
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const REPORT_ENTRY_LIMIT = 200;
@@ -1209,16 +1229,9 @@ const make = Effect.gen(function* () {
       );
   });
 
-  const cleanWorktrees = Effect.fn("StorageCleanup.cleanWorktrees")(function* (
+  const managedWorktreeRoots = Effect.fn("StorageCleanup.managedWorktreeRoots")(function* (
     serverSettings: ServerSettings,
-    now: number,
-    entries: StorageCleanupReportEntry[],
-    trigger: StorageCleanupReport["trigger"],
   ) {
-    if (!anyWorktreePolicy(serverSettings, worktreeCleanupEnabled))
-      return { waiting: false, kept: [] };
-    let waiting = false;
-    const kept: string[] = [];
     const roots: Array<string> = [];
     // A git worktree's dev home is seeded from real data, so its threads and any
     // copied settings can point at the developer's real worktrees.
@@ -1238,6 +1251,20 @@ const make = Effect.gen(function* () {
       );
       if (root !== null && !isFilesystemRoot(root, path)) roots.push(root);
     }
+    return roots;
+  });
+
+  const cleanWorktrees = Effect.fn("StorageCleanup.cleanWorktrees")(function* (
+    serverSettings: ServerSettings,
+    now: number,
+    entries: StorageCleanupReportEntry[],
+    trigger: StorageCleanupReport["trigger"],
+  ) {
+    if (!anyWorktreePolicy(serverSettings, worktreeCleanupEnabled))
+      return { waiting: false, kept: [] };
+    let waiting = false;
+    const kept: string[] = [];
+    const roots = yield* managedWorktreeRoots(serverSettings);
     const scratchRoot = yield* fs
       .realPath(scratchFolderRoot(config.baseDir, path))
       .pipe(Effect.orElseSucceed(() => null));
@@ -1962,6 +1989,227 @@ const make = Effect.gen(function* () {
     return { waiting, kept };
   });
 
+  // Gitignored dependency and build folders the worktree's lockfiles and configs can rebuild.
+  const findReinstallableFolders = Effect.fnUntraced(function* (root: string) {
+    const found: string[] = [];
+    const visit = Effect.fnUntraced(function* (
+      directory: string,
+      depth: number,
+    ): Effect.fn.Return<void, WorktreeDirectoryReadError> {
+      const children = yield* Effect.tryPromise({
+        try: () => NodeFSP.readdir(directory, { withFileTypes: true }),
+        catch: (cause) => new WorktreeDirectoryReadError({ cause }),
+      });
+      const files = new Set(children.filter((child) => child.isFile()).map((child) => child.name));
+      // Dirent.isDirectory() is false for symbolic links, so shared stores are never followed.
+      for (const child of children) {
+        if (!child.isDirectory() || child.name === ".git") continue;
+        const target = path.join(directory, child.name);
+        const markers = REINSTALLABLE_FOLDERS.get(child.name);
+        if (markers !== undefined) {
+          if (!markers.some((marker) => files.has(marker))) continue;
+          const ignored = yield* git
+            .execute({
+              operation: "StorageCleanup.reinstallableIgnored",
+              cwd: directory,
+              args: ["check-ignore", "-q", "--", child.name],
+              allowNonZeroExit: true,
+            })
+            .pipe(
+              Effect.map((result) => result.exitCode === 0),
+              Effect.orElseSucceed(() => false),
+            );
+          if (ignored) found.push(target);
+          continue;
+        }
+        if (depth < REINSTALLABLE_FOLDER_MAX_DEPTH) yield* visit(target, depth + 1);
+      }
+    });
+    yield* visit(root, 1);
+    return found;
+  });
+
+  const allocatedFolderBytes = Effect.fnUntraced(function* (root: string) {
+    let bytes = 0;
+    const pending = [root];
+    while (pending.length > 0) {
+      const directory = pending.pop()!;
+      const children = yield* Effect.tryPromise({
+        try: () => NodeFSP.readdir(directory, { withFileTypes: true }),
+        catch: (cause) => new WorktreeDirectoryReadError({ cause }),
+      });
+      for (const child of children) {
+        const target = path.join(directory, child.name);
+        if (child.isDirectory()) pending.push(target);
+        const stat = yield* Effect.tryPromise({
+          try: () => NodeFSP.lstat(target),
+          catch: (cause) => new WorktreeDirectoryReadError({ cause }),
+        });
+        bytes += stat.blocks * 512 || stat.size;
+      }
+    }
+    return bytes;
+  });
+
+  const pruneCheckoutDependencies = Effect.fn("StorageCleanup.pruneCheckoutDependencies")(
+    function* (
+      serverSettings: ServerSettings,
+      now: number,
+      entries: StorageCleanupReportEntry[],
+      snapshot: Effect.Success<ReturnType<typeof readThreads>>,
+      scheduled: ReadonlySet<string>,
+      roots: ReadonlyArray<string>,
+      worktreeKey: string,
+      realPath: string,
+      group: ReadonlyArray<OrchestrationV2ThreadShell>,
+    ) {
+      const days = serverSettings.storageCleanup.worktreeDependenciesAfterDays;
+      if (days === null) return;
+      const thread = group[0]!;
+      if (!roots.some((root) => inside(root, worktreeKey))) return;
+      if (yield* containsProjectRoot([worktreeKey], snapshot.projects)) return;
+      // Any thread still working, or recently active, in this checkout may need its dependencies.
+      if (!group.every((member) => storageCleanupThreadIdle(member, now, serverSettings))) return;
+      const activityAt = Math.max(...group.map(storageCleanupActivityAt));
+      if (activityAt >= now - days * DAY_MS) return;
+      // Each run of a scheduled task would reinstall what the last one left.
+      if (group.some((member) => scheduled.has(member.id))) return;
+      const taskFolder = yield* taskFolders.find(thread.worktreePath!);
+      const guarded = pathKey(taskFolder?.root ?? worktreeKey);
+      const guardedReal = yield* fs.realPath(guarded).pipe(
+        Effect.map(pathKey),
+        Effect.orElseSucceed(() => guarded),
+      );
+      const terminalOpen = () =>
+        [...liveTerminals.values()].some((terminals) =>
+          [...terminals.values()].some(
+            (terminal) =>
+              (terminal.status === "starting" || terminal.status === "running") &&
+              [terminal.cwd, terminal.worktreePath].some(
+                (cwd) =>
+                  cwd !== null &&
+                  [guarded, guardedReal].some((root) => pathKey(cwd) === root || inside(root, cwd)),
+              ),
+          ),
+        );
+      if (terminalOpen()) return;
+      const folders = yield* findReinstallableFolders(realPath);
+      if (folders.length === 0) return;
+      // The walk takes time; a turn or terminal started since then keeps what it may be using.
+      const changedSinceCheck = Effect.fnUntraced(function* () {
+        if (terminalOpen()) return true;
+        for (const member of group) {
+          const latest = yield* projections.getThreadShell(member.id);
+          if (
+            latest === null ||
+            latest.worktreePath !== member.worktreePath ||
+            !storageCleanupThreadIdle(latest, now, serverSettings) ||
+            storageCleanupActivityAt(latest) !== storageCleanupActivityAt(member)
+          )
+            return true;
+        }
+        return false;
+      });
+      const project = snapshot.projects.find((entry) => entry.id === thread.projectId);
+      const entry: StorageCleanupReportEntry = {
+        kind: "worktree",
+        outcome: "removed",
+        reason: sentence(
+          `removed reinstallable dependencies after ${Math.floor((now - activityAt) / DAY_MS)} idle days (${[...new Set(folders.map((folder) => path.basename(folder)))].join(", ")})`,
+        ),
+        path: path.resolve(thread.worktreePath!),
+        projectPath: project?.workspaceRoot ?? null,
+        threadId: thread.id,
+        threadTitle: thread.title,
+        bytes: null,
+        files: null,
+      };
+      const sizes = yield* Effect.forEach(folders, (folder) =>
+        allocatedFolderBytes(folder).pipe(Effect.orElseSucceed(() => 0)),
+      );
+      yield* withWorkspaceLease(
+        path.resolve(thread.worktreePath!),
+        Effect.gen(function* () {
+          if (yield* changedSinceCheck()) return;
+          let bytes = 0;
+          let failure: string | null = null;
+          for (const [index, folder] of folders.entries()) {
+            const removed = yield* fs.remove(folder, { recursive: true }).pipe(
+              Effect.as(null),
+              Effect.catch((error) => Effect.succeed(cleanupFailureReason(error))),
+            );
+            if (removed === null) bytes += sizes[index]!;
+            else failure ??= removed;
+          }
+          entries.push(
+            failure === null
+              ? { ...entry, bytes }
+              : {
+                  ...entry,
+                  outcome: "failed",
+                  reason: `Could not remove reinstallable dependencies: ${failure}`,
+                  bytes: bytes > 0 ? bytes : null,
+                },
+          );
+          yield* Effect.logInfo("storage cleanup removed reinstallable dependencies", {
+            threadId: thread.id,
+            folders,
+            bytes,
+          });
+        }),
+      );
+    },
+  );
+
+  const pruneWorktreeDependencies = Effect.fn("StorageCleanup.pruneWorktreeDependencies")(
+    function* (serverSettings: ServerSettings, now: number, entries: StorageCleanupReportEntry[]) {
+      const days = serverSettings.storageCleanup.worktreeDependenciesAfterDays;
+      if (days === null) return;
+      const roots = yield* managedWorktreeRoots(serverSettings);
+      if (roots.length === 0) return;
+      const snapshot = yield* readThreads();
+      const scheduled = new Set(
+        (yield* sql<{ threadId: string }>`
+          SELECT thread_id AS "threadId" FROM scheduled_tasks
+          WHERE enabled = 1 AND thread_id IS NOT NULL
+        `.pipe(NodeSqliteClient.readOnly)).map((task) => task.threadId),
+      );
+      // Grouped by case-folded key, but walked by real path: the key may not exist on disk.
+      const groups = new Map<string, { realPath: string; group: OrchestrationV2ThreadShell[] }>();
+      for (const thread of snapshot.threads) {
+        if (thread.worktreePath === null) continue;
+        const realPath = yield* fs
+          .realPath(thread.worktreePath)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (realPath === null) continue;
+        const key = pathKey(realPath);
+        const existing = groups.get(key);
+        if (existing === undefined) groups.set(key, { realPath, group: [thread] });
+        else existing.group.push(thread);
+      }
+      for (const [worktreeKey, { realPath, group }] of groups) {
+        yield* pruneCheckoutDependencies(
+          serverSettings,
+          now,
+          entries,
+          snapshot,
+          scheduled,
+          roots,
+          worktreeKey,
+          realPath,
+          group,
+        ).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("storage cleanup could not check a worktree's dependencies", {
+              worktreePath: realPath,
+              error,
+            }),
+          ),
+        );
+      }
+    },
+  );
+
   const cleanFiles = Effect.fn("StorageCleanup.cleanFiles")(function* (
     root: string,
     days: number | null,
@@ -2118,6 +2366,7 @@ const make = Effect.gen(function* () {
   let deletedWorktreeWaits = true;
   let keptDeletedWorktrees: ReadonlyArray<string> = [];
   let deletions = 0;
+  let lastDependencyPruneAt = Number.NEGATIVE_INFINITY;
   let sweptDeletions = 0;
   const sweep = Effect.fn("StorageCleanup.sweep")(function* (
     trigger: StorageCleanupReport["trigger"],
@@ -2166,6 +2415,29 @@ const make = Effect.gen(function* () {
           });
           yield* Effect.logWarning("worktree cleanup failed", { error });
           return { waiting: true, kept: [] };
+        }),
+      ),
+    );
+    const pruneDependencies =
+      trigger === "manual" || now - lastDependencyPruneAt >= DEPENDENCY_PRUNE_INTERVAL_MS;
+    if (pruneDependencies) lastDependencyPruneAt = now;
+    yield* (
+      pruneDependencies ? pruneWorktreeDependencies(serverSettings, now, entries) : Effect.void
+    ).pipe(
+      Effect.catch((error) =>
+        Effect.gen(function* () {
+          entries.push({
+            kind: "worktree",
+            outcome: "failed",
+            reason: `Could not check worktrees for reinstallable dependencies: ${cleanupFailureReason(error)}`,
+            path: null,
+            projectPath: null,
+            threadId: null,
+            threadTitle: null,
+            bytes: null,
+            files: null,
+          });
+          yield* Effect.logWarning("worktree dependency cleanup failed", { error });
         }),
       ),
     );
