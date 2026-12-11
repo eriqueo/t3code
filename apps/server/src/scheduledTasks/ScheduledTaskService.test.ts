@@ -726,6 +726,220 @@ it.effect("a bound run follows its thread when promotion moves it mid-send", () 
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+// Tracker replaces a long background thread with a new one and archives the old (infra-353).
+const replacedThreadLane = Effect.gen(function* () {
+  const projectId = ProjectId.make("project:lane");
+  const successors = yield* Ref.make<Readonly<Record<string, string>>>({});
+  const archived = yield* Ref.make<ReadonlySet<string>>(new Set());
+  const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+  const unarchived = yield* Ref.make<ReadonlyArray<string>>([]);
+  // What the hub starts reporting once a send finds its thread archived: the rollover and the
+  // archive land after the lookup that found the thread live.
+  const rolloverOnArchivedSend = yield* Ref.make<Readonly<Record<string, string>>>({});
+  const layer = ScheduledTaskService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        ManagedPolicy.layerTest(),
+        Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          sendToThread: (input) =>
+            Ref.get(archived).pipe(
+              Effect.flatMap((closed) =>
+                closed.has(input.threadId)
+                  ? Ref.get(rolloverOnArchivedSend).pipe(
+                      Effect.flatMap((rolled) =>
+                        Ref.update(successors, (all) => ({ ...all, ...rolled })),
+                      ),
+                      Effect.andThen(
+                        Effect.fail(
+                          new ThreadManagementService.ThreadManagementThreadArchivedError({
+                            threadId: input.threadId,
+                          }),
+                        ),
+                      ),
+                    )
+                  : Ref.update(sent, (all) => [...all, input.threadId]).pipe(
+                      Effect.as({} as never),
+                    ),
+              ),
+            ),
+          dispatch: (command) =>
+            command.type === "thread.unarchive"
+              ? Ref.update(archived, (closed) => {
+                  const next = new Set(closed);
+                  next.delete(command.threadId);
+                  return next;
+                }).pipe(
+                  Effect.andThen(Ref.update(unarchived, (all) => [...all, command.threadId])),
+                  Effect.as({} as never),
+                )
+              : Effect.die("unexpected command"),
+          getThreadShell: () => Effect.succeed(threadShell(projectId)),
+          getProjectThreadRecords: () => Effect.succeed({ runs: [] } as never),
+        }),
+        Layer.succeed(ScheduledTaskService.ScheduledTaskThreadSuccessor, (threadId) =>
+          Ref.get(successors).pipe(
+            Effect.map((byThread) =>
+              byThread[threadId] === undefined ? null : ThreadId.make(byThread[threadId]),
+            ),
+          ),
+        ),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/projects",
+          isScratchProject: () => Effect.succeed(false),
+        }),
+        NodeCrypto.layer,
+        Scheduler.layer,
+      ),
+    ),
+  );
+  const task = (id: string, threadId: string, schedule: ScheduledTaskUpsertInput["schedule"]) => ({
+    id: ScheduledTaskId.make(id),
+    title: "Check the rollout",
+    prompt: "Check the rollout",
+    enabled: true,
+    schedule,
+    projectId,
+    threadId: ThreadId.make(threadId),
+    workspaceStrategy: { type: "root" as const },
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    runtimeMode: "full-access" as const,
+    interactionMode: "default" as const,
+  });
+  return { layer, successors, archived, sent, unarchived, rolloverOnArchivedSend, task };
+});
+
+it.effect(
+  "a one-time check bound to a replaced background thread runs once, in the current thread",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+      const lane = yield* replacedThreadLane;
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const { task } = yield* service.upsert(
+          lane.task("task:one-shot", "tracker-bg-old", {
+            type: "once",
+            runAt: "2026-11-01T07:01:00.000Z",
+          }),
+        );
+        // The rollover lands before the check is due; the old thread is archived.
+        yield* Ref.set(lane.successors, { "tracker-bg-old": "tracker-bg-new" });
+        yield* Ref.set(lane.archived, new Set(["tracker-bg-old"]));
+        const dispatched = service.subscribeList().pipe(
+          Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+          Stream.filter((current) => current?.lastRunStatus === "succeeded"),
+          Stream.runHead,
+        );
+        const recorded = yield* Effect.forkChild(dispatched);
+        yield* TestClock.adjust("2 minutes");
+        const ran = Option.getOrThrow(yield* Fiber.join(recorded));
+
+        assert.equal(ran?.runCount, 1);
+        assert.equal(ran?.lastRunStatus, "succeeded");
+        assert.deepEqual(yield* Ref.get(lane.sent), ["tracker-bg-new"]);
+        assert.deepEqual(yield* Ref.get(lane.unarchived), []);
+      }).pipe(Effect.provide(lane.layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a recurring check follows each handoff and keeps its binding on the live thread", () =>
+  Effect.gen(function* () {
+    const lane = yield* replacedThreadLane;
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert(
+        lane.task("task:recurring", "tracker-bg-a", { type: "interval", everyMs: 60_000 }),
+      );
+      const boundThread = Effect.map(
+        service.list(),
+        ({ tasks }) => tasks.find((candidate) => candidate.id === task.id)?.threadId,
+      );
+
+      // A became B, then B became C before the check ran: the hub names the newest.
+      yield* Ref.set(lane.successors, {
+        "tracker-bg-a": "tracker-bg-c",
+        "tracker-bg-b": "tracker-bg-c",
+      });
+      assert.equal(
+        (yield* service.runNow({ id: task.id })).threadId,
+        ThreadId.make("tracker-bg-c"),
+      );
+      assert.equal(yield* boundThread, ThreadId.make("tracker-bg-c"));
+
+      // C became D; the check, now bound to C, follows once more.
+      yield* Ref.set(lane.successors, { "tracker-bg-c": "tracker-bg-d" });
+      assert.equal(
+        (yield* service.runNow({ id: task.id })).threadId,
+        ThreadId.make("tracker-bg-d"),
+      );
+      assert.equal(yield* boundThread, ThreadId.make("tracker-bg-d"));
+
+      // Nothing replaced D: the next run stays.
+      assert.equal(
+        (yield* service.runNow({ id: task.id })).threadId,
+        ThreadId.make("tracker-bg-d"),
+      );
+      assert.deepEqual(yield* Ref.get(lane.sent), ["tracker-bg-c", "tracker-bg-d", "tracker-bg-d"]);
+    }).pipe(Effect.provide(lane.layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a thread retired between the lookup and the send hands the run to its successor", () =>
+  Effect.gen(function* () {
+    const lane = yield* replacedThreadLane;
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert(
+        lane.task("task:race", "tracker-bg-old", { type: "interval", everyMs: 60_000 }),
+      );
+      // The first lookup finds the thread live; the rollover and archive land before the send.
+      yield* Ref.set(lane.archived, new Set(["tracker-bg-old"]));
+      yield* Ref.set(lane.rolloverOnArchivedSend, { "tracker-bg-old": "tracker-bg-new" });
+      const result = yield* service.runNow({ id: task.id });
+
+      assert.equal(result.threadId, ThreadId.make("tracker-bg-new"));
+      assert.equal(result.task.lastRunStatus, "succeeded");
+      assert.deepEqual(yield* Ref.get(lane.sent), ["tracker-bg-new"]);
+      assert.deepEqual(yield* Ref.get(lane.unarchived), []);
+    }).pipe(Effect.provide(lane.layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("checks bound to threads Tracker never replaced keep their threads and bindings", () =>
+  Effect.gen(function* () {
+    const lane = yield* replacedThreadLane;
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const live = yield* service.upsert(
+        lane.task("task:live", "tracker-bg-live", { type: "interval", everyMs: 60_000 }),
+      );
+      const other = yield* service.upsert(
+        lane.task("task:other", "thread:unrelated", { type: "interval", everyMs: 60_000 }),
+      );
+      // Another lane rolled over; neither check's thread was replaced.
+      yield* Ref.set(lane.successors, { "tracker-bg-elsewhere": "tracker-bg-elsewhere-new" });
+      yield* Ref.set(lane.archived, new Set(["thread:unrelated"]));
+
+      yield* service.runNow({ id: live.task.id });
+      yield* service.runNow({ id: other.task.id });
+
+      assert.deepEqual(yield* Ref.get(lane.sent), ["tracker-bg-live", "thread:unrelated"]);
+      // An archived thread nobody replaced is still restored, as before (infra-284).
+      assert.deepEqual(yield* Ref.get(lane.unarchived), ["thread:unrelated"]);
+      const stored = (yield* service.list()).tasks;
+      assert.deepEqual(
+        stored.map((candidate) => [candidate.id, candidate.threadId]).toSorted(),
+        [
+          [ScheduledTaskId.make("task:live"), ThreadId.make("tracker-bg-live")],
+          [ScheduledTaskId.make("task:other"), ThreadId.make("thread:unrelated")],
+        ].toSorted(),
+      );
+    }).pipe(Effect.provide(lane.layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("a fresh-session task launches one thread, then starts each later run fresh in it", () =>
   Effect.gen(function* () {
     const launches = yield* Ref.make(0);

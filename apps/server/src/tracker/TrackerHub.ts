@@ -60,6 +60,8 @@ const HUB_TIMEOUT = "8 seconds";
 const START_POLLS = 30;
 const START_POLL = "1 second";
 const DEFAULT_HUB_URL = "http://hwc-work:8765";
+/** The hub names each background thread it starts this way; other threads are never replaced. */
+export const TRACKER_BACKGROUND_THREAD_PREFIX = "tracker-bg-";
 // Records the hub will not change again; the Tracker shows work that can still move.
 const TERMINAL_STATUSES = TRACKER_TERMINAL_STATUSES;
 
@@ -106,6 +108,13 @@ export class TrackerHub extends Context.Service<
     readonly threadDomains: (input: {
       readonly threadId: string;
     }) => Effect.Effect<ReadonlyArray<string>, TrackerHubError>;
+    /**
+     * The thread that now takes `threadId`'s place as a live record's background thread, or null
+     * when `threadId` was never replaced. Fails when the hub cannot say.
+     */
+    readonly backgroundSuccessor: (input: {
+      readonly threadId: string;
+    }) => Effect.Effect<string | null, TrackerHubError>;
     /** Fails when the hub cannot say; an unreachable hub never reads as "owns nothing". */
     readonly threadOwner: (
       input: TrackerThreadOwnerInput,
@@ -1191,6 +1200,26 @@ export const threadDomainsFromHub = (
 };
 
 /**
+ * The background thread of the live record that replaced `threadId` on `host`, or null. Past a
+ * run or item bound the hub starts a new background thread and lists every one it retired in
+ * the current thread's `earlier`.
+ */
+export const backgroundSuccessorFromHub = (
+  portfolio: unknown,
+  host: string,
+  threadId: string,
+): string | null => {
+  for (const work of Object.values(record(record(portfolio).projects)).map(record)) {
+    if (TERMINAL_STATUSES.has(text(work.status))) continue;
+    const current = record(work.backgroundThread);
+    const currentId = text(current.threadId);
+    if (currentId === "" || currentId === threadId || text(current.host) !== host) continue;
+    if (list(current.earlier).some((earlier) => text(earlier) === threadId)) return currentId;
+  }
+  return null;
+};
+
+/**
  * The live record `threadId` on `host` owns, or null. A thread that owns only finished
  * records owns nothing a new agent could pick up.
  */
@@ -1485,6 +1514,16 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
         });
       }
       return threadDomainsFromHub(portfolio, host, threadId);
+    }),
+    backgroundSuccessor: Effect.fn("TrackerHub.backgroundSuccessor")(function* ({ threadId }) {
+      const portfolio = record(yield* json("/api/portfolio"));
+      if (typeof portfolio.projects !== "object" || portfolio.projects === null) {
+        return yield* new TrackerHubError({
+          reason: "invalidResponse",
+          detail: "The tracker hub's portfolio lists no records, so no thread replaced this one.",
+        });
+      }
+      return backgroundSuccessorFromHub(portfolio, host, threadId);
     }),
     threadOwner: Effect.fn("TrackerHub.threadOwner")(function* ({ threadId }) {
       const portfolio = record(yield* json("/api/portfolio"));

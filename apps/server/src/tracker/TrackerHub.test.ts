@@ -2100,6 +2100,42 @@ describe("native ticket reads (infra-269)", () => {
     );
   });
 
+  it("names the live background thread that replaced an earlier one, and only that", () => {
+    const folio = {
+      projects: {
+        lane: {
+          status: "active",
+          backgroundThread: {
+            host: "hwc-work",
+            threadId: "bg-current",
+            earlier: ["bg-first", "bg-second"],
+          },
+        },
+        closed: {
+          status: "complete",
+          backgroundThread: { host: "hwc-work", threadId: "bg-closed", earlier: ["bg-dead"] },
+        },
+        plain: { status: "active", backgroundThread: { host: "hwc-work", threadId: "bg-plain" } },
+      },
+    };
+    for (const old of ["bg-first", "bg-second"]) {
+      assert.strictEqual(
+        TrackerHub.backgroundSuccessorFromHub(folio, "hwc-work", old),
+        "bg-current",
+      );
+    }
+    // The current thread, unrelated threads, finished records and other hosts have none.
+    for (const [host, threadId] of [
+      ["hwc-work", "bg-current"],
+      ["hwc-work", "thread:unrelated"],
+      ["hwc-work", "bg-dead"],
+      ["hwc-work", "bg-plain"],
+      ["hwc-home", "bg-first"],
+    ] as const) {
+      assert.strictEqual(TrackerHub.backgroundSuccessorFromHub(folio, host, threadId), null);
+    }
+  });
+
   it("reads a ticket summary and refuses one without an id, title or domain", () => {
     assert.deepStrictEqual(
       TrackerHub.ticketFromHub({

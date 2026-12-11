@@ -140,6 +140,16 @@ export class ScheduledTaskWebhookOrigin extends Context.Reference<Effect.Effect<
   },
 ) {}
 
+/**
+ * The thread that replaced a bound thread, or null when none did. Tracker starts a new background
+ * thread when one grows too long, so a task bound to the old one follows the new one.
+ */
+export class ScheduledTaskThreadSuccessor extends Context.Reference<
+  (threadId: ThreadId) => Effect.Effect<ThreadId | null>
+>("t3/scheduledTasks/ScheduledTaskThreadSuccessor", {
+  defaultValue: () => () => Effect.succeed(null),
+}) {}
+
 class WebhookDeliverySkipped extends Schema.TaggedError<WebhookDeliverySkipped>()(
   "WebhookDeliverySkipped",
   { reason: Schema.String },
@@ -498,6 +508,7 @@ export const layer = Layer.effect(
     const secretRequests = yield* SecretRequests.SecretRequests;
     const scheduler = yield* Scheduler.Scheduler;
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
+    const threadSuccessor = yield* ScheduledTaskThreadSuccessor;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const webhookPolicyOrganization = ManagedPolicy.deniedBy(managedPolicy, "webhookTasks");
     // Existing webhook tasks stay stored but report why they do not run.
@@ -908,6 +919,21 @@ export const layer = Layer.effect(
       ),
     );
 
+    // A run that went to the thread replacing the bound one moves the binding there, so later
+    // runs start in the live thread. A task bound elsewhere in the meantime keeps its binding.
+    const followThread = Effect.fn("ScheduledTaskService.followThread")(
+      function* (task: ScheduledTask, from: ThreadId, to: ThreadId) {
+        yield* sql`
+          UPDATE scheduled_tasks SET thread_id = ${to}
+          WHERE task_id = ${task.id} AND created_at = ${task.createdAt}
+            AND project_id = ${task.projectId} AND thread_id = ${from}
+        `;
+      },
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not move a scheduled task to its thread's successor.", cause),
+      ),
+    );
+
     // A dispatch is recorded once the message is accepted; the provider can still
     // reject the turn after that, so follow the run and record its failure. A one-time
     // task whose turn completed at or after its runAt is spent, so it is removed; its
@@ -1086,11 +1112,15 @@ export const layer = Layer.effect(
         // A bound thread can move to another project while this fires; follow it (at most
         // two retries; same ids replay safely). An archived bound thread is restored first,
         // as Tracker's wakes do: its relay archives idle background threads (infra-284).
+        // A thread Tracker replaced is not restored: the run goes to its successor (infra-353).
         const sendBound = (
           threadId: ThreadId,
           projectId: ProjectId,
           retries: number,
-        ): ReturnType<typeof threadManagement.sendToThread> =>
+        ): Effect.Effect<
+          ThreadId,
+          Effect.Error<ReturnType<typeof threadManagement.sendToThread>>
+        > =>
           threadManagement
             .sendToThread({
               projectId,
@@ -1106,6 +1136,7 @@ export const layer = Layer.effect(
               creationSource: active.creationSource,
             })
             .pipe(
+              Effect.as(threadId),
               Effect.catchTags({
                 ThreadManagementThreadNotFoundError: (error) =>
                   retries === 0
@@ -1121,23 +1152,30 @@ export const layer = Layer.effect(
                 ThreadManagementThreadArchivedError: (error) =>
                   retries === 0
                     ? Effect.fail(error)
-                    : threadManagement
-                        .dispatch({
-                          type: "thread.unarchive",
-                          commandId: CommandId.make(`${commandId}:unarchive:${retries}`),
-                          threadId,
-                        })
-                        .pipe(
-                          // Another writer may have restored it first; the retried send decides.
-                          Effect.ignore,
-                          Effect.andThen(sendBound(threadId, projectId, retries - 1)),
+                    : threadSuccessor(threadId).pipe(
+                        Effect.flatMap((successor) =>
+                          successor !== null && successor !== threadId
+                            ? sendBound(successor, projectId, retries - 1)
+                            : threadManagement
+                                .dispatch({
+                                  type: "thread.unarchive",
+                                  commandId: CommandId.make(`${commandId}:unarchive:${retries}`),
+                                  threadId,
+                                })
+                                .pipe(
+                                  // Another writer may have restored it first; the retried send decides.
+                                  Effect.ignore,
+                                  Effect.andThen(sendBound(threadId, projectId, retries - 1)),
+                                ),
                         ),
+                      ),
               }),
             );
 
         // Capture defects and interrupts too so dispatch failures still reach markCompleted.
+        const bound = active.threadId === null ? null : ThreadId.make(active.threadId);
         const result =
-          active.threadId === null
+          bound === null
             ? yield* Effect.exit(
                 threadLaunch
                   .launch({
@@ -1167,9 +1205,15 @@ export const layer = Layer.effect(
             : yield* Effect.exit(
                 // The stored selection only seeds fresh threads. A bound run
                 // follows the thread's current provider, so it passes none.
-                sendBound(ThreadId.make(active.threadId), active.projectId, 2).pipe(
-                  Effect.as(ThreadId.make(active.threadId)),
-                ),
+                Effect.gen(function* () {
+                  const landed = yield* threadSuccessor(bound).pipe(
+                    Effect.flatMap((successor) =>
+                      sendBound(successor ?? bound, active.projectId, 2),
+                    ),
+                  );
+                  if (landed !== bound) yield* followThread(active, bound, landed);
+                  return landed;
+                }),
               );
 
         const runSucceeded = result._tag === "Success";

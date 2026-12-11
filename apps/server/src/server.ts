@@ -19,7 +19,7 @@ import * as NodeHttp from "node:http";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentHttpApi, type RepositoryIdentity } from "@t3tools/contracts";
+import { EnvironmentHttpApi, type RepositoryIdentity, ThreadId } from "@t3tools/contracts";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -184,6 +184,7 @@ import * as McpOAuth from "./auth/McpOAuth.ts";
 import * as McpOAuthHttp from "./auth/mcpOAuthHttp.ts";
 import {
   relayHookBaseUrl,
+  ScheduledTaskThreadSuccessor,
   ScheduledTaskWebhookOrigin,
 } from "./scheduledTasks/ScheduledTaskService.ts";
 import {
@@ -643,6 +644,26 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
   }),
 );
 
+// Only Tracker's own background threads are ever replaced, and only the hub knows by which.
+const layerScheduledTaskThreadSuccessor = Layer.effect(
+  ScheduledTaskThreadSuccessor,
+  Effect.gen(function* () {
+    const hub = yield* TrackerHub.TrackerHub;
+    return (threadId) =>
+      !threadId.startsWith(TrackerHub.TRACKER_BACKGROUND_THREAD_PREFIX)
+        ? Effect.succeed(null)
+        : hub.backgroundSuccessor({ threadId }).pipe(
+            Effect.map((successor) => (successor === null ? null : ThreadId.make(successor))),
+            Effect.catch((error) =>
+              Effect.logWarning("Could not ask the tracker hub for a replaced thread.", {
+                threadId,
+                error,
+              }).pipe(Effect.as(null)),
+            ),
+          );
+  }),
+).pipe(Layer.provide(TrackerHub.layer.pipe(Layer.provide(FetchHttpClient.layer))));
+
 const layerTaskFolders = TaskFolders.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -668,6 +689,7 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   Layer.provide(UsageLimitSources.layerResetFallback),
   Layer.provide(layerTaskFolders),
   Layer.provide(layerScheduledTaskWebhookOrigin),
+  Layer.provide(layerScheduledTaskThreadSuccessor),
   Layer.provide(ProviderUsageAnalytics.layer),
   Layer.provide(layerCheckpointStore),
   Layer.provide(layerGitWorkflow),
