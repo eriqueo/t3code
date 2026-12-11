@@ -2161,9 +2161,11 @@ export function DomainPulsePanel(props: {
           <span className="text-foreground">
             {gt("{count} running", { count: counts.running })}
           </span>
-          {counts.waitingOnEric + pendingPermissionsCount > 0 ? (
+          {Math.max(counts.waitingOnEric, pendingPermissionsCount > 0 ? 1 : 0) > 0 ? (
             <span className="text-foreground" data-pulse-waiting-count="true">
-              {gt("{count} waiting", { count: counts.waitingOnEric + pendingPermissionsCount })}
+              {gt("{count} waiting", {
+                count: Math.max(counts.waitingOnEric, pendingPermissionsCount > 0 ? 1 : 0),
+              })}
             </span>
           ) : null}
           {counts.blocked > 0 ? (

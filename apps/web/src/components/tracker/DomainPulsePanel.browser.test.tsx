@@ -2421,4 +2421,24 @@ it("counts pending permissionGrants in the Pulse waiting badge even when waiting
   );
   expect(screen.container.querySelector('[data-grant-id="pg_infra313"]')).not.toBeNull();
   await expect.element(screen.getByRole("button", { name: "Approve" })).toBeVisible();
+
+  // When Tracker already includes the pending grant in counts.waitingOnEric, do not double-count.
+  state.pulse = {
+    ...state.pulse,
+    fetchedAt: "2026-12-10T16:41:00Z",
+    counts: { active: 1, running: 1, waitingOnEric: 1, blocked: 0, prWatch: 0, hold: 0, idle: 0 },
+  };
+  await screen.rerender(
+    <DomainPulsePanel
+      environmentId={environmentId}
+      threadId="t-orch"
+      domainId="infra"
+      domainLabel="Infra"
+      domainColour={null}
+      onSendToConversation={undefined}
+    />,
+  );
+  expect(screen.container.querySelector('[data-pulse-waiting-count="true"]')?.textContent).toBe(
+    "1 waiting",
+  );
 });
