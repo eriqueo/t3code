@@ -1,4 +1,5 @@
 import { EnvironmentId, type TrackerDomainPulse } from "@t3tools/contracts";
+import { Cause } from "effect";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import { page } from "vite-plus/test/browser";
@@ -30,6 +31,7 @@ const state = vi.hoisted(() => ({
     reason: null as string | null,
     openCount: 2,
   },
+  investigateFailure: null as Error | null,
 }));
 
 vi.mock("./trackerEricProxy", async (original) => {
@@ -77,6 +79,9 @@ vi.mock("~/state/use-atom-command", () => ({
     }
     state.commands.push(payload);
     if ((cmd as { tag?: string }).tag === "investigate") {
+      if (state.investigateFailure !== null) {
+        return { _tag: "Failure", cause: Cause.fail(state.investigateFailure) };
+      }
       return { _tag: "Success", value: state.investigateResult };
     }
     if ((cmd as { tag?: string }).tag === "train") {
@@ -2642,3 +2647,122 @@ it("sends the exact edited Messenger reply with the reviewed conversation and a 
   await expect.element(dialog.getByRole("textbox")).toHaveValue(edited);
   expect(posts).toHaveLength(1);
 });
+
+const investigateReplies = [
+  {
+    name: "alreadyRunning",
+    result: { state: "alreadyRunning", reason: null, openCount: 1 },
+    failure: null,
+    notice: /Infra orchestrator is already running a sweep\./,
+  },
+  {
+    name: "noOpenTickets",
+    result: { state: "noOpenTickets", reason: null, openCount: 0 },
+    failure: null,
+    notice: /No unassigned tickets to investigate in Infra\./,
+  },
+  {
+    name: "coolingDown",
+    result: { state: "coolingDown", reason: null, openCount: 1 },
+    failure: null,
+    notice: /A sweep was just delivered to Infra\./,
+  },
+  {
+    name: "blocked",
+    result: { state: "blocked", reason: "quota", openCount: 1 },
+    failure: null,
+    notice: /Could not start ticket investigation \(quota\)\./,
+  },
+  {
+    name: "error",
+    result: { state: "queued", reason: null, openCount: 1 },
+    failure: new Error("hub unreachable"),
+    notice: /Error: hub unreachable/,
+  },
+] as const;
+
+it.each(investigateReplies)(
+  "replaces the Investigate $name reply once a newer sweep outcome arrives (infra-403)",
+  async ({ result, failure, notice }) => {
+    await page.viewport(1360, 900);
+    state.commands = [];
+    state.investigateResult = { ...result };
+    state.investigateFailure = failure;
+    onTestFinished(() => {
+      state.investigateFailure = null;
+    });
+    const openTicket = {
+      id: "infra-403",
+      title: "Stale Investigate reply",
+      status: "open",
+      kind: "bug",
+      urgent: false,
+      activity: "unassigned" as const,
+    };
+    state.pulse = {
+      ...samplePulse(),
+      fetchedAt: "2026-12-11T10:00:00-07:00",
+      tickets: [openTicket],
+      ticketCounts: { total: 1, open: 1, owned: 0, claimed: 0, urgent: 0 },
+      sweepOutcome: {
+        status: "completed",
+        at: "2026-12-11T09:00:00-07:00",
+        reason: "Earlier sweep",
+      },
+    };
+    // A fresh element per render: React skips re-rendering an identical element.
+    const panel = () => (
+      <DomainPulsePanel
+        environmentId={environmentId}
+        threadId="t-orch"
+        domainId="infra"
+        domainLabel="Infra"
+        domainColour={null}
+        onSendToConversation={undefined}
+      />
+    );
+    await using screen = await render(panel());
+    await screen.getByRole("tab", { name: /^Tickets/ }).click();
+    const button = screen.getByRole("button", { name: "Investigate tickets (1)" });
+    await expect.element(button).toBeEnabled();
+    await button.click();
+
+    const status = () => screen.container.querySelector("[data-tickets-sweep-status]");
+    await expect.element(screen.getByText(notice)).toBeVisible();
+    expect(status()?.getAttribute("data-tickets-sweep-status")).toBe("notice");
+
+    // A plain re-poll that changes no sweep outcome keeps the reply.
+    state.pulse = { ...state.pulse!, fetchedAt: "2026-12-11T10:00:05-07:00" };
+    await screen.rerender(panel());
+    expect(status()?.getAttribute("data-tickets-sweep-status")).toBe("notice");
+
+    // A newer completed sweep replaces the reply.
+    state.pulse = {
+      ...state.pulse!,
+      fetchedAt: "2026-12-11T10:01:00-07:00",
+      sweepOutcome: {
+        status: "completed",
+        at: "2026-12-11T10:00:50-07:00",
+        reason: "Left infra-403 open pending repro",
+      },
+    };
+    await screen.rerender(panel());
+    expect(status()?.getAttribute("data-tickets-sweep-status")).toBe("completed");
+    expect(status()?.textContent).toContain("Left infra-403 open pending repro");
+    expect(screen.container.textContent).not.toMatch(notice);
+
+    // A newer failed sweep is shown the same way.
+    state.pulse = {
+      ...state.pulse!,
+      fetchedAt: "2026-12-11T10:02:00-07:00",
+      sweepOutcome: {
+        status: "failed",
+        at: "2026-12-11T10:01:50-07:00",
+        reason: "Codex at weekly quota",
+      },
+    };
+    await screen.rerender(panel());
+    expect(status()?.getAttribute("data-tickets-sweep-status")).toBe("failed");
+    expect(status()?.textContent).toContain("Codex at weekly quota");
+  },
+);

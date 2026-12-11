@@ -1643,6 +1643,8 @@ export function DomainPulsePanel(props: {
   const [investigateNotice, setInvestigateNotice] = useState<{
     readonly text: string;
     readonly queuedAtFetch: string | null;
+    // A reply describes the moment of the click; a newer sweep outcome supersedes it.
+    readonly outcomeAt: string | null;
   } | null>(null);
 
   // Hold the freshest write response until the 5-second poll catches up.
@@ -1948,6 +1950,7 @@ export function DomainPulsePanel(props: {
 
   const handleInvestigateTickets = async () => {
     const fetchBefore = pulse.fetchedAt;
+    const outcomeAt = pulse.sweepOutcome?.at ?? null;
     setInvestigatingTickets(true);
     setInvestigateNotice(null);
     const result = await investigateTickets({
@@ -1964,7 +1967,7 @@ export function DomainPulsePanel(props: {
           "Started ticket investigation on {domain} ({count, plural, one {# open ticket} other {# open tickets}}).",
           { domain: props.domainLabel, count: openCount },
         );
-        setInvestigateNotice({ text: message, queuedAtFetch: fetchBefore });
+        setInvestigateNotice({ text: message, queuedAtFetch: fetchBefore, outcomeAt });
         toastManager.add({
           type: "success",
           title: gt("Ticket investigation started"),
@@ -1974,7 +1977,7 @@ export function DomainPulsePanel(props: {
         const message = gt("{domain} orchestrator is already running a sweep.", {
           domain: props.domainLabel,
         });
-        setInvestigateNotice({ text: message, queuedAtFetch: null });
+        setInvestigateNotice({ text: message, queuedAtFetch: null, outcomeAt });
         toastManager.add({
           type: "info",
           title: gt("Sweep already running"),
@@ -1984,14 +1987,14 @@ export function DomainPulsePanel(props: {
         const message = gt("No unassigned tickets to investigate in {domain}.", {
           domain: props.domainLabel,
         });
-        setInvestigateNotice({ text: message, queuedAtFetch: null });
+        setInvestigateNotice({ text: message, queuedAtFetch: null, outcomeAt });
         toastManager.add({ type: "info", title: gt("No open tickets"), description: message });
       } else if (state === "coolingDown") {
         const message = gt(
           "A sweep was just delivered to {domain}. Wait a moment before triggering again.",
           { domain: props.domainLabel },
         );
-        setInvestigateNotice({ text: message, queuedAtFetch: null });
+        setInvestigateNotice({ text: message, queuedAtFetch: null, outcomeAt });
         toastManager.add({
           type: "info",
           title: gt("Sweep recently delivered"),
@@ -2001,7 +2004,7 @@ export function DomainPulsePanel(props: {
         const message = reason
           ? gt("Could not start ticket investigation ({reason}).", { reason })
           : gt("Could not start ticket investigation.");
-        setInvestigateNotice({ text: message, queuedAtFetch: null });
+        setInvestigateNotice({ text: message, queuedAtFetch: null, outcomeAt });
         toastManager.add({
           type: "warning",
           title: gt("Ticket investigation deferred"),
@@ -2010,7 +2013,7 @@ export function DomainPulsePanel(props: {
       }
     } else if (!isAtomCommandInterrupted(result)) {
       const detail = errorText(squashAtomCommandFailure(result));
-      setInvestigateNotice({ text: detail, queuedAtFetch: null });
+      setInvestigateNotice({ text: detail, queuedAtFetch: null, outcomeAt });
       toastManager.add({
         type: "error",
         title: gt("Could not start ticket investigation"),
@@ -2487,6 +2490,7 @@ export function DomainPulsePanel(props: {
             canInvestigate={canInvestigateTickets}
             investigateNotice={
               investigateNotice !== null &&
+              investigateNotice.outcomeAt === (pulse.sweepOutcome?.at ?? null) &&
               (investigateNotice.queuedAtFetch === null ||
                 pulse.fetchedAt === investigateNotice.queuedAtFetch)
                 ? investigateNotice.text
