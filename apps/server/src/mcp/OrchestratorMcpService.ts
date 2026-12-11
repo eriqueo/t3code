@@ -75,6 +75,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
+import { redactUrlCredentials } from "@t3tools/shared/urlCredentials";
 import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
@@ -1289,7 +1290,7 @@ function timelineItem(input: {
   readonly messagesByThreadId: ReadonlyMap<ThreadId, OrchestrationV2ThreadProjection["messages"]>;
 }): OrchestratorMcpThreadTimelineItem {
   const itemText = turnItemText(input.row.item);
-  const text = itemText === null ? null : withoutWebhookUrlToken(itemText);
+  const text = itemText === null ? null : withoutWebhookUrlToken(redactUrlCredentials(itemText));
   const offset = input.textOffset ?? 0;
   const end = textPageEnd(text, offset, input.maxChars);
   const textTruncated = text !== null && text.length > end;

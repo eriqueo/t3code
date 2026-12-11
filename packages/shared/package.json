@@ -175,6 +175,10 @@
       "types": "./src/toolOutput.ts",
       "import": "./src/toolOutput.ts"
     },
+    "./urlCredentials": {
+      "types": "./src/urlCredentials.ts",
+      "import": "./src/urlCredentials.ts"
+    },
     "./appLinks": {
       "types": "./src/appLinks.ts",
       "import": "./src/appLinks.ts"

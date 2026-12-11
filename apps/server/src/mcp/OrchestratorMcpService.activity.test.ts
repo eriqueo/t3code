@@ -314,6 +314,7 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
   const itemId = TurnItemId.make("turn-item-mcp-reasoning");
   const webhookToolItemId = TurnItemId.make("turn-item-mcp-webhook-tool");
   const webhookToken = "wJalrXUtnFEMI_K7MDENG-bPxRfiCYEXAMPLEKEY1234";
+  const downloadToken = "SENTINEL_DOWNLOAD_TOKEN_infra373";
   const projection = {
     thread: baseThread({
       threadId: parentThreadId,
@@ -370,6 +371,7 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
         output: {
           webhookUrl: `https://relay.test/v1/hooks/0123456789abcdef/task-1/${webhookToken}`,
           path: `/api/hooks/task-1/${webhookToken}`,
+          download_url: `https://raw.githubusercontent.com/o/r/main/a.ts?token=${downloadToken}`,
         },
       },
     },
@@ -464,6 +466,8 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
     expect(webhookToolText).toContain("/v1/hooks/0123456789abcdef/task-1/[withheld]");
     expect(webhookToolText).toContain("/api/hooks/task-1/[withheld]");
     expect(webhookToolText).not.toContain(webhookToken);
+    expect(webhookToolText).toContain("raw.githubusercontent.com/o/r/main/a.ts?token=REDACTED");
+    expect(webhookToolText).not.toContain(downloadToken);
     expect(webhookToolText).not.toContain('"s3"');
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });

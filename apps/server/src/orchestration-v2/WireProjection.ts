@@ -23,6 +23,8 @@ import {
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
 
+import { redactToolUrlCredentials } from "./toolOutputCredentials.ts";
+
 // A checkpoint over vendored or generated trees can list 15k+ files; the card needs a prefix.
 const MAX_WIRE_CHECKPOINT_FILES = 200;
 const MAX_DETAIL_STRING_BYTES = 32_768;
@@ -155,7 +157,12 @@ function capCheckpointItemFiles(item: OrchestrationV2TurnItem): OrchestrationV2T
   return item.type === "checkpoint" ? capCheckpointFiles(item) : item;
 }
 
+/** Items stored before ingest redaction still hold signed URLs, so the wire redacts them too. */
 export function projectTurnItemForWire(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  return redactToolUrlCredentials(projectStoredTurnItemForWire(item));
+}
+
+function projectStoredTurnItemForWire(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   switch (item.type) {
     case "checkpoint":
       return capCheckpointFiles(item);
@@ -253,6 +260,10 @@ function boundToolOutput(output: unknown): unknown {
 }
 
 export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  return redactToolUrlCredentials(projectStoredTurnItemForDetail(item));
+}
+
+function projectStoredTurnItemForDetail(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   switch (item.type) {
     case "command_execution":
       return {
