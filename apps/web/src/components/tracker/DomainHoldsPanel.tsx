@@ -9,7 +9,7 @@ import type {
   TrackerHoldWatch,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
-import { ArrowUpRightIcon, ChevronDownIcon } from "lucide-react";
+import { ArrowUpRightIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
@@ -26,7 +26,6 @@ import { UnifiedProjectTitle } from "./UnifiedProjectTitle";
 import { TRACKER_PUBLIC_URL } from "./tracker.logic";
 
 export type HoldClassId = "trains" | "pr" | "soaks" | "deps";
-type HoldFilterId = "all" | HoldClassId;
 type Gt = ReturnType<typeof useGT>;
 
 const PR_KINDS = new Set(["pr-merged", "pr-deployed"]);
@@ -171,6 +170,49 @@ function FollowUp(props: { readonly title: string; readonly text: string }) {
   );
 }
 
+export interface TogglePillOption {
+  readonly id: string;
+  readonly label: string;
+  readonly count: number;
+  readonly active: boolean;
+}
+
+/** Shared toggleable filter-pill bar used across Pulse, Projects, Tickets, and Trains. */
+export function TogglePillBar(props: {
+  readonly ariaLabel: string;
+  readonly dataAttr: string;
+  readonly options: ReadonlyArray<TogglePillOption>;
+  readonly onToggle: (id: string) => void;
+}) {
+  if (props.options.length === 0) return null;
+  return (
+    <div
+      role="group"
+      aria-label={props.ariaLabel}
+      className="flex min-w-0 flex-wrap items-center gap-1.5"
+    >
+      {props.options.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          aria-pressed={item.active}
+          {...{ [props.dataAttr]: item.id }}
+          onClick={() => props.onToggle(item.id)}
+          className={cn(
+            "inline-flex min-h-11 items-center gap-1 border px-2 py-0.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-ring sm:min-h-7",
+            item.active
+              ? "border-foreground bg-secondary font-semibold text-foreground"
+              : "border-border bg-background text-muted-foreground hover:text-foreground",
+          )}
+        >
+          <span>{item.label}</span>
+          <span className="font-mono tabular-nums">{item.count}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function HoldSection(props: {
   readonly id: HoldClassId;
   readonly title: string;
@@ -178,33 +220,19 @@ function HoldSection(props: {
   readonly hint: string;
   readonly children: ReactNode;
 }) {
-  const [open, setOpen] = useState(true);
   return (
     <section className="flex min-w-0 flex-col gap-2" data-hold-section={props.id}>
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((current) => !current)}
-        className="flex min-h-11 w-full min-w-0 items-center justify-between gap-2 border-b border-border pb-1 text-left focus-visible:outline-2 focus-visible:outline-ring sm:min-h-8"
-      >
-        <span className="flex min-w-0 items-center gap-1.5">
-          <ChevronDownIcon
-            aria-hidden
-            className={cn("size-3.5 shrink-0 text-foreground", !open && "-rotate-90")}
-          />
-          <span className="font-serif text-base wrap-anywhere text-foreground">{props.title}</span>
-        </span>
+      <div className="flex min-w-0 items-baseline justify-between gap-2 border-b border-border pb-1">
+        <h3 className="font-serif text-base wrap-anywhere text-foreground">{props.title}</h3>
         <span className="shrink-0 font-mono text-sm tabular-nums text-foreground">
           {props.count}
         </span>
-      </button>
-      {open ? (
-        props.count === 0 ? (
-          <p className="text-xs text-muted-foreground">{props.hint}</p>
-        ) : (
-          props.children
-        )
-      ) : null}
+      </div>
+      {props.count === 0 ? (
+        <p className="text-xs text-muted-foreground">{props.hint}</p>
+      ) : (
+        props.children
+      )}
     </section>
   );
 }
@@ -221,11 +249,11 @@ function TrainItemRow(props: {
   return (
     <li
       data-hold-train-item={`${props.repo}/${item.item}`}
-      className="flex min-w-0 flex-col gap-1.5 border border-border bg-card p-3"
+      className="flex min-w-0 flex-col gap-1 px-2.5 py-2"
     >
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
         <Badge variant={inFlight ? "info" : "warning"} size="sm">
-          {inFlight ? gt("Shipping now") : gt("Waiting for train")}
+          {inFlight ? gt("Shipping") : gt("Waiting")}
         </Badge>
         <span className="min-w-0 text-sm font-medium wrap-anywhere text-foreground">
           <UnifiedProjectTitle
@@ -236,39 +264,26 @@ function TrainItemRow(props: {
           />
         </span>
       </div>
-      <p className="flex min-w-0 flex-wrap gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-        {item.branch !== undefined ? (
-          <span className="min-w-0 font-mono wrap-anywhere">{item.branch}</span>
-        ) : null}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+        <span className="font-mono">{props.repo}</span>
         {item.ageSec !== undefined ? (
-          <span className="tabular-nums">
-            {inFlight
-              ? gt("in flight {age}", { age: formatAge(item.ageSec) })
-              : gt("queued {age} ago", { age: formatAge(item.ageSec) })}
-          </span>
+          <span className="tabular-nums">{formatAge(item.ageSec)}</span>
         ) : null}
-        {item.hosts !== undefined && item.hosts.length > 0 ? (
-          <span className="min-w-0 wrap-anywhere">
-            {gt("hosts {hosts}", { hosts: item.hosts.join(", ") })}
-          </span>
-        ) : null}
-        {item.ownerTitle !== undefined ? (
-          <span className="min-w-0 wrap-anywhere">
-            {gt("queued by {owner}", { owner: item.ownerTitle })}
-          </span>
-        ) : null}
-      </p>
-      <Drilldown group={`holds-${props.domainId}`} label={gt("After it ships")}>
+      </div>
+      <Drilldown group={`holds-${props.domainId}`} label={gt("Details")}>
         <dl className="flex min-w-0 flex-col gap-1">
-          {item.check !== undefined ? (
-            <Field label={gt("Live check")}>
-              <code className="font-mono whitespace-pre-wrap wrap-anywhere">{item.check}</code>
+          {item.branch !== undefined ? (
+            <Field label={gt("Branch")}>
+              <span className="font-mono wrap-anywhere">{item.branch}</span>
             </Field>
           ) : null}
           {item.head !== undefined ? (
             <Field label={gt("Commit")}>
               <span className="font-mono">{item.head.slice(0, 12)}</span>
             </Field>
+          ) : null}
+          {item.hosts !== undefined && item.hosts.length > 0 ? (
+            <Field label={gt("Hosts")}>{item.hosts.join(", ")}</Field>
           ) : null}
           {item.requires !== undefined ? (
             <Field label={gt("Needs first")}>
@@ -277,45 +292,20 @@ function TrainItemRow(props: {
           ) : null}
           {item.at !== undefined ? <Field label={gt("Queued")}>{when(item.at)}</Field> : null}
           {item.since !== undefined ? (
-            <Field label={gt("Train took it")}>{when(item.since)}</Field>
+            <Field label={gt("Started")}>{when(item.since)}</Field>
+          ) : null}
+          {item.check !== undefined ? (
+            <Field label={gt("Live check")}>
+              <code className="font-mono whitespace-pre-wrap wrap-anywhere">{item.check}</code>
+            </Field>
           ) : null}
         </dl>
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          <T>
-            When the train lands, the hub runs the live check on each host and wakes the project to
-            verify and close.
-          </T>
-        </p>
         <ExternalLink href={`${TRACKER_PUBLIC_URL}/p/${encodeURIComponent(item.item)}`}>
           <T>Open project in Hub</T>
         </ExternalLink>
       </Drilldown>
     </li>
   );
-}
-
-function trainStartLine(train: TrackerHoldTrain, gt: Gt): string {
-  if (train.start === "count" && train.autoStart === false) {
-    return gt("Auto-run is off: only Run train starts it");
-  }
-  if (train.start === "count" && train.threshold !== undefined) {
-    const idle = train.idleWaitSeconds ?? 0;
-    return idle > 0
-      ? gt(
-          "Starts by itself at {threshold} queued, {idle} after the last one queues, or after {hours}h",
-          {
-            threshold: train.threshold,
-            idle: formatAge(idle),
-            hours: train.maxWaitHours ?? 8,
-          },
-        )
-      : gt("Starts by itself at {threshold} queued or after {hours}h", {
-          threshold: train.threshold,
-          hours: train.maxWaitHours ?? 8,
-        });
-  }
-  if (train.start === "rides-with") return gt("Rides with the next nixos or harness train");
-  return gt("Starts on Run train");
 }
 
 function TrainGroup(props: {
@@ -325,24 +315,25 @@ function TrainGroup(props: {
 }) {
   const gt = useGT();
   const { train } = props;
+  const parts: Array<string> = [];
+  if (train.inFlight > 0) parts.push(gt("{count} shipping", { count: train.inFlight }));
+  if (train.waiting > 0) parts.push(gt("{count} waiting", { count: train.waiting }));
   return (
-    <div className="flex min-w-0 flex-col gap-1.5" data-hold-train={train.repo}>
+    <div className="flex min-w-0 flex-col gap-1" data-hold-train={train.repo}>
       <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-        <h4 className="font-mono text-sm uppercase tracking-wide text-foreground">{train.repo}</h4>
-        <span className="text-xs tabular-nums text-muted-foreground">
-          {gt("{waiting} waiting · {inFlight} in flight (all domains)", {
-            waiting: train.waiting,
-            inFlight: train.inFlight,
-          })}
-        </span>
+        <h4 className="font-mono text-xs uppercase tracking-wide text-muted-foreground">
+          {train.repo}
+        </h4>
+        {parts.length > 0 ? (
+          <span className="text-xs tabular-nums text-muted-foreground">{parts.join(" · ")}</span>
+        ) : null}
       </div>
-      <p className="text-xs text-muted-foreground">{trainStartLine(train, gt)}</p>
       {train.turnsUnknown === true ? (
         <p role="status" className="text-xs text-destructive-foreground">
           <T>Release turns could not be read: an entry shown as waiting may already be shipping.</T>
         </p>
       ) : null}
-      <ul className="flex min-w-0 flex-col gap-2">
+      <ul className="flex min-w-0 flex-col divide-y divide-border border border-border bg-card">
         {train.items.map((item) => (
           <TrainItemRow
             key={`${item.state}:${item.item}`}
@@ -694,7 +685,9 @@ export function DomainHoldsPanel(props: {
   readonly timersFailed: boolean;
 }) {
   const gt = useGT();
-  const [filter, setFilter] = useState<HoldFilterId>("all");
+  const [activeClasses, setActiveClasses] = useState<ReadonlySet<HoldClassId>>(
+    () => new Set<HoldClassId>(["trains", "pr", "soaks", "deps"]),
+  );
   const counts = holdCounts(props.holds, {
     pendingReleases: props.pendingReleaseCount,
     timers: props.timers.length,
@@ -702,29 +695,26 @@ export function DomainHoldsPanel(props: {
   const watches = props.holds?.watches ?? [];
   const prWatches = watches.filter(isPrWatch);
   const depWatches = watches.filter((watch) => !isPrWatch(watch));
-  const total = counts.trains + counts.pr + counts.soaks + counts.deps;
-  const show = (id: HoldClassId) => filter === "all" || filter === id;
+  const show = (id: HoldClassId) => activeClasses.has(id);
+  const toggleClass = (id: string) => {
+    const classId = id as HoldClassId;
+    setActiveClasses((current) => {
+      const next = new Set(current);
+      if (next.has(classId)) next.delete(classId);
+      else next.add(classId);
+      return next;
+    });
+  };
 
-  const filters: ReadonlyArray<{
-    readonly id: HoldFilterId;
-    readonly label: string;
-    readonly count: number;
-  }> = [
-    { id: "all", label: gt("All"), count: total },
-    { id: "trains", label: gt("Trains"), count: counts.trains },
-    { id: "pr", label: gt("PR waits"), count: counts.pr },
-    { id: "soaks", label: gt("Soaks & timers"), count: counts.soaks },
-    { id: "deps", label: gt("Dependencies"), count: counts.deps },
+  const pillOptions: ReadonlyArray<TogglePillOption> = [
+    { id: "trains", label: gt("Release Trains"), count: counts.trains, active: show("trains") },
+    { id: "pr", label: gt("PR Waits"), count: counts.pr, active: show("pr") },
+    { id: "soaks", label: gt("Soaks & Timers"), count: counts.soaks, active: show("soaks") },
+    { id: "deps", label: gt("Dependencies"), count: counts.deps, active: show("deps") },
   ];
 
   return (
-    <div className="flex min-w-0 flex-col gap-4" data-domain-holds="true">
-      <p className="text-xs leading-relaxed text-muted-foreground">
-        <T>
-          Everything in this domain waiting on time or on something outside: what it waits for,
-          where, since when, and what to do once it fires.
-        </T>
-      </p>
+    <div className="flex min-w-0 flex-col gap-3" data-domain-holds="true">
       {props.holds === undefined ? (
         <p role="status" className="text-xs text-foreground">
           <T>This tracker hub does not report PR waits or soaks yet. Update the hub to see them.</T>
@@ -744,33 +734,12 @@ export function DomainHoldsPanel(props: {
         </p>
       ) : null}
 
-      <div
-        role="group"
-        aria-label={gt("Filter waits by type")}
-        className="flex min-w-0 flex-wrap items-center gap-1.5"
-      >
-        {filters.map((item) => {
-          const pressed = filter === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              aria-pressed={pressed}
-              data-hold-filter={item.id}
-              onClick={() => setFilter(item.id)}
-              className={cn(
-                "inline-flex min-h-11 items-center gap-1 border px-2 py-1 text-xs font-medium text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:min-h-7",
-                pressed
-                  ? "border-foreground bg-secondary font-semibold"
-                  : "border-border bg-background hover:bg-accent/50",
-              )}
-            >
-              <span>{item.label}</span>
-              <span className="font-mono tabular-nums">{item.count}</span>
-            </button>
-          );
-        })}
-      </div>
+      <TogglePillBar
+        ariaLabel={gt("Filter waits by type")}
+        dataAttr="data-hold-filter"
+        options={pillOptions}
+        onToggle={toggleClass}
+      />
 
       {show("trains") ? (
         <HoldSection

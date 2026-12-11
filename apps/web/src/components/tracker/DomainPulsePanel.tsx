@@ -24,7 +24,6 @@ import { T, useGT, Var } from "gt-react";
 import {
   ArrowUpRightIcon,
   CheckIcon,
-  ChevronDownIcon,
   ClockIcon,
   PlayIcon,
   SlidersHorizontalIcon,
@@ -53,6 +52,8 @@ import { UnifiedProjectTitle } from "./UnifiedProjectTitle";
 import {
   type DomainThread,
   DomainHoldsPanel,
+  TogglePillBar,
+  type TogglePillOption,
   domainTimerThreads,
   holdCounts,
   useDomainTimers,
@@ -342,19 +343,17 @@ function projectStateLabel(state: ActiveProjectState, gt: ReturnType<typeof useG
   }
 }
 
-/** A titled group with a chevron and count, the same header on every tab. */
-function CollapsibleTier(props: {
+/** A titled section with a static heading and count (visibility controlled by filter pills). */
+function SectionGroup(props: {
   readonly tierId: string;
   readonly title: string;
   readonly count: number;
-  readonly defaultOpen?: boolean;
   /** `data-pulse-section` on Pulse's own sections. */
   readonly section?: string;
   /** `data-project-group` on a Projects status group. */
   readonly projectGroup?: string;
   readonly children: ReactNode;
 }) {
-  const [open, setOpen] = useState(props.defaultOpen === true);
   return (
     <section
       className="flex min-w-0 flex-col gap-2"
@@ -362,25 +361,13 @@ function CollapsibleTier(props: {
       data-pulse-section={props.section}
       data-project-group={props.projectGroup}
     >
-      <button
-        type="button"
-        aria-expanded={open}
-        data-tier-toggle={props.tierId}
-        onClick={() => setOpen((current) => !current)}
-        className="flex min-h-11 w-full min-w-0 items-center justify-between gap-2 border-b border-border pb-1 text-left focus-visible:outline-2 focus-visible:outline-ring sm:min-h-8"
-      >
-        <span className="flex min-w-0 items-center gap-1.5">
-          <ChevronDownIcon
-            aria-hidden
-            className={cn("size-3.5 shrink-0 text-foreground", !open && "-rotate-90")}
-          />
-          <span className="font-serif text-base wrap-anywhere text-foreground">{props.title}</span>
-        </span>
+      <div className="flex min-w-0 items-baseline justify-between gap-2 border-b border-border pb-1">
+        <h3 className="font-serif text-base wrap-anywhere text-foreground">{props.title}</h3>
         <span className="shrink-0 font-mono text-sm tabular-nums text-foreground">
           {props.count}
         </span>
-      </button>
-      {open ? props.children : null}
+      </div>
+      {props.children}
     </section>
   );
 }
@@ -767,8 +754,6 @@ function waitReceiptKey(wait: TrackerDomainPulseWait & { readonly key: string })
   return `${wait.key}\n${wait.text}\n${wait.due ?? ""}\n${wait.severity ?? ""}`;
 }
 
-type TicketFilterId = "all" | "open" | "owned" | "claimed" | "urgent";
-
 /**
  * Who is on a ticket now. The hub says so (`activity`); an older hub does not, so an owned
  * ticket's state is unknown there rather than guessed.
@@ -905,21 +890,6 @@ function ticketStatusOrder(status: string): number {
   }
 }
 
-function ticketMatchesFilter(ticket: TrackerDomainPulseTicket, filter: TicketFilterId): boolean {
-  switch (filter) {
-    case "all":
-      return true;
-    case "open":
-      return isTriageStatus(ticket.status);
-    case "owned":
-      return ticket.status === "owned";
-    case "claimed":
-      return ticket.status === "claimed";
-    case "urgent":
-      return ticket.urgent === true;
-  }
-}
-
 function ticketMatchesSearch(ticket: TrackerDomainPulseTicket, needle: string): boolean {
   if (needle === "") return true;
   const haystacks = [
@@ -955,12 +925,12 @@ function DomainTicketList(props: {
 }) {
   const gt = useGT();
   const [askingId, setAskingId] = useState<string | null>(null);
-  const [filter, setFilter] = useState<TicketFilterId>("all");
+  const [activeStatuses, setActiveStatuses] = useState<ReadonlySet<"open" | "owned" | "claimed">>(
+    () => new Set(["open", "owned", "claimed"]),
+  );
+  const [urgentOnly, setUrgentOnly] = useState(false);
   const [query, setQuery] = useState("");
   const [hostFilter, setHostFilter] = useState<string>("all");
-  const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<TicketGroupId>>(
-    () => new Set(),
-  );
 
   const sorted = [...props.tickets].sort(
     (a, b) =>
@@ -992,14 +962,21 @@ function DomainTicketList(props: {
   const activeHostFilter =
     hostFilter !== "all" && distinctHosts.includes(hostFilter) ? hostFilter : "all";
   const normalizedQuery = query.trim().toLowerCase();
-  const hasActiveFilters = filter !== "all" || normalizedQuery !== "" || activeHostFilter !== "all";
+  const hasActiveFilters =
+    activeStatuses.size < 3 || urgentOnly || normalizedQuery !== "" || activeHostFilter !== "all";
 
-  const filtered = sorted.filter(
-    (ticket) =>
-      ticketMatchesFilter(ticket, filter) &&
+  const filtered = sorted.filter((ticket) => {
+    const statusOk =
+      (isTriageStatus(ticket.status) && activeStatuses.has("open")) ||
+      (ticket.status === "owned" && activeStatuses.has("owned")) ||
+      (ticket.status === "claimed" && activeStatuses.has("claimed"));
+    return (
+      statusOk &&
+      (!urgentOnly || ticket.urgent === true) &&
       (activeHostFilter === "all" || ticket.host === activeHostFilter) &&
-      ticketMatchesSearch(ticket, normalizedQuery),
-  );
+      ticketMatchesSearch(ticket, normalizedQuery)
+    );
+  });
 
   const groups: ReadonlyArray<{
     readonly id: TicketGroupId;
@@ -1023,17 +1000,23 @@ function DomainTicketList(props: {
     },
   ].filter((group) => group.tickets.length > 0);
 
-  const toggleGroup = (groupId: TicketGroupId) => {
-    setCollapsedGroups((current) => {
+  const toggleTicketPill = (id: string) => {
+    if (id === "urgent") {
+      setUrgentOnly((current) => !current);
+      return;
+    }
+    const statusId = id as "open" | "owned" | "claimed";
+    setActiveStatuses((current) => {
       const next = new Set(current);
-      if (next.has(groupId)) next.delete(groupId);
-      else next.add(groupId);
+      if (next.has(statusId)) next.delete(statusId);
+      else next.add(statusId);
       return next;
     });
   };
 
   const clearFilters = () => {
-    setFilter("all");
+    setActiveStatuses(new Set(["open", "owned", "claimed"]));
+    setUrgentOnly(false);
     setQuery("");
     setHostFilter("all");
   };
@@ -1070,16 +1053,26 @@ function DomainTicketList(props: {
   const isRunning = props.investigating || props.sweepActive;
   const investigateDisabled = isRunning || openTriageCount === 0 || !props.canInvestigate;
 
-  const filterButtons: ReadonlyArray<{
-    readonly id: TicketFilterId;
-    readonly label: string;
-    readonly count: number;
-  }> = [
-    { id: "all", label: gt("All"), count: props.totalCount },
-    { id: "open", label: gt("Needs triage"), count: openTriageCount },
-    { id: "owned", label: gt("In progress"), count: ownedCount },
-    { id: "claimed", label: gt("Fix ready"), count: claimedCount },
-    { id: "urgent", label: gt("Urgent"), count: urgentCount },
+  const ticketPills: ReadonlyArray<TogglePillOption> = [
+    {
+      id: "open",
+      label: gt("Needs triage"),
+      count: openTriageCount,
+      active: activeStatuses.has("open"),
+    },
+    {
+      id: "owned",
+      label: gt("In progress"),
+      count: ownedCount,
+      active: activeStatuses.has("owned"),
+    },
+    {
+      id: "claimed",
+      label: gt("Fix ready"),
+      count: claimedCount,
+      active: activeStatuses.has("claimed"),
+    },
+    { id: "urgent", label: gt("Urgent"), count: urgentCount, active: urgentOnly },
   ];
 
   return (
@@ -1178,33 +1171,12 @@ function DomainTicketList(props: {
       ) : (
         <>
           <div className="flex min-w-0 flex-col gap-2" data-ticket-filters="true">
-            <div
-              role="group"
-              aria-label={gt("Filter tickets by status")}
-              className="flex min-w-0 flex-wrap items-center gap-1.5"
-            >
-              {filterButtons.map((item) => {
-                const pressed = filter === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    aria-pressed={pressed}
-                    data-ticket-filter={item.id}
-                    onClick={() => setFilter(item.id)}
-                    className={cn(
-                      "inline-flex min-h-11 items-center gap-1 border px-2 py-1 text-xs font-medium text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:min-h-7",
-                      pressed
-                        ? "border-foreground bg-secondary font-semibold"
-                        : "border-border bg-background hover:bg-accent/50",
-                    )}
-                  >
-                    <span>{item.label}</span>
-                    <span className="font-mono tabular-nums">{item.count}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <TogglePillBar
+              ariaLabel={gt("Filter tickets by status")}
+              dataAttr="data-ticket-filter"
+              options={ticketPills}
+              onToggle={toggleTicketPill}
+            />
 
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <input
@@ -1265,208 +1237,184 @@ function DomainTicketList(props: {
             </div>
           ) : (
             <div className="flex min-w-0 flex-col gap-3">
-              {groups.map((group) => {
-                const isOpen = !collapsedGroups.has(group.id);
-                return (
-                  <section
-                    key={group.id}
-                    data-ticket-group={group.id}
-                    className="flex min-w-0 flex-col gap-2"
-                  >
-                    <button
-                      type="button"
-                      aria-expanded={isOpen}
-                      data-ticket-group-toggle={group.id}
-                      onClick={() => toggleGroup(group.id)}
-                      className="flex min-h-11 w-full min-w-0 items-center justify-between gap-2 border-b border-border pb-1 text-left focus-visible:outline-2 focus-visible:outline-ring sm:min-h-8"
-                    >
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <ChevronDownIcon
-                          aria-hidden
-                          className={cn(
-                            "size-3.5 shrink-0 text-foreground",
-                            !isOpen && "-rotate-90",
-                          )}
-                        />
-                        <span className="font-serif text-base wrap-anywhere text-foreground">
-                          {group.title}
-                        </span>
-                      </span>
-                      <span className="shrink-0 font-mono text-sm tabular-nums text-foreground">
-                        {group.tickets.length}
-                      </span>
-                    </button>
+              {groups.map((group) => (
+                <section
+                  key={group.id}
+                  data-ticket-group={group.id}
+                  className="flex min-w-0 flex-col gap-2"
+                >
+                  <div className="flex min-w-0 items-baseline justify-between gap-2 border-b border-border pb-1">
+                    <h4 className="font-serif text-base wrap-anywhere text-foreground">
+                      {group.title}
+                    </h4>
+                    <span className="shrink-0 font-mono text-sm tabular-nums text-foreground">
+                      {group.tickets.length}
+                    </span>
+                  </div>
 
-                    {isOpen ? (
-                      <ul className="flex min-w-0 flex-col gap-2">
-                        {group.tickets.map((ticket) => (
-                          <li
-                            key={ticket.id}
-                            data-ticket-id={ticket.id}
-                            className="flex min-w-0 flex-col gap-1.5 border border-border bg-card p-3"
-                          >
-                            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                              <span className="font-mono text-xs font-medium text-foreground">
-                                {ticket.id}
+                  <ul className="flex min-w-0 flex-col gap-2">
+                    {group.tickets.map((ticket) => (
+                      <li
+                        key={ticket.id}
+                        data-ticket-id={ticket.id}
+                        className="flex min-w-0 flex-col gap-1.5 border border-border bg-card p-3"
+                      >
+                        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                          <span className="font-mono text-xs font-medium text-foreground">
+                            {ticket.id}
+                          </span>
+                          {(() => {
+                            const badge = ticketActivityBadge(
+                              ticketActivityOf(ticket, props.sweepActive),
+                              gt,
+                            );
+                            return (
+                              <Badge
+                                variant={badge.variant}
+                                size="sm"
+                                data-ticket-activity={
+                                  ticketActivityOf(ticket, props.sweepActive) ?? "unknown"
+                                }
+                              >
+                                {badge.label}
+                              </Badge>
+                            );
+                          })()}
+                          {(() => {
+                            const words = ticketStatusWords(ticket.status, props.sweepActive, gt);
+                            return (
+                              <Badge
+                                variant={words.variant}
+                                size="sm"
+                                title={words.hint}
+                                data-ticket-status={ticket.status}
+                              >
+                                {words.label}
+                              </Badge>
+                            );
+                          })()}
+                          {ticket.urgent ? (
+                            <Badge variant="error" size="sm">
+                              <T>Urgent</T>
+                            </Badge>
+                          ) : null}
+                          {ticket.host !== undefined ? (
+                            <span className="min-w-0 font-mono text-xs wrap-anywhere text-muted-foreground">
+                              {ticket.host}
+                            </span>
+                          ) : null}
+                        </div>
+
+                        <p className="min-w-0 text-sm font-medium leading-snug wrap-anywhere text-foreground">
+                          {ticket.title}
+                        </p>
+
+                        {ticket.ownerSummary !== undefined ? (
+                          <p className="min-w-0 text-xs leading-relaxed wrap-anywhere text-foreground">
+                            {gt("Owner says: {summary}", { summary: ticket.ownerSummary })}
+                          </p>
+                        ) : null}
+
+                        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                          {ticket.owner !== undefined ? (
+                            ticket.ownerLink !== undefined ? (
+                              <span className="min-w-0 max-w-full">
+                                <UnifiedProjectTitle
+                                  environmentId={props.environmentId}
+                                  title={ticket.owner}
+                                  link={ticket.ownerLink}
+                                  hubProject={ticket.owner}
+                                />
                               </span>
-                              {(() => {
-                                const badge = ticketActivityBadge(
-                                  ticketActivityOf(ticket, props.sweepActive),
-                                  gt,
-                                );
-                                return (
-                                  <Badge
-                                    variant={badge.variant}
-                                    size="sm"
-                                    data-ticket-activity={
-                                      ticketActivityOf(ticket, props.sweepActive) ?? "unknown"
-                                    }
-                                  >
-                                    {badge.label}
-                                  </Badge>
-                                );
-                              })()}
-                              {(() => {
-                                const words = ticketStatusWords(
-                                  ticket.status,
-                                  props.sweepActive,
-                                  gt,
-                                );
-                                return (
-                                  <Badge
-                                    variant={words.variant}
-                                    size="sm"
-                                    title={words.hint}
-                                    data-ticket-status={ticket.status}
-                                  >
-                                    {words.label}
-                                  </Badge>
-                                );
-                              })()}
-                              {ticket.urgent ? (
-                                <Badge variant="error" size="sm">
-                                  <T>Urgent</T>
-                                </Badge>
-                              ) : null}
-                              {ticket.host !== undefined ? (
-                                <span className="min-w-0 font-mono text-xs wrap-anywhere text-muted-foreground">
-                                  {ticket.host}
+                            ) : (
+                              <span className="min-w-0 font-mono wrap-anywhere">
+                                {ticket.owner}
+                              </span>
+                            )
+                          ) : (
+                            <span>
+                              <T>Unassigned</T>
+                            </span>
+                          )}
+                          {ticket.updatedAt !== undefined ? (
+                            <span className="shrink-0">
+                              {formatMonthDayTime(ticket.updatedAt) || ticket.updatedAt}
+                            </span>
+                          ) : null}
+                        </div>
+
+                        <details
+                          name={`ticket-drilldown-${props.domainId}`}
+                          className="min-w-0 text-xs text-muted-foreground"
+                          data-ticket-drilldown="true"
+                        >
+                          <summary className="flex min-h-11 cursor-pointer select-none items-center py-1 text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:min-h-6">
+                            <T>Inspect ticket</T>
+                          </summary>
+                          <div className="mt-1.5 flex min-w-0 flex-col gap-1.5 leading-relaxed">
+                            {ticket.anchor !== undefined ? (
+                              <div className="min-w-0">
+                                <span className="font-mono text-foreground">
+                                  <T>Affected:</T>{" "}
                                 </span>
-                              ) : null}
-                            </div>
-
-                            <p className="min-w-0 text-sm font-medium leading-snug wrap-anywhere text-foreground">
-                              {ticket.title}
-                            </p>
-
-                            {ticket.ownerSummary !== undefined ? (
-                              <p className="min-w-0 text-xs leading-relaxed wrap-anywhere text-foreground">
-                                {gt("Owner says: {summary}", { summary: ticket.ownerSummary })}
-                              </p>
-                            ) : null}
-
-                            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                              {ticket.owner !== undefined ? (
-                                ticket.ownerLink !== undefined ? (
-                                  <span className="min-w-0 max-w-full">
-                                    <UnifiedProjectTitle
-                                      environmentId={props.environmentId}
-                                      title={ticket.owner}
-                                      link={ticket.ownerLink}
-                                      hubProject={ticket.owner}
-                                    />
-                                  </span>
-                                ) : (
-                                  <span className="min-w-0 font-mono wrap-anywhere">
-                                    {ticket.owner}
-                                  </span>
-                                )
-                              ) : (
-                                <span>
-                                  <T>Unassigned</T>
-                                </span>
-                              )}
-                              {ticket.updatedAt !== undefined ? (
-                                <span className="shrink-0">
-                                  {formatMonthDayTime(ticket.updatedAt) || ticket.updatedAt}
-                                </span>
-                              ) : null}
-                            </div>
-
-                            <details
-                              name={`ticket-drilldown-${props.domainId}`}
-                              className="min-w-0 text-xs text-muted-foreground"
-                              data-ticket-drilldown="true"
-                            >
-                              <summary className="flex min-h-11 cursor-pointer select-none items-center py-1 text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:min-h-6">
-                                <T>Inspect ticket</T>
-                              </summary>
-                              <div className="mt-1.5 flex min-w-0 flex-col gap-1.5 leading-relaxed">
-                                {ticket.anchor !== undefined ? (
-                                  <div className="min-w-0">
-                                    <span className="font-mono text-foreground">
-                                      <T>Affected:</T>{" "}
-                                    </span>
-                                    <span className="wrap-anywhere">{ticket.anchor}</span>
-                                  </div>
-                                ) : null}
-                                {ticket.check !== undefined ? (
-                                  <div className="min-w-0">
-                                    <span className="font-mono text-foreground">
-                                      <T>Pass check:</T>{" "}
-                                    </span>
-                                    <span className="wrap-anywhere">{ticket.check}</span>
-                                  </div>
-                                ) : null}
-                                <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-                                  {ticket.revision !== undefined ? (
-                                    <span className="font-mono">
-                                      <T>
-                                        Rev <Var>{ticket.revision.slice(0, 7)}</Var>
-                                      </T>
-                                    </span>
-                                  ) : null}
-                                  {ticket.attempts !== undefined && ticket.attempts > 0 ? (
-                                    <span className="font-mono">
-                                      {gt("{count, plural, one {# attempt} other {# attempts}}", {
-                                        count: ticket.attempts,
-                                      })}
-                                    </span>
-                                  ) : null}
-                                  <TrackerLink
-                                    href={ticket.url ?? props.fallbackHubUrl}
-                                    className="inline-flex items-center gap-1 text-foreground underline underline-offset-4"
-                                  >
-                                    <T>Open in Hub</T>
-                                    <ArrowUpRightIcon className="size-3" aria-hidden />
-                                  </TrackerLink>
-                                </div>
-                                {props.onAskOrchestrator ? (
-                                  <div className="pt-1">
-                                    <Button
-                                      type="button"
-                                      size="xs"
-                                      variant="outline"
-                                      disabled={askingId !== null}
-                                      onClick={() => void askAbout(ticket)}
-                                    >
-                                      {askingId === ticket.id ? (
-                                        <T>Asking…</T>
-                                      ) : (
-                                        <T>Ask orchestrator</T>
-                                      )}
-                                    </Button>
-                                  </div>
-                                ) : null}
+                                <span className="wrap-anywhere">{ticket.anchor}</span>
                               </div>
-                            </details>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : null}
-                  </section>
-                );
-              })}
+                            ) : null}
+                            {ticket.check !== undefined ? (
+                              <div className="min-w-0">
+                                <span className="font-mono text-foreground">
+                                  <T>Pass check:</T>{" "}
+                                </span>
+                                <span className="wrap-anywhere">{ticket.check}</span>
+                              </div>
+                            ) : null}
+                            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                              {ticket.revision !== undefined ? (
+                                <span className="font-mono">
+                                  <T>
+                                    Rev <Var>{ticket.revision.slice(0, 7)}</Var>
+                                  </T>
+                                </span>
+                              ) : null}
+                              {ticket.attempts !== undefined && ticket.attempts > 0 ? (
+                                <span className="font-mono">
+                                  {gt("{count, plural, one {# attempt} other {# attempts}}", {
+                                    count: ticket.attempts,
+                                  })}
+                                </span>
+                              ) : null}
+                              <TrackerLink
+                                href={ticket.url ?? props.fallbackHubUrl}
+                                className="inline-flex items-center gap-1 text-foreground underline underline-offset-4"
+                              >
+                                <T>Open in Hub</T>
+                                <ArrowUpRightIcon className="size-3" aria-hidden />
+                              </TrackerLink>
+                            </div>
+                            {props.onAskOrchestrator ? (
+                              <div className="pt-1">
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="outline"
+                                  disabled={askingId !== null}
+                                  onClick={() => void askAbout(ticket)}
+                                >
+                                  {askingId === ticket.id ? (
+                                    <T>Asking…</T>
+                                  ) : (
+                                    <T>Ask orchestrator</T>
+                                  )}
+                                </Button>
+                              </div>
+                            ) : null}
+                          </div>
+                        </details>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
             </div>
           )}
 
@@ -1692,6 +1640,28 @@ export function DomainPulsePanel(props: {
   const [decidedReleases, setDecidedReleases] = useState<
     Readonly<Record<string, ReleaseDecisionOutcome>>
   >({});
+  const [hiddenPulseSections, setHiddenPulseSections] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [activeProjectPills, setActiveProjectPills] = useState<ReadonlySet<string>>(
+    () => new Set(["waiting-on-eric", "blocked", "running", "pr-watch", "hold"]),
+  );
+  const togglePulseSection = (id: string) => {
+    setHiddenPulseSections((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+  const toggleProjectPill = (id: string) => {
+    setActiveProjectPills((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   const pulse =
     freshPulse !== null &&
@@ -2191,9 +2161,9 @@ export function DomainPulsePanel(props: {
           <span className="text-foreground">
             {gt("{count} running", { count: counts.running })}
           </span>
-          {counts.waitingOnEric > 0 ? (
-            <span className="text-foreground">
-              {gt("{count} waiting", { count: counts.waitingOnEric })}
+          {counts.waitingOnEric + pendingPermissionsCount > 0 ? (
+            <span className="text-foreground" data-pulse-waiting-count="true">
+              {gt("{count} waiting", { count: counts.waitingOnEric + pendingPermissionsCount })}
             </span>
           ) : null}
           {counts.blocked > 0 ? (
@@ -2279,6 +2249,54 @@ export function DomainPulsePanel(props: {
             </p>
           ) : (
             <div className="flex min-w-0 flex-col gap-3">
+              <TogglePillBar
+                ariaLabel={gt("Filter Pulse sections")}
+                dataAttr="data-pulse-pill"
+                options={[
+                  ...(permissionGrants.length > 0
+                    ? [
+                        {
+                          id: "permissions",
+                          label: gt("Permissions"),
+                          count: permissionGrants.length,
+                          active: !hiddenPulseSections.has("permissions"),
+                        },
+                      ]
+                    : []),
+                  ...(visibleDecisions.length > 0
+                    ? [
+                        {
+                          id: "decide",
+                          label: gt("Decide"),
+                          count: digest.decisions.length,
+                          active: !hiddenPulseSections.has("decide"),
+                        },
+                      ]
+                    : []),
+                  ...(actionableEricWaits.length > 0
+                    ? [
+                        {
+                          id: "by-hand",
+                          label: gt("Do by hand"),
+                          count: actionableEricWaits.length,
+                          active: !hiddenPulseSections.has("by-hand"),
+                        },
+                      ]
+                    : []),
+                  ...(noticeEricWaits.length > 0
+                    ? [
+                        {
+                          id: "notes",
+                          label: gt("For your information"),
+                          count: noticeEricWaits.length,
+                          active: !hiddenPulseSections.has("notes"),
+                        },
+                      ]
+                    : []),
+                ]}
+                onToggle={togglePulseSection}
+              />
+
               <FrozenThreadsAlert environmentId={props.environmentId} threads={frozenThreads} />
 
               <PendingReleaseApprovalList
@@ -2288,13 +2306,12 @@ export function DomainPulsePanel(props: {
                 onDecided={handleReleaseDecided}
               />
 
-              {permissionGrants.length > 0 ? (
-                <CollapsibleTier
+              {permissionGrants.length > 0 && !hiddenPulseSections.has("permissions") ? (
+                <SectionGroup
                   tierId="permissions"
                   section="permissions"
                   title={gt("Permissions")}
                   count={permissionGrants.length}
-                  defaultOpen
                 >
                   <ol className="flex min-w-0 flex-col gap-2">
                     {permissionGrants.map((grant) => (
@@ -2311,16 +2328,15 @@ export function DomainPulsePanel(props: {
                       </li>
                     ))}
                   </ol>
-                </CollapsibleTier>
+                </SectionGroup>
               ) : null}
 
-              {visibleDecisions.length > 0 ? (
-                <CollapsibleTier
+              {visibleDecisions.length > 0 && !hiddenPulseSections.has("decide") ? (
+                <SectionGroup
                   tierId="decide"
                   section="decide"
                   title={gt("Decide")}
                   count={digest.decisions.length}
-                  defaultOpen
                 >
                   <ol className="flex min-w-0 flex-col gap-3">
                     {visibleDecisions.map((decision) => (
@@ -2376,16 +2392,15 @@ export function DomainPulsePanel(props: {
                       </li>
                     ))}
                   </ol>
-                </CollapsibleTier>
+                </SectionGroup>
               ) : null}
 
-              {actionableEricWaits.length > 0 ? (
-                <CollapsibleTier
+              {actionableEricWaits.length > 0 && !hiddenPulseSections.has("by-hand") ? (
+                <SectionGroup
                   tierId="by-hand"
                   section="by-hand"
                   title={gt("Do by hand")}
                   count={actionableEricWaits.length}
-                  defaultOpen
                 >
                   <ul className="flex min-w-0 flex-col gap-2">
                     {actionableEricWaits.map((wait) => (
@@ -2404,16 +2419,15 @@ export function DomainPulsePanel(props: {
                       />
                     ))}
                   </ul>
-                </CollapsibleTier>
+                </SectionGroup>
               ) : null}
 
-              {noticeEricWaits.length > 0 ? (
-                <CollapsibleTier
+              {noticeEricWaits.length > 0 && !hiddenPulseSections.has("notes") ? (
+                <SectionGroup
                   tierId="notes"
                   section="notes"
                   title={gt("For your information")}
                   count={noticeEricWaits.length}
-                  defaultOpen
                 >
                   <ul className="flex min-w-0 flex-col gap-1.5 text-sm text-muted-foreground">
                     {keyedByText(noticeEricWaits, (wait) => wait.text).map(([key, wait]) => (
@@ -2430,7 +2444,7 @@ export function DomainPulsePanel(props: {
                       </li>
                     ))}
                   </ul>
-                </CollapsibleTier>
+                </SectionGroup>
               ) : null}
             </div>
           )}
@@ -2467,185 +2481,113 @@ export function DomainPulsePanel(props: {
         </Tabs.Panel>
 
         <Tabs.Panel value="projects" keepMounted className="min-w-0 space-y-3 pt-3">
-          {digest.activeProjects.length === 0 ? (
-            <p className="text-muted-foreground text-sm">
-              <T>No active projects in this domain.</T>
-            </p>
-          ) : (
-            <div className="flex min-w-0 flex-col gap-3">
-              {PROJECT_GROUP_ORDER.map((groupState) => {
-                const members = digest.activeProjects.filter(
-                  (project) => project.state === groupState,
-                );
-                if (members.length === 0) return null;
-                return (
-                  <CollapsibleTier
-                    key={groupState}
-                    tierId={`projects-${groupState}`}
-                    projectGroup={groupState}
-                    title={projectGroupTitle(groupState, gt)}
-                    count={members.length}
-                    defaultOpen={groupState !== "idle"}
+          {(() => {
+            const groupedProjects = PROJECT_GROUP_ORDER.map((groupState) => ({
+              groupState,
+              members: digest.activeProjects.filter((project) => project.state === groupState),
+            })).filter((group) => group.members.length > 0);
+            const projectPillOptions: readonly TogglePillOption[] = [
+              ...groupedProjects.map(({ groupState, members }) => ({
+                id: groupState,
+                label: projectGroupTitle(groupState, gt),
+                count: members.length,
+                active: activeProjectPills.has(groupState),
+              })),
+              ...(tier3Count > 0
+                ? [
+                    {
+                      id: "waiting-watching-held",
+                      label: gt("Waiting & Held"),
+                      count: tier3Count,
+                      active: activeProjectPills.has("waiting-watching-held"),
+                    },
+                  ]
+                : []),
+              ...(tier4Count > 0
+                ? [
+                    {
+                      id: "recent-acknowledged",
+                      label: gt("Recent & Acked"),
+                      count: tier4Count,
+                      active: activeProjectPills.has("recent-acknowledged"),
+                    },
+                  ]
+                : []),
+            ];
+            const anyProjectSectionVisible = projectPillOptions.some((option) => option.active);
+
+            if (projectPillOptions.length === 0) {
+              return (
+                <p className="text-muted-foreground text-sm">
+                  <T>No active projects in this domain.</T>
+                </p>
+              );
+            }
+
+            return (
+              <div className="flex min-w-0 flex-col gap-3">
+                <TogglePillBar
+                  ariaLabel={gt("Filter Projects sections")}
+                  dataAttr="data-project-pill"
+                  options={projectPillOptions}
+                  onToggle={toggleProjectPill}
+                />
+
+                {!anyProjectSectionVisible ? (
+                  <p className="text-muted-foreground text-xs">
+                    <T>All sections hidden. Toggle a filter above to show items.</T>
+                  </p>
+                ) : null}
+
+                {groupedProjects.map(({ groupState, members }) =>
+                  activeProjectPills.has(groupState) ? (
+                    <SectionGroup
+                      key={groupState}
+                      tierId={`projects-${groupState}`}
+                      projectGroup={groupState}
+                      title={projectGroupTitle(groupState, gt)}
+                      count={members.length}
+                    >
+                      <ul className="flex min-w-0 flex-col gap-2">
+                        {members.map((project) => (
+                          <PulseActiveProjectRow
+                            key={project.project}
+                            environmentId={props.environmentId}
+                            project={project}
+                            frozen={frozenByProject.get(project.project)}
+                            canSendToConversation={canSendToConversation}
+                            sentLabel={sentProjects[project.project] ?? null}
+                            onSendProjectAction={(action, comment) =>
+                              handleSendProjectAction(project, action, comment)
+                            }
+                          />
+                        ))}
+                      </ul>
+                    </SectionGroup>
+                  ) : null,
+                )}
+
+                {tier3Count > 0 && activeProjectPills.has("waiting-watching-held") ? (
+                  <SectionGroup
+                    tierId="waiting-watching-held"
+                    title={gt("Waiting, Watching & Held")}
+                    count={tier3Count}
                   >
-                    <ul className="flex min-w-0 flex-col gap-2">
-                      {members.map((project) => (
-                        <PulseActiveProjectRow
-                          key={project.project}
-                          environmentId={props.environmentId}
-                          project={project}
-                          frozen={frozenByProject.get(project.project)}
-                          canSendToConversation={canSendToConversation}
-                          sentLabel={sentProjects[project.project] ?? null}
-                          onSendProjectAction={(action, comment) =>
-                            handleSendProjectAction(project, action, comment)
-                          }
-                        />
-                      ))}
-                    </ul>
-                  </CollapsibleTier>
-                );
-              })}
-            </div>
-          )}
-
-          {tier3Count > 0 ? (
-            <CollapsibleTier
-              tierId="waiting-watching-held"
-              title={gt("Waiting, Watching & Held")}
-              count={tier3Count}
-            >
-              <div className="flex min-w-0 flex-col gap-3">
-                {externalWaits.length > 0 ? (
-                  <div className="flex flex-col gap-1.5">
-                    <h4 className="font-mono text-muted-foreground text-sm uppercase tracking-wide">
-                      <T>Waiting on Others</T>
-                    </h4>
-                    <ul className="flex min-w-0 flex-col gap-1.5 text-xs">
-                      {keyedByText(
-                        externalWaits,
-                        (wait) => `${wait.project ?? ""}:${wait.text}`,
-                      ).map(([key, wait]) => (
-                        <li
-                          key={key}
-                          className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-muted-foreground"
-                        >
-                          {wait.projectTitle !== undefined || wait.project !== undefined ? (
-                            <UnifiedProjectTitle
-                              environmentId={props.environmentId}
-                              title={wait.projectTitle ?? wait.project ?? ""}
-                              link={wait.link}
-                              hubProject={wait.project}
-                            />
-                          ) : null}
-                          {wait.on ? (
-                            <span className="font-mono text-foreground">{wait.on}:</span>
-                          ) : null}
-                          <span className="wrap-anywhere text-foreground">{wait.text}</span>
-                          {wait.due !== undefined ? (
-                            <Badge
-                              variant={wait.severity === "red" ? "error" : "outline"}
-                              size="sm"
-                            >
-                              {gt("Due {date}", { date: wait.due })}
-                            </Badge>
-                          ) : null}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-
-                {digest.watching.length > 0 ? (
-                  <div className="flex flex-col gap-1.5">
-                    <h4 className="font-mono text-muted-foreground text-sm uppercase tracking-wide">
-                      <T>Watching</T>
-                    </h4>
-                    <ul className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
-                      {keyedByText(digest.watching, (line) => line).map(([key, line]) => (
-                        <li key={key} className="wrap-anywhere">
-                          {line}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-
-                {pulse.held.length > 0 ? (
-                  <div className="flex flex-col gap-1.5">
-                    <h4 className="font-mono text-muted-foreground text-sm uppercase tracking-wide">
-                      <T>Held for Screening</T>
-                    </h4>
-                    <ul className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
-                      {pulse.held.map((entry) => (
-                        <li key={entry.askKey} className="wrap-anywhere">
-                          <T>
-                            <Var>{entry.project}</Var>: <Var>{entry.title}</Var>
-                          </T>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-              </div>
-            </CollapsibleTier>
-          ) : null}
-
-          {tier4Count > 0 ? (
-            <CollapsibleTier
-              tierId="recent-acknowledged"
-              title={gt("Recent Movement & Acknowledged")}
-              count={tier4Count}
-            >
-              <div className="flex min-w-0 flex-col gap-3">
-                {digest.moved.length > 0 ? (
-                  <div className="flex flex-col gap-1.5">
-                    <h4 className="font-mono text-muted-foreground text-sm uppercase tracking-wide">
-                      <T>Recent Movement</T>
-                    </h4>
-                    <ul className="flex min-w-0 flex-col gap-1.5 text-xs text-muted-foreground">
-                      {keyedByText(visibleMoved, (line) => line).map(([key, line]) => (
-                        <li key={key} className="wrap-anywhere leading-relaxed">
-                          {line}
-                        </li>
-                      ))}
-                    </ul>
-                    {hiddenMoved > 0 || (showAllMoved && digest.moved.length > MOVED_CAP) ? (
-                      <div>
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="ghost"
-                          onClick={() => setShowAllMoved((current) => !current)}
-                        >
-                          {showAllMoved
-                            ? gt("Show fewer")
-                            : gt("Show {count} more", { count: hiddenMoved })}
-                        </Button>
-                      </div>
-                    ) : null}
-                  </div>
-                ) : null}
-
-                {acknowledgedWaits.length > 0 ? (
-                  <div className="flex flex-col gap-1.5" data-section="acknowledged-waits">
-                    <h4 className="font-mono text-muted-foreground text-sm uppercase tracking-wide">
-                      <T>Acknowledged Waits</T>
-                    </h4>
-                    <ul className="flex min-w-0 flex-col gap-1.5 text-sm">
-                      {keyedByText(acknowledgedWaits, (wait) => wait.key ?? wait.text).map(
-                        ([rowKey, wait]) => {
-                          const actionable = isActionablePulseWait(wait);
-                          const untilLabel =
-                            wait.acknowledgedUntil !== undefined
-                              ? formatMonthDayTime(wait.acknowledgedUntil) || wait.acknowledgedUntil
-                              : null;
-                          return (
-                            <li
-                              key={rowKey}
-                              data-acknowledged-wait-key={wait.key}
-                              className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border/40 px-2.5 py-1.5"
-                            >
-                              <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-xs">
+                    <div className="flex min-w-0 flex-col gap-3">
+                      {externalWaits.length > 0 ? (
+                        <div className="flex flex-col gap-1.5">
+                          <h4 className="font-mono text-muted-foreground text-sm uppercase tracking-wide">
+                            <T>Waiting on Others</T>
+                          </h4>
+                          <ul className="flex min-w-0 flex-col gap-1.5 text-xs">
+                            {keyedByText(
+                              externalWaits,
+                              (wait) => `${wait.project ?? ""}:${wait.text}`,
+                            ).map(([key, wait]) => (
+                              <li
+                                key={key}
+                                className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-muted-foreground"
+                              >
                                 {wait.projectTitle !== undefined || wait.project !== undefined ? (
                                   <UnifiedProjectTitle
                                     environmentId={props.environmentId}
@@ -2654,34 +2596,158 @@ export function DomainPulsePanel(props: {
                                     hubProject={wait.project}
                                   />
                                 ) : null}
-                                <span className="wrap-anywhere text-foreground">{wait.text}</span>
-                                {untilLabel !== null ? (
-                                  <span className="text-muted-foreground">
-                                    {gt("Until {when}", { when: untilLabel })}
-                                  </span>
+                                {wait.on ? (
+                                  <span className="font-mono text-foreground">{wait.on}:</span>
                                 ) : null}
-                              </div>
-                              {actionable ? (
-                                <Button
-                                  type="button"
-                                  size="xs"
-                                  variant="outline"
-                                  disabled={busyKey !== null || !canAckWait}
-                                  onClick={() => void handleAckWait(wait, "unacknowledge")}
-                                >
-                                  <T>Unacknowledge</T>
-                                </Button>
-                              ) : null}
-                            </li>
-                          );
-                        },
-                      )}
-                    </ul>
-                  </div>
+                                <span className="wrap-anywhere text-foreground">{wait.text}</span>
+                                {wait.due !== undefined ? (
+                                  <Badge
+                                    variant={wait.severity === "red" ? "error" : "outline"}
+                                    size="sm"
+                                  >
+                                    {gt("Due {date}", { date: wait.due })}
+                                  </Badge>
+                                ) : null}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ) : null}
+
+                      {digest.watching.length > 0 ? (
+                        <div className="flex flex-col gap-1.5">
+                          <h4 className="font-mono text-muted-foreground text-sm uppercase tracking-wide">
+                            <T>Watching</T>
+                          </h4>
+                          <ul className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+                            {keyedByText(digest.watching, (line) => line).map(([key, line]) => (
+                              <li key={key} className="wrap-anywhere">
+                                {line}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ) : null}
+
+                      {pulse.held.length > 0 ? (
+                        <div className="flex flex-col gap-1.5">
+                          <h4 className="font-mono text-muted-foreground text-sm uppercase tracking-wide">
+                            <T>Held for Screening</T>
+                          </h4>
+                          <ul className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+                            {pulse.held.map((entry) => (
+                              <li key={entry.askKey} className="wrap-anywhere">
+                                <T>
+                                  <Var>{entry.project}</Var>: <Var>{entry.title}</Var>
+                                </T>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ) : null}
+                    </div>
+                  </SectionGroup>
+                ) : null}
+
+                {tier4Count > 0 && activeProjectPills.has("recent-acknowledged") ? (
+                  <SectionGroup
+                    tierId="recent-acknowledged"
+                    title={gt("Recent Movement & Acknowledged")}
+                    count={tier4Count}
+                  >
+                    <div className="flex min-w-0 flex-col gap-3">
+                      {digest.moved.length > 0 ? (
+                        <div className="flex flex-col gap-1.5">
+                          <h4 className="font-mono text-muted-foreground text-sm uppercase tracking-wide">
+                            <T>Recent Movement</T>
+                          </h4>
+                          <ul className="flex min-w-0 flex-col gap-1.5 text-xs text-muted-foreground">
+                            {keyedByText(visibleMoved, (line) => line).map(([key, line]) => (
+                              <li key={key} className="wrap-anywhere leading-relaxed">
+                                {line}
+                              </li>
+                            ))}
+                          </ul>
+                          {hiddenMoved > 0 || (showAllMoved && digest.moved.length > MOVED_CAP) ? (
+                            <div>
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="ghost"
+                                onClick={() => setShowAllMoved((current) => !current)}
+                              >
+                                {showAllMoved
+                                  ? gt("Show fewer")
+                                  : gt("Show {count} more", { count: hiddenMoved })}
+                              </Button>
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : null}
+
+                      {acknowledgedWaits.length > 0 ? (
+                        <div className="flex flex-col gap-1.5" data-section="acknowledged-waits">
+                          <h4 className="font-mono text-muted-foreground text-sm uppercase tracking-wide">
+                            <T>Acknowledged Waits</T>
+                          </h4>
+                          <ul className="flex min-w-0 flex-col gap-1.5 text-sm">
+                            {keyedByText(acknowledgedWaits, (wait) => wait.key ?? wait.text).map(
+                              ([rowKey, wait]) => {
+                                const actionable = isActionablePulseWait(wait);
+                                const untilLabel =
+                                  wait.acknowledgedUntil !== undefined
+                                    ? formatMonthDayTime(wait.acknowledgedUntil) ||
+                                      wait.acknowledgedUntil
+                                    : null;
+                                return (
+                                  <li
+                                    key={rowKey}
+                                    data-acknowledged-wait-key={wait.key}
+                                    className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border/40 px-2.5 py-1.5"
+                                  >
+                                    <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-xs">
+                                      {wait.projectTitle !== undefined ||
+                                      wait.project !== undefined ? (
+                                        <UnifiedProjectTitle
+                                          environmentId={props.environmentId}
+                                          title={wait.projectTitle ?? wait.project ?? ""}
+                                          link={wait.link}
+                                          hubProject={wait.project}
+                                        />
+                                      ) : null}
+                                      <span className="wrap-anywhere text-foreground">
+                                        {wait.text}
+                                      </span>
+                                      {untilLabel !== null ? (
+                                        <span className="text-muted-foreground">
+                                          {gt("Until {when}", { when: untilLabel })}
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                    {actionable ? (
+                                      <Button
+                                        type="button"
+                                        size="xs"
+                                        variant="outline"
+                                        disabled={busyKey !== null || !canAckWait}
+                                        onClick={() => void handleAckWait(wait, "unacknowledge")}
+                                      >
+                                        <T>Unacknowledge</T>
+                                      </Button>
+                                    ) : null}
+                                  </li>
+                                );
+                              },
+                            )}
+                          </ul>
+                        </div>
+                      ) : null}
+                    </div>
+                  </SectionGroup>
                 ) : null}
               </div>
-            </CollapsibleTier>
-          ) : null}
+            );
+          })()}
         </Tabs.Panel>
 
         <Tabs.Panel value="trains" keepMounted className="min-w-0 pt-3">
@@ -2742,8 +2808,10 @@ function TrainAutoStartRow(props: {
     : props.pending
       ? gt("Saving…")
       : props.value
-        ? gt("On for every domain: ready work ships by itself.")
-        : gt("Off for every domain: only Run train starts a train.");
+        ? gt(
+            "On for every domain: ready work ships by itself. Run train ships all waiting repos (including T3 if queued).",
+          )
+        : gt("Off for every domain: Run train ships all waiting repos (including T3 if queued).");
   return (
     <div
       className="flex min-w-0 items-center justify-between gap-3 "

@@ -274,12 +274,12 @@ it("navigates Pulse, Projects and Trains with live counts and answers decisions 
   await expect.element(screen.getByText("External vendor reply")).not.toBeInTheDocument();
   await expect.element(screen.getByText("Alpha completed phase P1")).not.toBeInTheDocument();
 
-  await screen.getByRole("button", { name: /Waiting, Watching & Held/ }).click();
+  await screen.getByRole("button", { name: /^Waiting & Held/ }).click();
   await expect.element(screen.getByText("External vendor reply")).toBeVisible();
   await expect.element(screen.getByText("PR #42 checks")).toBeVisible();
   await expect.element(screen.getByText(/Held ask/)).toBeVisible();
 
-  await screen.getByRole("button", { name: /Recent Movement & Acknowledged/ }).click();
+  await screen.getByRole("button", { name: /^Recent & Acked/ }).click();
   await expect.element(screen.getByText("Alpha completed phase P1")).toBeVisible();
   await expect.element(screen.getByText("Shelved wait")).toBeVisible();
 
@@ -402,14 +402,22 @@ it("switches automatic trains for every domain from the Trains tab", async () =>
   await expect.element(toggle).toBeChecked();
   await expect.element(toggle).toBeEnabled();
   await expect
-    .element(screen.getByText("On for every domain: ready work ships by itself."))
+    .element(
+      screen.getByText(
+        "On for every domain: ready work ships by itself. Run train ships all waiting repos (including T3 if queued).",
+      ),
+    )
     .toBeVisible();
 
   await toggle.click();
   expect(state.commands).toEqual([{ environmentId, input: { domain: "infra", autoStart: false } }]);
   await expect.element(toggle).not.toBeChecked();
   await expect
-    .element(screen.getByText("Off for every domain: only Run train starts a train."))
+    .element(
+      screen.getByText(
+        "Off for every domain: Run train ships all waiting repos (including T3 if queued).",
+      ),
+    )
     .toBeVisible();
   // The sidebar offers no Run train of its own; the hub page and work view keep that.
   await expect.element(screen.getByRole("button", { name: /Run train/ })).not.toBeInTheDocument();
@@ -868,37 +876,43 @@ it("groups, filters, collapses, investigates, and live-updates tickets across an
   await using screen = await render(renderPanel());
   await screen.getByRole("tab", { name: /^Tickets/ }).click();
 
-  // Groups render with accurate headings and counts.
-  await expect
-    .element(screen.getByRole("button", { name: /Needs triage\s*2/, expanded: true }))
-    .toBeVisible();
-  await expect
-    .element(screen.getByRole("button", { name: /In progress\s*1/, expanded: true }))
-    .toBeVisible();
-  await expect
-    .element(screen.getByRole("button", { name: /Fix ready · verifying\s*1/, expanded: true }))
-    .toBeVisible();
+  // Groups render with accurate headings and counts, controlled by toggleable filter pills (no dropdowns).
+  expect(screen.container.querySelector('[data-ticket-group="triage"]')?.textContent).toContain(
+    "Needs triage2",
+  );
+  expect(
+    screen.container.querySelector('[data-ticket-group="in-progress"]')?.textContent,
+  ).toContain("In progress1");
+  expect(
+    screen.container.querySelector('[data-ticket-group="ready-to-verify"]')?.textContent,
+  ).toContain("Fix ready · verifying1");
 
-  // Collapsing Needs Triage hides its tickets while keeping other groups open.
-  const triageToggle = screen.container.querySelector<HTMLElement>(
-    '[data-ticket-group-toggle="triage"]',
+  // Toggling the Triage pill off hides triage tickets while keeping other groups visible.
+  const triagePill = screen.container.querySelector<HTMLButtonElement>(
+    '[data-ticket-filter="open"]',
   )!;
-  triageToggle.click();
-  await expect.poll(() => triageToggle.getAttribute("aria-expanded")).toBe("false");
+  expect(triagePill.getAttribute("aria-pressed")).toBe("true");
+  triagePill.click();
+  await expect.poll(() => triagePill.getAttribute("aria-pressed")).toBe("false");
   expect(document.querySelector('[data-ticket-id="datax-10"]')).toBeNull();
   expect(document.querySelector('[data-ticket-id="datax-12"]')).not.toBeNull();
-  triageToggle.click();
-  await expect.poll(() => triageToggle.getAttribute("aria-expanded")).toBe("true");
+  triagePill.click();
+  await expect.poll(() => triagePill.getAttribute("aria-pressed")).toBe("true");
 
-  // Status + Urgent + Host + Search filters work cleanly.
-  await screen.getByRole("button", { name: /^Urgent/ }).click();
+  // Urgent + Host + Search filters work cleanly.
+  const urgentPill = screen.container.querySelector<HTMLButtonElement>(
+    '[data-ticket-filter="urgent"]',
+  )!;
+  urgentPill.click();
+  await expect.poll(() => urgentPill.getAttribute("aria-pressed")).toBe("true");
   expect(
     [...document.querySelectorAll("[data-ticket-id]")].map((el) =>
       el.getAttribute("data-ticket-id"),
     ),
   ).toEqual(["datax-10"]);
 
-  await screen.getByRole("button", { name: /^All/ }).click();
+  urgentPill.click();
+  await expect.poll(() => urgentPill.getAttribute("aria-pressed")).toBe("false");
   await screen.getByRole("combobox", { name: "Filter by host" }).selectOptions("hwc-xps");
   expect(
     [...document.querySelectorAll("[data-ticket-id]")].map((el) =>
@@ -1236,11 +1250,24 @@ it("classifies trains, PR waits, soaks, timers and dependencies with drill-down 
   expect(section("soaks").textContent).toContain("Soaks & Timers3");
   expect(section("deps").textContent).toContain("Dependency Watches1");
 
-  // What, where, when and who handed it over, at a glance.
-  await expect.element(screen.getByText("Shipping now")).toBeVisible();
-  await expect.element(screen.getByText("in flight 7m")).toBeVisible();
-  await expect.element(screen.getByText("queued 2h 5m ago")).toBeVisible();
-  await expect.element(screen.getByText("3 waiting · 1 in flight (all domains)")).toBeVisible();
+  // Compact CEO-grade Release Trains rows: status badge, title, repo, compact age; no boilerplate or raw commands by default.
+  await expect.element(screen.getByText("Shipping", { exact: true })).toBeVisible();
+  expect(section("trains").textContent).toContain("Waiting");
+  await expect.element(screen.getByText("7m", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("2h 5m", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("1 shipping · 3 waiting")).toBeVisible();
+  expect(section("trains").textContent).not.toContain("Starts by itself");
+  expect(section("trains").textContent).not.toContain("When the train lands");
+  expect(section("trains").textContent).not.toContain("queued by ");
+  const trainDetails = section("trains").querySelectorAll("details");
+  expect(trainDetails.length).toBe(2);
+  expect(trainDetails[0]!.open).toBe(false);
+  // Expanding Details reveals branch/commit/live check on demand.
+  trainDetails[0]!.querySelector("summary")!.click();
+  await expect.poll(() => trainDetails[0]!.open).toBe(true);
+  await expect
+    .element(screen.getByText("systemctl is-active -q fwupd-refresh.timer"))
+    .toBeVisible();
   await expect
     .element(screen.getByText("datax#1856 to reach prod and be served by datax-web"))
     .toBeVisible();
@@ -1292,15 +1319,25 @@ it("classifies trains, PR waits, soaks, timers and dependencies with drill-down 
     .toBeVisible();
   await expect.element(screen.getByText("Move runner scripts")).toBeVisible();
 
-  // Filter to one class.
-  await screen.getByRole("button", { name: /^PR waits/ }).click();
-  await expect
-    .element(screen.getByRole("button", { name: /^PR waits/ }))
-    .toHaveAttribute("aria-pressed", "true");
+  // Toggle pills hide/show individual hold classes directly.
+  const trainsPill = screen.container.querySelector<HTMLButtonElement>(
+    '[data-hold-filter="trains"]',
+  )!;
+  const soaksPill = screen.container.querySelector<HTMLButtonElement>(
+    '[data-hold-filter="soaks"]',
+  )!;
+  expect(trainsPill.getAttribute("aria-pressed")).toBe("true");
+  trainsPill.click();
+  await expect.poll(() => trainsPill.getAttribute("aria-pressed")).toBe("false");
   expect(section("trains")).toBeNull();
-  expect(section("soaks")).toBeNull();
   expect(section("pr")).not.toBeNull();
-  await screen.getByRole("button", { name: /^All/ }).click();
+  soaksPill.click();
+  await expect.poll(() => soaksPill.getAttribute("aria-pressed")).toBe("false");
+  expect(section("soaks")).toBeNull();
+  trainsPill.click();
+  soaksPill.click();
+  await expect.poll(() => trainsPill.getAttribute("aria-pressed")).toBe("true");
+  expect(section("trains")).not.toBeNull();
   expect(section("soaks")).not.toBeNull();
 });
 
@@ -1863,36 +1900,44 @@ it("collapses every Pulse section and groups Projects by status", async () => {
       onSendToConversation={async () => {}}
     />,
   );
-  const decide = screen.container.querySelector<HTMLElement>('[data-pulse-section="decide"]')!;
-  const toggle = decide.querySelector<HTMLButtonElement>("[data-tier-toggle]")!;
-  expect(toggle.getAttribute("aria-expanded")).toBe("true");
-  expect(decide.querySelectorAll("[data-card-headline]").length).toBeGreaterThan(0);
-  toggle.click();
-  await expect.poll(() => decide.querySelectorAll("[data-card-headline]").length).toBe(0);
-  expect(toggle.textContent).toContain("1");
+  const decidePill = screen.container.querySelector<HTMLButtonElement>(
+    '[data-pulse-pill="decide"]',
+  )!;
+  expect(decidePill.getAttribute("aria-pressed")).toBe("true");
   expect(
-    screen.container.querySelector('[data-pulse-section="by-hand"] [data-tier-toggle]'),
-  ).not.toBeNull();
+    screen.container.querySelectorAll('[data-pulse-section="decide"] [data-card-headline]').length,
+  ).toBeGreaterThan(0);
+  decidePill.click();
+  await expect.poll(() => decidePill.getAttribute("aria-pressed")).toBe("false");
+  expect(screen.container.querySelector('[data-pulse-section="decide"]')).toBeNull();
+  expect(decidePill.textContent).toContain("1");
+  expect(screen.container.querySelector('[data-pulse-pill="by-hand"]')).not.toBeNull();
 
   await screen.getByRole("tab", { name: /^Projects/ }).click();
-  const groups = [...screen.container.querySelectorAll<HTMLElement>("[data-project-group]")];
-  expect(groups.map((group) => group.dataset.projectGroup)).toEqual([
+  const projectPills = [
+    ...screen.container.querySelectorAll<HTMLButtonElement>("[data-project-pill]"),
+  ];
+  expect(projectPills.map((pill) => pill.dataset.projectPill)).toEqual([
     "waiting-on-eric",
     "running",
     "pr-watch",
     "idle",
+    "waiting-watching-held",
+    "recent-acknowledged",
   ]);
-  expect(groups.map((group) => group.querySelector("[data-tier-toggle]")!.textContent)).toEqual([
-    "Waiting on you1",
-    "Running2",
-    "Watching1",
-    "Idle1",
-  ]);
-  // Idle starts folded; the live groups start open.
-  expect(groups[3]!.querySelectorAll("[data-pulse-project]")).toHaveLength(0);
-  expect(groups[1]!.querySelectorAll("[data-pulse-project]")).toHaveLength(2);
-  groups[3]!.querySelector<HTMLButtonElement>("[data-tier-toggle]")!.click();
-  await expect.poll(() => groups[3]!.querySelectorAll("[data-pulse-project]").length).toBe(1);
+  // Live groups start active; Idle starts toggled off.
+  expect(
+    [...screen.container.querySelectorAll<HTMLElement>("[data-project-group]")].map(
+      (group) => group.dataset.projectGroup,
+    ),
+  ).toEqual(["waiting-on-eric", "running", "pr-watch"]);
+  const idlePill = screen.container.querySelector<HTMLButtonElement>('[data-project-pill="idle"]')!;
+  expect(idlePill.getAttribute("aria-pressed")).toBe("false");
+  idlePill.click();
+  await expect.poll(() => idlePill.getAttribute("aria-pressed")).toBe("true");
+  expect(
+    screen.container.querySelectorAll('[data-project-group="idle"] [data-pulse-project]'),
+  ).toHaveLength(1);
 });
 
 it("opens both outgoing replies from one digest action and saves the exact edited text to Tracker", async () => {
@@ -2317,4 +2362,63 @@ it("keeps sweep completion status, time, and reason across refresh when tickets 
   const failed = screen.container.querySelector('[data-tickets-sweep-status="failed"]');
   expect(failed?.textContent).toContain("Last sweep failed");
   expect(failed?.textContent).toContain("t3 unreachable");
+});
+
+it("counts pending permissionGrants in the Pulse waiting badge even when waitingOnEric is 0 (infra-313)", async () => {
+  const base = samplePulse();
+  state.pulse = {
+    ...base,
+    counts: { active: 1, running: 1, waitingOnEric: 0, blocked: 0, prWatch: 0, hold: 0, idle: 0 },
+    digest: {
+      ...base.digest,
+      decisions: [],
+      waits: [],
+    },
+    permissionGrants: [
+      {
+        id: "pg_infra313",
+        enforcer: "sudo",
+        action: "run",
+        resource: "du -sh /var/lib",
+        scopeHash: "scope-infra-313",
+        ttlSeconds: 300,
+        maxUses: 1,
+        uses: 0,
+        reason: "Inspect disk usage on hwc-work",
+        status: "pending",
+        threadId: "thread-storage-audit",
+        host: "hwc-work",
+        domain: "infra",
+        project: "hwc-work-storage-audit",
+        projectTitle: "hwc-work storage audit",
+        threadLink: "t3-thread://v2/env-1/thread-storage-audit",
+        createdAt: "2026-12-10T16:40:00Z",
+        expiresAt: null,
+        decidedBy: null,
+        decidedAt: null,
+        revokedAt: null,
+      },
+    ],
+  };
+
+  await using screen = await render(
+    <DomainPulsePanel
+      environmentId={environmentId}
+      threadId="t-orch"
+      domainId="infra"
+      domainLabel="Infra"
+      domainColour={null}
+      onSendToConversation={undefined}
+    />,
+  );
+
+  const waitingBadge = screen.container.querySelector('[data-pulse-waiting-count="true"]');
+  expect(waitingBadge?.textContent).toBe("1 waiting");
+  const pulseTab = screen.getByRole("tab", { name: /^Pulse/ });
+  expect(pulseTab.element().textContent).toBe("Pulse1");
+  expect(screen.container.querySelector('[data-pulse-pill="permissions"]')?.textContent).toContain(
+    "Permissions1",
+  );
+  expect(screen.container.querySelector('[data-grant-id="pg_infra313"]')).not.toBeNull();
+  await expect.element(screen.getByRole("button", { name: "Approve" })).toBeVisible();
 });
