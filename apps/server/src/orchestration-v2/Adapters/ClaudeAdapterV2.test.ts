@@ -3913,6 +3913,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     readonly offer?: (message: SDKUserMessage) => Effect.Effect<void>;
     readonly promptSuggestions?: boolean;
     readonly routeModelCatalog?: ClaudeAdapterV2.ClaudeAdapterV2Options["routeModelCatalog"];
+    readonly managedSettingsDirectory?: string;
   }) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -3920,6 +3921,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const attachmentsDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-claude-v2-wake-",
       });
+      // The host's managed policy must not leak into tests.
+      const managedSettingsDirectory =
+        options?.managedSettingsDirectory ??
+        (yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-v2-managed-" }));
       const sdkMessages = yield* Queue.unbounded<SDKMessage>();
       const processQueues: Array<Queue.Queue<SDKMessage>> = [];
       const processedMessages = new WeakMap<SDKMessage, Deferred.Deferred<void>>();
@@ -3979,6 +3984,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         idAllocator,
         ...(options?.onSessionInit ? { onSessionInit: options.onSessionInit } : {}),
         ...(options?.routeModelCatalog ? { routeModelCatalog: options.routeModelCatalog } : {}),
+        managedSettingsDirectory,
         continuationRequests: {
           offer: (request) =>
             Effect.sync(() => {
@@ -11667,6 +11673,66 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       environment: { DISABLE_AUTO_COMPACT: "1" },
       threshold: undefined,
     },
+    // Managed policy outranks every other source except the instance's own window.
+    {
+      autoCompactWindow: "",
+      model: "claude-opus-5-5",
+      managedSettings: '{"modelSettings":{"claude-opus-5-5":{"autoCompactWindow":300000}}}',
+      userSettings: '{"autoCompactWindow":500000}',
+      threshold: 267_000,
+    },
+    {
+      autoCompactWindow: "",
+      model: "claude-opus-5-5",
+      managedSettings: '{"autoCompactWindow":300000}',
+      launchArgs: `--settings '{"autoCompactWindow":350000}'`,
+      threshold: 267_000,
+    },
+    {
+      autoCompactWindow: "",
+      model: "claude-opus-5-5",
+      managedSettings: '{"modelSettings":{"claude-opus-5-5":{"autoCompactWindow":"auto"}}}',
+      projectSettings: '{"autoCompactWindow":400000}',
+      threshold: undefined,
+    },
+    {
+      autoCompactWindow: "",
+      model: "claude-opus-5-5",
+      managedSettings: '{"autoCompactEnabled":false}',
+      userSettings: '{"autoCompactWindow":400000,"autoCompactEnabled":true}',
+      threshold: undefined,
+    },
+    {
+      autoCompactWindow: "",
+      model: "claude-opus-5-5",
+      managedSettings: '{"env":{"CLAUDE_CODE_AUTO_COMPACT_WINDOW":"300000"}}',
+      launchArgs: `--settings '{"env":{"CLAUDE_CODE_AUTO_COMPACT_WINDOW":"500000"}}'`,
+      threshold: 267_000,
+    },
+    {
+      autoCompactWindow: "",
+      model: "claude-opus-5-5",
+      managedSettings: '{"autoCompactWindow":500000}',
+      managedDropIns: {
+        "10-first.json": '{"autoCompactWindow":400000}',
+        "20-last.json": '{"autoCompactWindow":300000}',
+        ".hidden.json": '{"autoCompactWindow":200000}',
+      },
+      threshold: 267_000,
+    },
+    {
+      autoCompactWindow: "",
+      model: "claude-opus-5-5",
+      managedSettings: '{"autoCompactWindow":',
+      userSettings: '{"autoCompactWindow":500000}',
+      threshold: 467_000,
+    },
+    {
+      autoCompactWindow: "400000",
+      model: "claude-opus-5-5",
+      managedSettings: '{"modelSettings":{"claude-opus-5-5":{"autoCompactWindow":300000}}}',
+      threshold: 367_000,
+    },
   ])(
     "ignores stale snapshots after compaction and reports threshold $autoCompactWindow for $model",
     ({
@@ -11677,6 +11743,18 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       projectSettings,
       launchArgs,
       environment,
+      managedSettings,
+      managedDropIns,
+    }: {
+      autoCompactWindow: string;
+      model: string;
+      threshold: number | undefined;
+      userSettings?: string;
+      projectSettings?: string;
+      launchArgs?: string;
+      environment?: NodeJS.ProcessEnv;
+      managedSettings?: string;
+      managedDropIns?: Record<string, string>;
     }) =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -11693,6 +11771,22 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             projectSettings,
           );
         }
+        const managed = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-managed-" });
+        if (managedSettings !== undefined) {
+          yield* fileSystem.writeFileString(
+            path.join(managed, "managed-settings.json"),
+            managedSettings,
+          );
+        }
+        if (managedDropIns !== undefined) {
+          yield* fileSystem.makeDirectory(path.join(managed, "managed-settings.d"));
+          for (const [name, contents] of Object.entries(managedDropIns)) {
+            yield* fileSystem.writeFileString(
+              path.join(managed, "managed-settings.d", name),
+              contents,
+            );
+          }
+        }
         const harness = yield* makeWakeHarnessWithOptions({
           settings: {
             ...DEFAULT_CLAUDE_SETTINGS,
@@ -11701,6 +11795,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             launchArgs: launchArgs ?? "",
           },
           ...(environment === undefined ? {} : { environment }),
+          managedSettingsDirectory: managed,
         });
         yield* harness.runtime.startTurn(
           makeClaudeTestTurnInput({

@@ -6075,6 +6075,8 @@ export interface ClaudeAdapterV2Options {
     ) => Effect.Effect<void>;
   };
   readonly installationGate?: ProviderInstallationGate.ProviderInstallationGate["Service"];
+  /** Directory holding Claude Code's managed-settings.json; defaults to the platform's. */
+  readonly managedSettingsDirectory?: string;
 }
 
 export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
@@ -6210,14 +6212,43 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
       ];
     },
   );
-  // Settings env beats the process env, --settings over local over project over user, and a local
-  // file an older Claude Code left in cwd applies under the root one. resolveSettings reads local
-  // from cwd only.
+  // Managed policy outranks --settings and every other file. Drop-ins in managed-settings.d merge
+  // over managed-settings.json in name order, so the last name wins.
+  const managedSettingsDirectory =
+    adapterOptions.managedSettingsDirectory ??
+    (hostPlatform === "darwin"
+      ? "/Library/Application Support/ClaudeCode"
+      : hostPlatform === "win32"
+        ? path.join(hostEnvironment.PROGRAMFILES || "C:\\Program Files", "ClaudeCode")
+        : "/etc/claude-code");
+  const managedSettingsFilesByPrecedence = Effect.fn(
+    "ClaudeAdapterV2.managedSettingsFilesByPrecedence",
+  )(function* () {
+    const dropInDirectory = path.join(managedSettingsDirectory, "managed-settings.d");
+    const dropIns = yield* fileSystem
+      .readDirectory(dropInDirectory)
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    return [
+      ...dropIns
+        .filter((name) => name.endsWith(".json") && !name.startsWith("."))
+        .toSorted()
+        .toReversed()
+        .map((name) => path.join(dropInDirectory, name)),
+      path.join(managedSettingsDirectory, "managed-settings.json"),
+    ];
+  });
+  // Settings env beats the process env, managed over --settings over local over project over user,
+  // and a local file an older Claude Code left in cwd applies under the root one. resolveSettings
+  // reads local from cwd only.
   const resolveClaudeEnv = Effect.fn("ClaudeAdapterV2.resolveClaudeEnv")(function* (
     cwd: string | null,
     launchArgSettings: ClaudeSdkSettings | undefined,
     name: string,
   ) {
+    for (const settingsFile of yield* managedSettingsFilesByPrecedence()) {
+      const value = yield* readSettingsEnv(settingsFile, name);
+      if (value !== undefined) return value;
+    }
     const launchValue = launchArgSettings?.env?.[name];
     if (typeof launchValue === "string") return launchValue;
     for (const settingsFile of yield* settingsFilesByPrecedence(cwd)) {
@@ -6244,18 +6275,24 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
       const value = yield* resolveClaudeEnv(cwd, launchArgSettings, name);
       if (isClaudeEnvTruthy(value)) return "";
     }
-    const launchEnabled = launchArgSettings?.autoCompactEnabled;
-    let autoCompactEnabled = typeof launchEnabled === "boolean" ? launchEnabled : undefined;
-    for (const settingsFile of yield* settingsFilesByPrecedence(cwd)) {
-      if (autoCompactEnabled !== undefined) break;
-      const settings = yield* fileSystem.readFileString(settingsFile).pipe(
+    const readCompactSettings = (settingsFile: string) =>
+      fileSystem.readFileString(settingsFile).pipe(
         Effect.flatMap(decodeClaudeCompactSettings),
         Effect.orElseSucceed(() => undefined),
       );
-      if (typeof settings?.autoCompactEnabled === "boolean") {
-        autoCompactEnabled = settings.autoCompactEnabled;
-      }
-    }
+    // Highest precedence first: managed policy, then --settings, then local, project and user.
+    const settingsByPrecedence: ReadonlyArray<unknown> = [
+      ...(yield* Effect.forEach(yield* managedSettingsFilesByPrecedence(), readCompactSettings)),
+      launchArgSettings,
+      ...(yield* Effect.forEach(yield* settingsFilesByPrecedence(cwd), readCompactSettings)),
+    ];
+    const autoCompactEnabled = settingsByPrecedence
+      .map((settings) =>
+        typeof settings === "object" && settings !== null
+          ? Reflect.get(settings, "autoCompactEnabled")
+          : undefined,
+      )
+      .find((value) => typeof value === "boolean");
     if (autoCompactEnabled === false) return "";
     if (adapterOptions.settings.autoCompactWindow !== "")
       return adapterOptions.settings.autoCompactWindow;
@@ -6287,13 +6324,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         ? ""
         : (validWindow(modelWindow) ?? validWindow(Reflect.get(settings, "autoCompactWindow")));
     };
-    const launchWindow = windowFrom(launchArgSettings);
-    if (launchWindow !== undefined) return launchWindow;
-    for (const settingsFile of yield* settingsFilesByPrecedence(cwd)) {
-      const settings = yield* fileSystem.readFileString(settingsFile).pipe(
-        Effect.flatMap(decodeClaudeCompactSettings),
-        Effect.orElseSucceed(() => undefined),
-      );
+    for (const settings of settingsByPrecedence) {
       const value = windowFrom(settings);
       if (value !== undefined) return value;
     }
