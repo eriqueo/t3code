@@ -11232,6 +11232,72 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  // regression: infra-427 Codex keeps a finished subagent thread and its MCP servers loaded after
+  // the root unsubscribes, so a completed workspace stayed busy until the app-server restarted.
+  it.effect.each([
+    { name: "unsubscribes a finished child before the root", childFinished: true },
+    { name: "leaves a child that is still running subscribed", childFinished: false },
+  ])("$name", ({ childFinished }) =>
+    Effect.gen(function* () {
+      const { spawned, rootFinished } = lateChildPrefix();
+      const unsubscribe = (id: number, threadId: string) =>
+        [
+          {
+            type: "expect_outbound",
+            label: `unsubscribe ${threadId}`,
+            frame: { id, method: "thread/unsubscribe", params: { threadId } },
+          },
+          {
+            type: "emit_inbound",
+            label: `unsubscribed ${threadId}`,
+            frame: { id, result: { status: "unsubscribed" } },
+          },
+        ] satisfies ReadonlyArray<CodexReplay.CodexAppServerReplayEntry>;
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: RESUME_SCENARIO,
+          entries: [
+            ...spawned,
+            ...rootFinished,
+            ...(childFinished
+              ? [
+                  childAgentMessage({
+                    id: "child-answer",
+                    text: "CHILD_DONE",
+                    turnId: RESUME_CHILD_TURN_1,
+                    completedAtMs: 1782622450000,
+                  }),
+                  childTurnCompleted(RESUME_CHILD_TURN_1),
+                ]
+              : []),
+            ...(childFinished ? unsubscribe(4, RESUME_CHILD_THREAD) : []),
+            ...unsubscribe(childFinished ? 5 : 4, RESUME_NATIVE_THREAD),
+          ],
+        }),
+      );
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-codex-unload-children"),
+          text: RESUME_PROMPT,
+        }),
+      );
+      yield* harness.awaitTerminal(1);
+      yield* harness.runtime.unloadThread!({ providerThread: harness.providerThread });
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("wakes the root only when its direct child finishes, not a grandchild", () =>
     Effect.gen(function* () {
       const grandchildThread = "native-codex-resume-grandchild-thread";
