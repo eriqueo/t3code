@@ -8443,6 +8443,38 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           }
         });
 
+        // Codex subscribes this connection to every subagent thread it spawns and keeps a finished one
+        // (with its MCP servers) loaded until it is closed. Unsubscribing the root does not cascade.
+        const unloadSubagentThreads = Effect.fn("CodexAdapterV2.unloadSubagentThreads")(function* (
+          rootProviderThread: OrchestrationV2ProviderThread,
+        ) {
+          const active = yield* Ref.get(activeTurns);
+          const finished: Array<string> = [];
+          for (const [nativeThreadId, subagent] of yield* Ref.get(subagentThreads)) {
+            let owner = subagent.parentContext;
+            while (owner.subagent !== null) owner = owner.subagent.parentContext;
+            if (owner.providerThread.id !== rootProviderThread.id) continue;
+            if (subagent.task.status === "running") continue;
+            if (Array.from(subagent.nativeTurnIds).some((turnId) => active.has(turnId))) continue;
+            finished.push(nativeThreadId);
+          }
+          // One child failing or hanging must not keep its siblings or the root loaded.
+          yield* Effect.forEach(
+            finished,
+            (threadId) =>
+              client.request("thread/unsubscribe", { threadId }).pipe(
+                Effect.timeout("3 seconds"),
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("orchestration-v2.codex-subagent-unload-failed", {
+                    threadId,
+                    cause,
+                  }),
+                ),
+              ),
+            { concurrency: "unbounded", discard: true },
+          );
+        });
+
         const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
           instanceId: adapterOptions.instanceId,
           driver: CODEX_PROVIDER,
@@ -8812,6 +8844,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             function* (unloadInput) {
               const nativeThreadId = yield* getNativeThreadId(unloadInput.providerThread);
               sessionApprovals.delete(nativeThreadId);
+              yield* unloadSubagentThreads(unloadInput.providerThread);
               // Archive also unloads, inline and without thread/closed; resumeNativeThread
               // unarchives it on the next turn.
               if (unloadInput.archive === true) {
