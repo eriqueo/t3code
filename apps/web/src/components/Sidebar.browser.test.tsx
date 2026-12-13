@@ -606,7 +606,7 @@ describe("sidebar tracker domains", () => {
     vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
     vi.mocked(useProjects).mockReturnValue([nixos, datax]);
     vi.mocked(useQuietThreadShells).mockReturnValue([
-      shell("Codebase audit", nixos.id),
+      shell("fix-infra-361-tv-selfcheck", nixos.id),
       shell("Drive sync", datax.id),
       shell("Loose chat", nixos.id),
       shell("Refinery", nixos.id, "2026-01-01T00:00:00.000Z"),
@@ -615,8 +615,14 @@ describe("sidebar tracker domains", () => {
       scopedThreadKey(scopeThreadRef(EnvironmentId.make("local"), ThreadId.make(id)));
     const records = new Map([
       [
-        key("Codebase audit"),
-        { workId: "audit", domain: "infra", domainLabel: "Infra", subdomain: null },
+        key("fix-infra-361-tv-selfcheck"),
+        {
+          workId: "fix-infra-361-tv-selfcheck",
+          workTitle: "Restore the nightly TV playback check",
+          domain: "infra",
+          domainLabel: "Infra",
+          subdomain: null,
+        },
       ],
       [
         key("Drive sync"),
@@ -646,6 +652,7 @@ describe("sidebar tracker domains", () => {
     const row = (title: string) =>
       screen.container.querySelector(`[data-thread-item="${key(title)}"]`)?.textContent ?? "";
     expect(texts('[data-testid="sidebar-subdomain-folder"]')).toContain("integrations");
+    expect(row("fix-infra-361-tv-selfcheck")).toContain("Restore the nightly TV playback check");
     expect(row("Drive sync")).not.toContain("integrations");
     expect(row("Refinery")).toContain("infra·agents");
     expect(row("Refinery")).not.toContain("nixos-folder");
@@ -830,18 +837,17 @@ describe("sidebar tracker domains", () => {
       `[data-sidebar-row="${key("datax-orchestrator")}"]`,
     );
     expect(orchestratorRow?.getAttribute("data-sidebar-parent")).toBe("domain:datax");
-    expect(orchestratorRow?.textContent).toContain("Orchestrator");
+    expect(orchestratorRow?.textContent).toContain("DataX Domain Orchestrator");
     expect(orchestratorRow?.querySelector(".bg-warning")).not.toBeNull();
     // Pinned once at domain root, not duplicated under Maintenance.
     expect(
       screen.container.querySelectorAll(`[data-sidebar-row="${key("datax-orchestrator")}"]`),
     ).toHaveLength(1);
 
-    // Agentless work row displays work.id and keeps descriptive work.title in accessible label/tooltip.
     const workButton = screen.container.querySelector('[data-sidebar-row="work:repairs"]');
     expect(workButton?.getAttribute("data-sidebar-parent")).toBe("domain:datax/maintenance");
-    expect(workButton?.textContent).toBe("repairs");
-    expect(workButton?.getAttribute("aria-label")).toBe("repairs, V3 repairs");
+    expect(workButton?.textContent).toBe("V3 repairs");
+    expect(workButton?.getAttribute("aria-label")).toBe("V3 repairs, repairs");
 
     // Placed thread under infra/servers resolves hub catalogue label "Servers".
     expect(

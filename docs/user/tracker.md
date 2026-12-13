@@ -29,10 +29,10 @@ no conversation (never linked, or released when its conversation was settled) or
 conversation owns, a press sends nothing and says so: link this conversation first, or open
 the owner.
 
-A linked conversation is named after its work, and keeps that name: the server renames it when
-the link is made (here or with `tracker-link`) and within a minute of the work being renamed,
-and title generation leaves it alone. A conversation whose link moves elsewhere or is released,
-or whose work is finished, keeps the name it had.
+The sidebar shows the project title, including for projects without a conversation. Hover
+over the row for its ID. The sidebar replaces a conversation's project ID with its title for display.
+Sidebar search finds both the title and ID. Automation retains the stored name. DataX support cases keep the customer and
+issue in the conversation name.
 
 ## Start an agent
 

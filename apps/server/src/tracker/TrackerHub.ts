@@ -231,7 +231,7 @@ export const portfolioFromHub = (
     .filter((work) => !TERMINAL_STATUSES.has(text(work.status)))
     .map((work) => ({
       id: text(work.id),
-      title: text(work.title) || text(work.id),
+      title: text(work.title).trim() || text(work.id),
       goal: text(work.goal),
       domain: textOrNull(work.domain),
       status: text(work.status),
@@ -340,11 +340,13 @@ const threadRecords = (portfolio: Json, host: string): TrackerPortfolio["threads
     const live = !TERMINAL_STATUSES.has(text(work.status));
     const current = chosen.get(threadId);
     if (current !== undefined && (current.live || !live)) continue;
+    const workTitle = text(work.title).trim();
     chosen.set(threadId, {
       live,
       entry: {
         threadId,
         workId: text(work.id),
+        ...(workTitle ? { workTitle } : {}),
         domain,
         domainLabel: labels.get(domain) || domain,
         subdomain: textOrNull(work.subdomain),

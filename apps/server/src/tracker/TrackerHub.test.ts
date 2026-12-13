@@ -282,18 +282,32 @@ describe("TrackerHub", () => {
     ]);
   });
 
-  it("names each owning thread by its record's id, finished records included", () => {
+  it("supplies sidebar titles without changing internal thread names", () => {
     const owner = (threadId: string) => ({ host: context.host, threadId });
     const portfolio = TrackerHub.portfolioFromHub(
       {
         portfolio: {
           projects: {
-            live: { id: "t3-tracker", status: "active", domain: "infra", thread: owner("t1") },
+            live: {
+              id: "fix-infra-361-tv-selfcheck",
+              title: "Restore the nightly TV playback check",
+              status: "active",
+              domain: "infra",
+              thread: owner("t1"),
+            },
             done: {
               id: "transcribe-command",
+              title: "Transcribe recordings",
               status: "complete",
               domain: "infra",
               thread: owner("t2"),
+            },
+            blank: {
+              id: "untitled",
+              title: "  ",
+              status: "active",
+              domain: "infra",
+              thread: owner("t4"),
             },
             support: {
               id: "sr-customer-export-fails-1234",
@@ -313,10 +327,21 @@ describe("TrackerHub", () => {
       context,
     );
     assert.deepStrictEqual(
+      portfolio.threads.map((entry) => entry.workTitle),
+      [
+        "Restore the nightly TV playback check",
+        "Transcribe recordings",
+        undefined,
+        undefined,
+        undefined,
+      ],
+    );
+    assert.deepStrictEqual(
       [...TrackerHub.linkedWorkTitles(portfolio)],
       [
-        ["t1", "t3-tracker"],
+        ["t1", "fix-infra-361-tv-selfcheck"],
         ["t2", "transcribe-command"],
+        ["t4", "untitled"],
       ],
     );
   });

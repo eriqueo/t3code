@@ -281,6 +281,7 @@ function SidebarProviderStack(props: {
 
 function SidebarThreadTooltip({
   thread,
+  displayTitle,
   project,
   projectDisplayName,
   environmentLabel,
@@ -295,6 +296,7 @@ function SidebarThreadTooltip({
   terminalProcessCount,
 }: {
   thread: SidebarThreadSummary;
+  displayTitle?: string;
   project: ProjectFaviconProject | null;
   projectDisplayName: string | null;
   environmentLabel: string | null;
@@ -323,7 +325,7 @@ function SidebarThreadTooltip({
   return (
     <>
       <ThreadHoverCard
-        title={thread.title}
+        title={displayTitle ?? thread.title}
         footer={
           supportsMultiplePullRequests && thread.pullRequests.length > 0 ? (
             <div className="border-t border-border/60 pt-2 pl-0.5 text-xs text-muted-foreground">
@@ -628,6 +630,7 @@ type SidebarThreadRowProps = {
   // Set when the sidebar heads rows by tracker domain: the row drops its folder name,
   // folder icon, branch and tracker icon, and shows `trackerLabel` instead.
   trackerGrouped: boolean;
+  trackerTitle?: string | undefined;
   // The record's subdomain on a grouped row, `domain·subdomain` on a pinned one, or "Orchestrator".
   trackerLabel: string | null;
   trackerRoot?: boolean | undefined;
@@ -925,8 +928,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     ? getTriggerDisplayModelName(selectedModel, providerEntry?.driverKind)
     : thread.modelSelection.model;
 
+  const displayTitle = props.trackerTitle || thread.title;
   const detailsTooltip = (
     <SidebarThreadTooltip
+      displayTitle={displayTitle}
       thread={checkoutThread}
       project={props.project}
       projectDisplayName={props.projectDisplayName}
@@ -1145,7 +1150,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     ) : null;
   const rowStatusLabel = pendingSync ? gt("Pending") : (topStatus?.label ?? null);
   const accessibility = resolveSidebarRowAccessibility({
-    title: thread.title,
+    title: displayTitle,
     statusLabel:
       pendingDecisionLabel === null
         ? rowStatusLabel
@@ -1188,12 +1193,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                       ? "text-muted-foreground"
                       : "text-secondary-label/70",
               ),
+        props.trackerTitle && variant === "folder" && "line-clamp-2 whitespace-normal leading-4",
       )}
-      dir={textDirection(thread.title)}
+      dir={textDirection(displayTitle)}
     >
-      {thread.title}
+      {displayTitle}
       {isRegeneratingTitle ? (
-        <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
+        <ActivityShimmerOverlay className="truncate">{displayTitle}</ActivityShimmerOverlay>
       ) : null}
     </span>
   );
@@ -1871,6 +1877,7 @@ const scrollHighlightedResultIntoView = (node: HTMLLIElement | null) => {
 };
 
 export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props: {
+  trackerTitle?: string | undefined;
   isSettled: boolean;
   thread: SidebarThreadSummary;
   project: EnvironmentProject | null;
@@ -1897,8 +1904,9 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   const messages = useMessages();
   const thread =
     useThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ?? props.thread;
+  const displayTitle = props.trackerTitle || thread.title;
   const accessibility = resolveSidebarRowAccessibility({
-    title: thread.title,
+    title: displayTitle,
     statusLabel: null,
     projectDisplayName: props.projectDisplayName,
     isActive: props.isRouteActive,
@@ -1976,6 +1984,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
       <ThreadHoverCardTrigger
         card={
           <SidebarThreadTooltip
+            displayTitle={displayTitle}
             thread={checkoutThread}
             project={props.project}
             projectDisplayName={props.projectDisplayName}
@@ -2057,9 +2066,9 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                     : "text-foreground",
               )}
             >
-              {thread.title}
+              {displayTitle}
               {isRegeneratingTitle ? (
-                <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
+                <ActivityShimmerOverlay className="truncate">{displayTitle}</ActivityShimmerOverlay>
               ) : null}
             </span>
             <span id={`${props.resultId}-pr`} className="contents">

@@ -1400,11 +1400,12 @@ export function searchSidebarThreads<
   query: string,
   contentMatchKeys: ReadonlySet<string> = EMPTY_CONTENT_MATCH_KEYS,
   now = Date.now(),
+  projectTitle?: (thread: T) => string | undefined,
 ): { readonly titleMatches: T[]; readonly contentMatches: T[] } {
   const normalizedQuery = foldSearchQuery(query);
   if (normalizedQuery.length === 0) return { titleMatches: [], contentMatches: [] };
   const titleMatches = rankSearchItems(threads, (thread, options) =>
-    scoreThreadSearch(normalizedQuery, threadSearchSubject(thread, null), now, {
+    scoreThreadSearch(normalizedQuery, threadSearchSubject(thread, projectTitle?.(thread)), now, {
       ...options,
       picks: false,
     }),

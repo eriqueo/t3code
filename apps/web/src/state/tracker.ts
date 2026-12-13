@@ -166,7 +166,10 @@ export function useTrackerThreadProject(
 }
 
 /** What the sidebar groups and labels a conversation by. */
-type ThreadRecord = Pick<TrackerThreadRecord, "domain" | "domainLabel" | "subdomain" | "workId">;
+type ThreadRecord = Pick<
+  TrackerThreadRecord,
+  "domain" | "domainLabel" | "subdomain" | "workId" | "workTitle"
+>;
 
 const sameRecords = (
   left: ReadonlyMap<string, ThreadRecord>,
@@ -178,6 +181,7 @@ const sameRecords = (
     return (
       other !== undefined &&
       other.workId === record.workId &&
+      other.workTitle === record.workTitle &&
       other.domain === record.domain &&
       other.domainLabel === record.domainLabel &&
       other.subdomain === record.subdomain
@@ -212,6 +216,7 @@ const threadRecordsAtom = Atom.family((key: string) =>
       for (const entry of portfolio.threads) {
         next.set(scopedThreadKey(scopeThreadRef(environmentId, ThreadId.make(entry.threadId))), {
           workId: entry.workId,
+          ...(entry.workTitle ? { workTitle: entry.workTitle } : {}),
           domain: entry.domain,
           domainLabel: entry.domainLabel,
           subdomain: entry.subdomain,

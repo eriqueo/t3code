@@ -491,6 +491,21 @@ describe("searchSidebarThreads", () => {
       ),
     );
 
+  it("finds a tracked row by its sidebar title and internal ID", () => {
+    const tv = searchThread("tv", "fix-infra-361-tv-selfcheck", "2026-10-20T00:00:00.000Z");
+    for (const query of ["TV playback", "infra-361"]) {
+      expect(
+        searchSidebarThreads(
+          [tv],
+          query,
+          contentKeys(),
+          now,
+          () => "Restore the nightly TV playback check",
+        ).titleMatches,
+      ).toEqual([tv]);
+    }
+  });
+
   it("ranks word matches by recent use, then lists message matches once", () => {
     expect(searchSidebarThreads(threads, "work", contentKeys("thread-1", "thread-2"), now)).toEqual(
       {

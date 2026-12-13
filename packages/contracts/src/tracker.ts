@@ -96,6 +96,8 @@ export type TrackerThreadLink = typeof TrackerThreadLink.Type;
 export const TrackerThreadRecord = Schema.Struct({
   threadId: Schema.String,
   workId: Schema.NullOr(Schema.String),
+  /** Finished records also own threads, even though they are absent from works. */
+  workTitle: Schema.optionalKey(Schema.String),
   domain: Schema.String,
   /** The hub's name for the domain, or its id when the hub names none. */
   domainLabel: Schema.String,

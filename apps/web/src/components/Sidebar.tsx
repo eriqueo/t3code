@@ -1573,6 +1573,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     trackerRecords,
   });
 
+  // A project label is for display and search only. Keep custom titles (including support cases).
+  const trackerTitleFor = (thread: SidebarThreadSummary) => {
+    const record = trackerRecords?.get(threadShellKey(thread));
+    if (!record?.workId || thread.title !== record.workId) return undefined;
+    return record.workTitle ?? trackerWorkById.get(record.workId)?.title;
+  };
+
   // Ranked across environments as the palette ranks them, so one
   // environment's list does not sit above another's better matches; rows
   // already shown keep their places while slower environments answer.
@@ -1592,7 +1599,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           threadSearch.matches,
           (match) => {
             const thread = threadByMatchKey.get(threadSearchMatchKey(match));
-            return thread ? threadSearchSubject(thread, null) : undefined;
+            return thread ? threadSearchSubject(thread, trackerTitleFor(thread)) : undefined;
           },
           foldSearchQuery(threadSearchQuery),
           // oxlint-disable-next-line react/purity -- Recency ranking samples the clock when the search matches change; the compiler recomputes it only then.
@@ -1612,7 +1619,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   if (messageOrder !== shownMessageOrder) setShownMessageOrder(messageOrder);
   const { titleMatches: threadTitleResults, contentMatches: threadContentResults } =
-    searchSidebarThreads(searchableThreads, threadSearchQuery, new Set(messageOrder.keys));
+    searchSidebarThreads(
+      searchableThreads,
+      threadSearchQuery,
+      new Set(messageOrder.keys),
+      undefined,
+      trackerTitleFor,
+    );
   const threadSearchResults = [...threadTitleResults, ...threadContentResults];
   // Only rows listed for their messages show one, and open find on it.
   const threadSearchMatchByKey = new Map(
@@ -3548,6 +3561,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     );
                     return (
                       <SidebarSearchResultRow
+                        trackerTitle={trackerTitleFor(thread)}
                         isSettled={settledThreadKeys.has(threadKey)}
                         key={threadKey}
                         thread={thread}
@@ -3736,6 +3750,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           thread={thread}
                           variant={rowVariant}
                           trackerGrouped={trackerPlacement !== null}
+                          trackerTitle={trackerTitleFor(thread)}
                           trackerLabel={
                             trackerPlacement === "pinned"
                               ? sidebarTrackerRowLabel(trackerRecord, "pinned")
@@ -3921,7 +3936,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   )}
                                 >
                                   <SharedTooltipTrigger
-                                    label={work.title}
+                                    label={`${work.title} · ${work.id}`}
                                     disabled={!work.title || work.title === work.id}
                                     render={
                                       <button
@@ -3930,7 +3945,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                         data-sidebar-parent={folder.rowId}
                                         aria-label={
                                           work.title && work.title !== work.id
-                                            ? `${work.id}, ${work.title}`
+                                            ? `${work.title}, ${work.id}`
                                             : work.id
                                         }
                                         className="flex h-9 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-(--control-radius) px-2.5 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
@@ -3940,7 +3955,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                       />
                                     }
                                   >
-                                    <span className="min-w-0 truncate">{work.id}</span>
+                                    <span className="min-w-0 line-clamp-2 leading-4">
+                                      {work.title || work.id}
+                                    </span>
                                     {isOrchestrator ? (
                                       <span className="shrink-0 text-2xs text-sidebar-muted-foreground">
                                         <T context="tracker domain role">Orchestrator</T>
