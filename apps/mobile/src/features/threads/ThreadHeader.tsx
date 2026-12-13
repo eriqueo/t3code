@@ -27,6 +27,8 @@ import {
 export function ThreadHeader(props: {
   readonly title: string;
   readonly subtitle: string;
+  readonly contextLabel?: string;
+  readonly onRenewContext?: (() => void) | null;
   readonly subtitleAccent?: boolean;
   readonly gitControls: ThreadGitControlsProps;
   readonly onReturnToThread?: () => void;
@@ -93,10 +95,33 @@ export function ThreadHeader(props: {
   }
   const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
 
+  if (props.onRenewContext !== undefined) {
+    // Keep the percentage visible when several workspace actions would squeeze the title.
+    const crowded = menus.length + actions.length >= 3;
+    const items = crowded
+      ? menus.splice(0).map((menu) => ({ id: menu.title, title: menu.title, items: menu.items }))
+      : [];
+    menus.push({
+      title: crowded ? gt`Thread actions` : gt`Renew context`,
+      icon: crowded ? "ellipsis" : "arrow.triangle.2.circlepath",
+      separateBackground: false,
+      items: [
+        {
+          id: "renew-context",
+          title: gt`Renew context`,
+          subtitle: props.contextLabel,
+          icon: "arrow.triangle.2.circlepath",
+          disabled: !props.onRenewContext,
+          onPress: () => props.onRenewContext?.(),
+        },
+        ...items,
+      ],
+    });
+  }
   return (
     <AppBar
       title={props.title}
-      subtitle={props.subtitle}
+      subtitle={[props.contextLabel, props.subtitle].filter(Boolean).join(" · ")}
       subtitleAccent={props.subtitleAccent}
       onBackToList={goBack}
       backInSplitView={

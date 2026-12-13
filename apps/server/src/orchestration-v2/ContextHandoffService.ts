@@ -50,6 +50,12 @@ export type ContextHandoffServiceV2Error = typeof ContextHandoffServiceV2Error.T
 
 export interface ContextHandoffServiceV2Shape {
   readonly prepareLegacyImport: (input: {
+    readonly renewal?: {
+      from: number;
+      to: number;
+      source: ProviderThreadId;
+      instance: ProviderInstanceId;
+    };
     readonly threadId: ThreadId;
     readonly targetRunId: RunId;
     readonly toProviderThreadId: ProviderThreadId;
@@ -380,6 +386,12 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
     const prepareLegacyImport = Effect.fn("orchestrationV2.contextHandoff.prepareLegacyImport")(
       function* (input: {
         readonly threadId: ThreadId;
+        readonly renewal?: {
+          from: number;
+          to: number;
+          source: ProviderThreadId;
+          instance: ProviderInstanceId;
+        };
         readonly targetRunId: RunId;
         readonly toProviderThreadId: ProviderThreadId;
         readonly toProviderInstanceId: ProviderInstanceId;
@@ -389,7 +401,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         const handoffId = yield* idAllocator.allocate
           .contextHandoff({
             threadId: input.threadId,
-            fromProviderInstanceId: ProviderInstanceId.make("legacy"),
+            fromProviderInstanceId: input.renewal?.instance ?? ProviderInstanceId.make("legacy"),
             toProviderInstanceId: input.toProviderInstanceId,
           })
           .pipe(
@@ -404,7 +416,8 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
                 }),
             ),
           );
-        const coverage = handoffCoverage({ ...input, coveredRunOrdinals: { from: 1, to: 1 } });
+        const coveredRunOrdinals = { from: input.renewal?.from ?? 1, to: input.renewal?.to ?? 1 };
+        const coverage = handoffCoverage({ ...input, coveredRunOrdinals });
         const selected = selectHistory({
           messages: input.items.flatMap((item) => {
             const message = historicalMessage(limitCommandOutput(item));
@@ -418,19 +431,26 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           transferId: null,
           threadId: input.threadId,
           targetRunId: input.targetRunId,
-          fromProviderThreadIds: [],
+          fromProviderThreadIds: input.renewal ? [input.renewal.source] : [],
           toProviderThreadId: input.toProviderThreadId,
-          coveredRunOrdinals: { from: 1, to: 1 },
+          coveredRunOrdinals,
           strategy: "manual_context",
           status: "ready",
           summaryMessageId: null,
-          summaryText: makeLegacyImportSummary(input.items),
-          history: {
-            messages: selected.messages,
-            coverage,
-            omittedItems: selected.omittedItems,
-            omittedItemIds: selected.omittedItemIds,
-          },
+          summaryText: input.renewal
+            ? "Context renewed. Use the handoff skill to reconcile the current goal, decisions, stops and outstanding commitments with live Tracker records if linked. Treat excerpts as history only. Answer the current request.\n\n" +
+              makeLegacyImportSummary(input.items).slice(-12000)
+            : makeLegacyImportSummary(input.items),
+          ...(input.renewal
+            ? {}
+            : {
+                history: {
+                  messages: selected.messages,
+                  coverage,
+                  omittedItems: selected.omittedItems,
+                  omittedItemIds: selected.omittedItemIds,
+                },
+              }),
           createdByProviderInstanceId: null,
           createdAt: input.createdAt,
           updatedAt: input.createdAt,

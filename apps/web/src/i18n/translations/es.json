@@ -6730,6 +6730,7 @@
   "730483f0d07d3c11": "El cuadro de mensaje está ocupado; vuelve a intentarlo cuando esté listo.",
   "271a3606de81e9f3": "Los mensajes de apps necesitan un hilo iniciado.",
   "94dd8557c6472b2a": "No se pudo enviar el mensaje de la app.",
+  "62e1e2f54fd7e276": "Failed to renew context.",
   "a3bf0c85c10be78d": "Los chats laterales no pueden iniciar chats laterales.",
   "809d0e3585ae77f9": "Los hilos de subagentes no pueden iniciar chats laterales.",
   "2bf8fbd744403f7e": "Los chats laterales aún no están listos. Vuelve a intentarlo en un momento.",
@@ -9783,6 +9784,18 @@
     },
     " a través de un entorno vinculado."
   ],
+  "e398ffac9e373fe3": "Context",
+  "0808c341be35a38e": "Conversation context",
+  "478e85d1f1cc8d2d": "Usage unavailable",
+  "cc01433181aa4748": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " tokens used"
+  ],
+  "23c125e35b7f4b83": "Renewal keeps this chat and gives the agent a short handoff. It runs on the next eligible message at 75% of the effective limit, 60 turns, 500 items or two compactions.",
+  "2e9ce8f6c390bbf9": "Renew context",
   "01b498bc46bc79d1": ["Vista previa de ", ["name"]],
   "8efcc803cb1c777c": "Vista previa de la imagen",
   "83d23a73a0803165": "Audio no disponible",

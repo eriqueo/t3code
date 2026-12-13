@@ -1,3 +1,6 @@
+import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+import { Popover, PopoverTrigger, PopoverPopup, PopoverTitle, PopoverClose } from "../ui/popover";
+import { Button } from "../ui/button";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
@@ -55,6 +58,8 @@ import { GuestShareIndicator } from "./GuestShareControls";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface ChatHeaderProps {
+  contextWindow?: ContextWindowSnapshot | null;
+  onRenewContext?: (() => void) | null;
   activeThreadEnvironmentId: EnvironmentId;
   activeThreadId: ThreadId;
   activeThreadTitle: string;
@@ -83,6 +88,8 @@ function resolveRenameCommit(input: {
 export const ChatHeader = memo(function ChatHeader({
   activeThreadEnvironmentId,
   activeThreadId,
+  contextWindow,
+  onRenewContext,
   activeThreadTitle,
   activeThreadLinkOrigin,
   isServerThread,
@@ -448,6 +455,64 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {isServerThread ? (
+        <Popover>
+          <PopoverTrigger
+            data-context-renewal=""
+            render={
+              <Button
+                size="xs"
+                variant="outline"
+                className="shrink-0 [-webkit-app-region:no-drag]"
+              />
+            }
+          >
+            <T>Context</T>{" "}
+            {contextWindow?.usedPercentage != null
+              ? Math.round(contextWindow.usedPercentage) + "%"
+              : contextWindow?.usedTokens != null
+                ? contextWindow.usedTokens.toLocaleString()
+                : "?"}
+          </PopoverTrigger>
+          <PopoverPopup align="end">
+            <div className="space-y-2 text-sm">
+              <PopoverTitle>
+                <T>Conversation context</T>
+              </PopoverTitle>
+              <p>
+                {contextWindow?.usedTokens == null ? (
+                  <T>Usage unavailable</T>
+                ) : (
+                  <T>
+                    <Var>{contextWindow.usedTokens.toLocaleString()}</Var> tokens used
+                  </T>
+                )}
+                {contextWindow?.maxTokens ? " / " + contextWindow.maxTokens.toLocaleString() : null}
+              </p>
+              <p className="text-muted-foreground">
+                <T>
+                  Renewal keeps this chat and gives the agent a short handoff. It runs on the next
+                  eligible message at 75% of the effective limit, 60 turns, 500 items or two
+                  compactions.
+                </T>
+              </p>
+              {canOperateThread ? (
+                <PopoverClose
+                  render={
+                    <Button
+                      size="sm"
+                      disabled={!onRenewContext}
+                      onClick={onRenewContext ?? undefined}
+                    />
+                  }
+                >
+                  <T>Renew context</T>
+                </PopoverClose>
+              ) : null}
+            </div>
+          </PopoverPopup>
+        </Popover>
+      ) : null}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
     </div>
   );

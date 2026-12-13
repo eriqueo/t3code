@@ -1225,14 +1225,17 @@ export const backgroundSuccessorFromHub = (
   host: string,
   threadId: string,
 ): string | null => {
+  const successors = new Set<string>();
   for (const work of Object.values(record(record(portfolio).projects)).map(record)) {
     if (TERMINAL_STATUSES.has(text(work.status))) continue;
-    const current = record(work.backgroundThread);
-    const currentId = text(current.threadId);
-    if (currentId === "" || currentId === threadId || text(current.host) !== host) continue;
-    if (list(current.earlier).some((earlier) => text(earlier) === threadId)) return currentId;
+    for (const current of [record(work.thread), record(work.backgroundThread)]) {
+      const currentId = text(current.threadId);
+      if (currentId === "" || text(current.host) !== host) continue;
+      if (currentId === threadId) return null;
+      if (list(current.earlier).includes(threadId)) successors.add(currentId);
+    }
   }
-  return null;
+  return successors.size === 1 ? ([...successors][0] ?? null) : null;
 };
 
 /**

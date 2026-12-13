@@ -311,6 +311,9 @@ export const OrchestrationV2ContextTransferResolution = Schema.Union([
 export type OrchestrationV2ContextTransferResolution =
   typeof OrchestrationV2ContextTransferResolution.Type;
 
+export const CONTEXT_RENEWAL_PROMPT =
+  "Use the handoff skill for context renewal. Reconcile the current goal, decisions, stops, open work and next authorized step with Tracker if linked. Report a short handoff. Do not start work or open another conversation.";
+
 export const OrchestrationV2ProviderTurnTokenUsage = Schema.Struct({
   usedTokens: NonNegativeInt,
   maxTokens: Schema.optional(Schema.NullOr(NonNegativeInt)),

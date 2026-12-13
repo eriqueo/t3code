@@ -111,6 +111,7 @@ import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/th
 import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
 import {
   type EnvironmentProject,
+  threadRuntimeIsActive,
   SYNCING_SHOW_DELAY_MS,
 } from "@t3tools/client-runtime/state/shell";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
@@ -141,6 +142,9 @@ import {
   threadUnavailableReason,
   type ThreadUnavailableReason,
 } from "./thread-route-hydration";
+import { CONTEXT_RENEWAL_PROMPT } from "@t3tools/client-runtime/state/context-window";
+import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
+import { contextRenewalReady, threadContextPercent } from "./threadContext";
 import { ThreadHeader } from "./ThreadHeader";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import {
@@ -1472,10 +1476,16 @@ function ThreadRouteContent(
     delayedSyncLabel !== null &&
     contentPresentation.kind === "ready" &&
     !syncError;
+  const renewalBusy = useRef(false);
+  const contextPercent = threadContextPercent(selectedThreadDetail);
+  const contextLabel =
+    contextPercent === null
+      ? gt`Context unavailable`
+      : gt`${{ percent: contextPercent }}% context used`;
   const inspectorHeader = props.inspectorPresentation ? (
     <ThreadInspectorHeader
       title={selectedThread?.title ?? gt`Thread`}
-      subtitle={threadStatusLabel ?? undefined}
+      subtitle={[contextLabel, threadStatusLabel].filter(Boolean).join(" · ")}
       {...props.inspectorPresentation}
     />
   ) : null;
@@ -1494,6 +1504,62 @@ function ThreadRouteContent(
     selectedThreadDetail.runs.findLast((run) => run.workspacePreparation !== undefined)
       ?.workspacePreparation?.type === "worktree";
   const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
+  const canRenew = contextRenewalReady({
+    connected:
+      routeConnectionState === "connected" &&
+      !environmentUnconfirmed &&
+      selectedThreadDetailState.status === "live" &&
+      !syncError &&
+      !composer.selectedThreadDetailBehindShell,
+    canOperate: canOperateThread,
+    eligible:
+      selectedThreadDetail?.thread.id === selectedThread.id &&
+      selectedThread.activeProviderThreadId != null &&
+      selectedThreadDetail.thread.activeProviderThreadId ===
+        selectedThread.activeProviderThreadId &&
+      selectedThreadCreation === null &&
+      missingWorkspace === null &&
+      selectedThread.archivedAt === null &&
+      !isProviderNativeSubagentThread(selectedThread.source) &&
+      !threadHandoffClosesComposer(selectedThread.handoff) &&
+      !composer.pendingHandoff &&
+      selectedThread.settledOverride !== "settled",
+    active:
+      composer.activeThreadBusy ||
+      composer.activeWorkStartedAt !== null ||
+      composer.isCompacting ||
+      composer.runlessWorkActive ||
+      threadRuntimeIsActive(selectedThread.runtime) ||
+      selectedThread.remoteWorking === true,
+    background:
+      selectedThread.pendingBackgroundTasks.length > 0 ||
+      (selectedThread.runningSubagentCount ?? 0) > 0 ||
+      !!selectedThreadDetail?.providerThreads.some(
+        (provider) => provider.pendingBackgroundTasks?.length,
+      ),
+    pendingRequest:
+      selectedThread.hasPendingApprovals ||
+      selectedThread.hasPendingUserInput ||
+      selectedThread.source.pendingRuntimeRequest != null ||
+      requests.activePendingApproval != null ||
+      requests.activePendingUserInput != null ||
+      !!selectedThreadDetail?.runtimeRequests.some((request) => request.status === "pending"),
+    queued:
+      composer.selectedThreadQueueCount > 0 ||
+      composer.queuedRunEdit !== null ||
+      composer.queueHeld,
+  });
+  const renew = async () => {
+    if (!canRenew || renewalBusy.current) return;
+    renewalBusy.current = true;
+    try {
+      await composer.onSendCommand(CONTEXT_RENEWAL_PROMPT);
+    } catch (error) {
+      Dialog.alert(gt`Could not renew context`, errorDisplayMessage(error, m) ?? gt`Try again.`);
+    } finally {
+      renewalBusy.current = false;
+    }
+  };
   return (
     <>
       {inspectorHeader}
@@ -1519,6 +1585,14 @@ function ThreadRouteContent(
             <ThreadRouteHeader
               title={selectedThread.title}
               project={selectedThreadProject}
+              contextLabel={contextLabel}
+              onRenewContext={
+                serverConfig?.environment.capabilities.contextRenewal === true
+                  ? canRenew
+                    ? renew
+                    : null
+                  : undefined
+              }
               statusLabel={threadStatusLabel}
               statusAccent={syncingMessages}
               environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}

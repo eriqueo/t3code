@@ -6263,6 +6263,7 @@
   "730483f0d07d3c11": "입력창이 사용 중입니다. 준비되면 다시 시도하세요.",
   "271a3606de81e9f3": "앱의 메시지를 받으려면 시작된 스레드가 필요합니다.",
   "94dd8557c6472b2a": "앱의 메시지를 보낼 수 없습니다.",
+  "62e1e2f54fd7e276": "Failed to renew context.",
   "a3bf0c85c10be78d": "사이드 채팅에서는 사이드 채팅을 시작할 수 없습니다.",
   "809d0e3585ae77f9": "서브에이전트 스레드에서는 사이드 채팅을 시작할 수 없습니다.",
   "2bf8fbd744403f7e": "사이드 채팅이 아직 준비되지 않았습니다. 잠시 후 다시 시도하세요.",
@@ -9179,6 +9180,18 @@
     },
     "의 에이전트가 시작했습니다."
   ],
+  "e398ffac9e373fe3": "Context",
+  "0808c341be35a38e": "Conversation context",
+  "478e85d1f1cc8d2d": "Usage unavailable",
+  "cc01433181aa4748": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " tokens used"
+  ],
+  "23c125e35b7f4b83": "Renewal keeps this chat and gives the agent a short handoff. It runs on the next eligible message at 75% of the effective limit, 60 turns, 500 items or two compactions.",
+  "2e9ce8f6c390bbf9": "Renew context",
   "01b498bc46bc79d1": [["name"], " 미리 보기"],
   "8efcc803cb1c777c": "이미지 미리 보기",
   "83d23a73a0803165": "오디오를 사용할 수 없음",

@@ -824,6 +824,13 @@ export interface ProjectionStoreV2Shape {
     Effect.Effect<OrchestrationV2ThreadShellSnapshot, ProjectionStoreV2Error>,
     ProjectionStoreV2Error
   >;
+  readonly contextRuns: (
+    threadId: ThreadId,
+    boundary: number,
+  ) => Effect.Effect<
+    ReadonlyArray<{ id: RunId; ordinal: number; itemCount: number; compactions: number }>,
+    ProjectionStoreV2Error
+  >;
   readonly getThreadShell: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadShell | null, ProjectionStoreV2Error>;
@@ -12372,6 +12379,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       };
     }, Effect.mapError(shellSnapshotReadError));
 
+    // Read counters and indexed item metadata only. Never load tool payloads for the threshold.
+    const contextRuns: ProjectionStoreV2Shape["contextRuns"] = (threadId, boundary) =>
+      sql<{ id: RunId; ordinal: number; itemCount: number; compactions: number }>`
+        SELECT r.run_id AS id, r.ordinal, coalesce(c.item_count, 0) AS itemCount,
+          (SELECT count(*) FROM orchestration_v2_projection_turn_items i
+           WHERE i.run_id=r.run_id AND i.type='compaction' AND i.status='completed') AS compactions
+        FROM orchestration_v2_projection_runs r
+        LEFT JOIN orchestration_v2_projection_turn_item_counts c ON c.thread_id=r.thread_id AND c.run_key=r.run_id
+        WHERE r.thread_id=${threadId} AND r.ordinal>=${boundary} AND r.status='completed'
+          AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items u
+              WHERE u.run_id=r.run_id AND u.type='user_message'
+              AND (json_extract(u.payload_json,'$.scheduledTaskId') IS NOT NULL OR json_extract(u.payload_json,'$.systemWake')=1))
+        ORDER BY r.ordinal DESC LIMIT 60
+      `.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
+
     const getThreadShell: ProjectionStoreV2Shape["getThreadShell"] = (threadId) =>
       sql
         .withTransaction(
@@ -12474,6 +12496,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       listActiveThreads: readOnReader(listActiveThreads),
       readShellSnapshot: readOnReader(readShellSnapshot),
       listOlderSettledThreads: readOnReader(listOlderSettledThreads),
+      contextRuns: readOnReader(contextRuns),
       getThreadShell: readOnReader(getThreadShell),
       hasProviderThread: readOnReader(hasProviderThread),
       findGuestShareThreadId: readOnReader(findGuestShareThreadId),

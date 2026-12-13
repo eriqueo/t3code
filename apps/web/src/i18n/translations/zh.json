@@ -6100,6 +6100,7 @@
   "730483f0d07d3c11": "输入框正忙，请在就绪后重试。",
   "271a3606de81e9f3": "来自应用的消息需要已开始的会话。",
   "94dd8557c6472b2a": "无法发送应用的消息。",
+  "62e1e2f54fd7e276": "Failed to renew context.",
   "a3bf0c85c10be78d": "侧聊中不能再开始侧聊。",
   "809d0e3585ae77f9": "子智能体会话不能开始侧聊。",
   "2bf8fbd744403f7e": "侧聊尚未就绪，请稍后重试。",
@@ -8980,6 +8981,18 @@
     },
     " 上的智能体通过已关联的环境启动。"
   ],
+  "e398ffac9e373fe3": "Context",
+  "0808c341be35a38e": "Conversation context",
+  "478e85d1f1cc8d2d": "Usage unavailable",
+  "cc01433181aa4748": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " tokens used"
+  ],
+  "23c125e35b7f4b83": "Renewal keeps this chat and gives the agent a short handoff. It runs on the next eligible message at 75% of the effective limit, 60 turns, 500 items or two compactions.",
+  "2e9ce8f6c390bbf9": "Renew context",
   "01b498bc46bc79d1": ["预览 ", ["name"]],
   "8efcc803cb1c777c": "预览图片",
   "83d23a73a0803165": "音频不可用",

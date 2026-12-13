@@ -1,5 +1,6 @@
 import {
   AuthOrchestrationOperateScope,
+  CONTEXT_RENEWAL_PROMPT,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   MessageId,
@@ -571,29 +572,32 @@ describe("mobile task permissions", () => {
     );
   });
 
-  it("queues a goal command with the thread's settings and leaves the draft alone", async () => {
-    state.grantedEnvironments.add("secondary");
-    state.draft.modelSelection = {
-      instanceId: ProviderInstanceId.make("claudeAgent"),
-      model: "claude-sonnet-5-5",
-    };
-    Object.assign(state.draft, { runtimeMode: "approval-required" });
-    const composer = useThreadComposerState(NO_SIDE_CHATS);
-    expect(await composer.onSendCommand("/goal clear")).toBe("message");
-    expect(state.enqueue).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        environmentId: "secondary",
-        threadId: "thread",
-        text: "/goal clear",
-        restoreToDraft: false,
-        attachments: [],
-        modelSelection: state.thread.modelSelection,
-        runtimeMode: state.thread.runtimeMode,
-      }),
-    );
-    expect(state.clearDraft).not.toHaveBeenCalled();
-    expect(state.draft.text).toBe("Keep my draft");
-  });
+  it.each(["/goal clear", CONTEXT_RENEWAL_PROMPT])(
+    "queues %s with the thread's settings and leaves the draft alone",
+    async (command) => {
+      state.grantedEnvironments.add("secondary");
+      state.draft.modelSelection = {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-sonnet-5-5",
+      };
+      Object.assign(state.draft, { runtimeMode: "approval-required" });
+      const composer = useThreadComposerState(NO_SIDE_CHATS);
+      expect(await composer.onSendCommand(command)).toBe("message");
+      expect(state.enqueue).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          environmentId: "secondary",
+          threadId: "thread",
+          text: command,
+          restoreToDraft: false,
+          attachments: [],
+          modelSelection: state.thread.modelSelection,
+          runtimeMode: state.thread.runtimeMode,
+        }),
+      );
+      expect(state.clearDraft).not.toHaveBeenCalled();
+      expect(state.draft.text).toBe("Keep my draft");
+    },
+  );
 
   it("rechecks the operate grant before queueing a command", async () => {
     state.grantedEnvironments.add("secondary");

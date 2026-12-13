@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { CONTEXT_RENEWAL_PROMPT, ProviderInstanceId } from "@t3tools/contracts";
 
 import { Provider, Story, Thread } from "../Story.ts";
 
@@ -85,6 +85,43 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       );
     },
   );
+
+  it.effect("renews once at 75 percent while keeping the new user request", () => {
+    const t1 = Thread.ref("auto-renew");
+    return story(
+      Story.runningTurn(t1, "first task"),
+      Story.emit(Provider.assistantMessage(t1, "observed evidence")),
+      Story.emit(Provider.contextUsage(t1, { usedTokens: 75000, maxTokens: 100000 })),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "second task")),
+      Story.turnStarts(t1, /observed evidence[\s\S]*second task/, { provider: codex }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "third task")),
+      Story.turnStarts(t1, "third task", { provider: codex }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.projection(t1, (p) => {
+        assert.isTrue(p.runs[1]?.freshContext);
+        assert.equal(p.runs[1]?.providerThreadId, p.runs[2]?.providerThreadId);
+      }),
+    );
+  });
+  it.effect("renews an idle session with bounded history and the handoff skill", () => {
+    const t1 = Thread.ref("context-renewal");
+    return story(
+      Story.runningTurn(t1, "keep the original"),
+      Story.emit(Provider.assistantMessage(t1, "verified decision")),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, CONTEXT_RENEWAL_PROMPT)),
+      Story.turnStarts(t1, /verified decision[\s\S]*Use the handoff skill for context renewal/, {
+        provider: codex,
+      }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.projection(t1, (p) => {
+        assert.isTrue(p.runs.at(-1)?.freshContext);
+        assert.notEqual(p.runs[0]?.providerThreadId, p.runs[1]?.providerThreadId);
+      }),
+    );
+  });
 
   it.effect(
     "starts a clean context boundary on freshContext and never leaks earlier runs to a later provider",

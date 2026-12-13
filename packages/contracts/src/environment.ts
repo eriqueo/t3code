@@ -238,6 +238,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Server accepts `{ type: "once" }` scheduled tasks; older servers reject them on save. */
   oneTimeSchedules: Schema.optionalKey(Schema.Boolean),
   /** Server honors `freshContext` on sends; older servers ignore it and keep the old context. */
+  contextRenewal: Schema.optionalKey(Schema.Boolean),
   freshContext: Schema.optionalKey(Schema.Boolean),
   /** Server honors `quiet` on dispatches; older servers ignore it and alert as usual. */
   quietRuns: Schema.optionalKey(Schema.Boolean),

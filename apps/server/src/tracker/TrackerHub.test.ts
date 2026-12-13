@@ -2199,6 +2199,18 @@ describe("native ticket reads (infra-269)", () => {
     );
   });
 
+  it("redirects retired foreground owners only while unambiguous on this host", () => {
+    const active = {
+      status: "active",
+      thread: { host: "work", threadId: "new", earlier: ["old"] },
+    };
+    const lookup = (extra: unknown) =>
+      TrackerHub.backgroundSuccessorFromHub({ projects: { active, extra } }, "work", "old");
+    assert.strictEqual(lookup(null), "new");
+    assert.strictEqual(lookup({ thread: { host: "work", threadId: "old" } }), null);
+    assert.strictEqual(lookup({ thread: { ...active.thread, threadId: "other" } }), null);
+  });
+
   it("names the live background thread that replaced an earlier one, and only that", () => {
     const folio = {
       projects: {

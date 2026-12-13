@@ -1,3 +1,5 @@
+import { CONTEXT_RENEWAL_PROMPT } from "@t3tools/contracts";
+import { renewalDue } from "./contextRenewal.ts";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
@@ -8587,7 +8589,86 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       dispatchMode = { type: "start_immediately" };
     }
-    const freshContext = command.freshContext === true;
+    const manualRenewal =
+      command.createdBy === "user" &&
+      command.text === CONTEXT_RENEWAL_PROMPT &&
+      !command.freshContext;
+    const prior = conversationProviderThread(projection);
+    const canRenew =
+      prior !== undefined &&
+      command.createdBy === "user" &&
+      command.dispatchMode.type === "start_immediately" &&
+      dispatchMode.type === "start_immediately" &&
+      !command.freshContext &&
+      !command.systemWake &&
+      !command.quiet &&
+      !command.idleCompaction &&
+      !command.notification &&
+      !command.guestMessageId &&
+      !command.scheduledTaskId &&
+      !command.linkedSender &&
+      !command.senderThreadId &&
+      !command.outputSchema &&
+      !command.sourcePlanRef &&
+      !command.delegatedCompletion &&
+      !command.text.trimStart().startsWith("/") &&
+      keepRunIds.length === 0 &&
+      goalCommand === null &&
+      projection.thread.archivedAt === null &&
+      projection.thread.deletedAt === null &&
+      latestExecutedRun(projection.runs)?.status === "completed" &&
+      !projection.runs.some((run) => isActiveRun(run) || run.status === "queued") &&
+      !projection.runtimeRequests.some((r) => r.status === "pending") &&
+      !projection.providerThreads.some(
+        (p) =>
+          (p.pendingBackgroundTasks?.length ?? 0) > 0 ||
+          (p.goal != null && p.goal.status !== "complete"),
+      ) &&
+      !projection.subagents.some((task) =>
+        ["pending", "running", "waiting"].includes(task.status),
+      ) &&
+      !projection.contextTransfers.some((t) => t.status === "pending");
+    const contextRuns = canRenew
+      ? yield* projectionStore
+          .contextRuns(command.threadId, contextBoundaryOrdinal(projection))
+          .pipe(mapDispatchError(command))
+      : [];
+    const usage =
+      projection.providerTurns.findLast(
+        (turn) => turn.providerThreadId === prior?.id && turn.tokenUsage != null,
+      )?.tokenUsage ?? prior?.contextUsage;
+    const recent = contextRuns.slice(0, 8);
+    const renewalItems =
+      recent.length > 0 && (manualRenewal || renewalDue(contextRuns, usage))
+        ? (yield* projectionStore
+            .getThreadRecords(command.threadId, ["turnItems"], {
+              turnItemRunIds: recent.map((r) => r.id),
+              turnItemTypes: ["user_message", "assistant_message"],
+            })
+            .pipe(mapDispatchError(command))).turnItems.filter(
+            (item) =>
+              item.parentItemId === null &&
+              (item.type === "assistant_message" ||
+                (item.type === "user_message" && !item.scheduledTaskId && !item.systemWake)),
+          )
+        : [];
+    const renewal =
+      prior && renewalItems.length > 0
+        ? {
+            from: recent.at(-1)!.ordinal,
+            to: recent[0]!.ordinal,
+            source: prior.id,
+            instance: prior.providerInstanceId,
+          }
+        : undefined;
+    if (manualRenewal && !renewal)
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Renewal needs a completed conversation with no pending work, goals or approvals.",
+      });
+    const freshContext = command.freshContext === true || renewal !== undefined;
+
     // A result is asked of one whole turn, so a send that declares one never joins a running turn.
     // A run that continues one cut short still owes that run's result.
     const continuedRunId =
@@ -9554,24 +9635,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           driver: adapter.driver,
           nativeThreadId: `pending:${runId}`,
         });
-      const legacyImportHandoff = shouldPrepareLegacyImportHandoff({
-        hasNativeHistory:
-          activeProviderThread !== undefined && activeProviderThread.nativeThreadRef !== null,
-        historyOrigin: projection.thread.historyOrigin,
-        hasCompletedRun: latestCompletedRun !== undefined,
-        legacyImportItemCount: legacyImportItems.length,
-      })
-        ? yield* contextHandoffService
-            .prepareLegacyImport({
-              threadId: command.threadId,
-              targetRunId: runId,
-              toProviderThreadId: providerThreadId,
-              toProviderInstanceId: modelSelection.instanceId,
-              items: legacyImportItems,
-              createdAt: now,
-            })
-            .pipe(mapDispatchError(command))
-        : null;
+      const legacyImportHandoff =
+        renewal ||
+        shouldPrepareLegacyImportHandoff({
+          hasNativeHistory:
+            activeProviderThread !== undefined && activeProviderThread.nativeThreadRef !== null,
+          historyOrigin: projection.thread.historyOrigin,
+          hasCompletedRun: latestCompletedRun !== undefined,
+          legacyImportItemCount: legacyImportItems.length,
+        })
+          ? yield* contextHandoffService
+              .prepareLegacyImport({
+                threadId: command.threadId,
+                targetRunId: runId,
+                toProviderThreadId: providerThreadId,
+                toProviderInstanceId: modelSelection.instanceId,
+                items: renewal ? renewalItems : legacyImportItems,
+                ...(renewal ? { renewal } : {}),
+                createdAt: now,
+              })
+              .pipe(mapDispatchError(command))
+          : null;
       const providerThread: OrchestrationV2ProviderThread =
         reusableProviderThread === undefined
           ? {

@@ -491,6 +491,41 @@ it.each(["new", "existing"] as const)(
   },
 );
 
+it("shows the context meter on phones and sends the renewal skill", async () => {
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  await using _size = { [Symbol.asyncDispose]: () => page.viewport(1400, 900) };
+  const thread = threadWithHistory("phone-typing", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await page.viewport(390, 844);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await page.getByRole("button", { name: /^Context / }).click();
+  await page.getByRole("button", { name: "Renew context" }).click();
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        text: expect.stringContaining("Use the handoff skill for context renewal."),
+      }),
+    ),
+  );
+});
+
 it("keeps the focused phone composer on a single line without covering the draft", async () => {
   const style = document.createElement("style");
   style.textContent = stylesheet;

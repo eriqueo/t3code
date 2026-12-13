@@ -10,6 +10,7 @@ import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
+import { CONTEXT_RENEWAL_PROMPT } from "@t3tools/client-runtime/state/context-window";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
 import { useFocusComposerOnThreadOpen } from "./chat/useFocusComposerOnThreadOpen";
@@ -3008,6 +3009,9 @@ export default function ChatView(props: ChatViewProps) {
     pendingApprovals.length > 0 ||
     pendingUserInputs.length > 0;
   // A typed /compact queues behind a running turn, so only the immediate compaction waits for idle.
+  const renewContext = useStableCallback(() => {
+    void sendStandaloneCommand(CONTEXT_RENEWAL_PROMPT, gt`Failed to renew context.`);
+  });
   const compactDisabled = compactThreadUnavailable || isWorking || missingWorkspace !== null;
   // The context window is the current conversation's, so neither a handoff destination nor
   // the fresh session armed by /clear inherits it.
@@ -4093,6 +4097,23 @@ export default function ChatView(props: ChatViewProps) {
             {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
             {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
             <ChatHeader
+              contextWindow={activeContextWindow}
+              onRenewContext={
+                serverConfig?.environment.capabilities.contextRenewal &&
+                activeMessageCount > 0 &&
+                !isWorking &&
+                !pendingBackgroundTasks.length &&
+                !pendingApprovals.length &&
+                !pendingUserInputs.length &&
+                !threadDetailLoading &&
+                !isPreparingWorktree &&
+                !activeEnvironmentUnavailable &&
+                !isRevertingCheckpoint &&
+                !missingWorkspace &&
+                !feedbackUploading
+                  ? renewContext
+                  : null
+              }
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
               isServerThread={isServerThread}

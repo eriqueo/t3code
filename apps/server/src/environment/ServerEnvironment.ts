@@ -294,6 +294,7 @@ export const make = Effect.gen(function* () {
       ignoredFileSearch: true,
       triage: true,
       oneTimeSchedules: true,
+      contextRenewal: true,
       freshContext: true,
       quietRuns: true,
       systemWakes: true,
