@@ -372,9 +372,23 @@ describe("AgentAwarenessRelay", () => {
       yield* relay.publishThread(THREAD_ID);
       yield* setShell(shell({ status: "completed" }));
       const child = waitingChild();
+      if (kind === "user_input") {
+        // A question the parent can answer must not alert the phone.
+        yield* setShell({
+          ...child,
+          pendingRuntimeRequest: { ...child.pendingRuntimeRequest!, kind, blocking: true },
+        });
+        yield* relay.publishThread(CHILD_THREAD_ID);
+        assert.equal(publications.length, 1);
+      }
       yield* setShell({
         ...child,
-        pendingRuntimeRequest: { ...child.pendingRuntimeRequest!, kind, blocking: true },
+        pendingRuntimeRequest: {
+          ...child.pendingRuntimeRequest!,
+          kind,
+          blocking: true,
+          userOnly: kind === "user_input",
+        },
       });
       yield* relay.publishThread(CHILD_THREAD_ID);
       assert.equal(publications.length, 2);

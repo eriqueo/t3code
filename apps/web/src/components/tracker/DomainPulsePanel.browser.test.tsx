@@ -234,12 +234,12 @@ const samplePulse = (): TrackerDomainPulse => ({
   },
 });
 
-it("navigates Pulse, Projects and Trains with live counts and answers decisions in place including free-text overrides", async () => {
+function renderSampleDomain() {
   state.pulse = samplePulse();
   state.commands = [];
   state.sentMessages = [];
 
-  await using screen = await render(
+  return render(
     <DomainPulsePanel
       environmentId={environmentId}
       threadId="t-orch"
@@ -251,7 +251,10 @@ it("navigates Pulse, Projects and Trains with live counts and answers decisions 
       }}
     />,
   );
+}
 
+it("navigates Pulse and Projects with live counts", async () => {
+  await using screen = await renderSampleDomain();
   // Header shows live uncapped counts.
   await expect.element(screen.getByText("14 active")).toBeVisible();
   await expect.element(screen.getByText("5 running")).toBeVisible();
@@ -289,6 +292,11 @@ it("navigates Pulse, Projects and Trains with live counts and answers decisions 
   await expect.element(screen.getByText("Shelved wait")).toBeVisible();
 
   await pulseTab.click();
+  await expect.element(screen.getByText("Choose rollout targets")).toBeVisible();
+});
+
+it("answers a decision with free text, acknowledges a wait and replies", async () => {
+  await using screen = await renderSampleDomain();
   // Typing a free-text override on a choice card submits via trackerAnswerDomainCard without an option.
   await screen.getByRole("textbox", { name: "Comment on Choose rollout targets" }).fill("all");
   await screen.getByRole("button", { name: "Send Custom Answer" }).click();
@@ -340,7 +348,11 @@ it("navigates Pulse, Projects and Trains with live counts and answers decisions 
     },
   });
   expect(state.sentMessages).toHaveLength(0);
+});
 
+it("sends a steer and refuses to send after the orchestrator is relinked", async () => {
+  await using screen = await renderSampleDomain();
+  const projectsTab = screen.getByRole("tab", { name: /^Projects/ });
   // Sending a project Steer shows a receipt while keeping controls available for follow-up actions.
   await projectsTab.click();
   state.ownerWorkId = "infra-orchestrator";

@@ -144,6 +144,7 @@ it.layer(Layer.mock(SecretResolver.SecretResolver)({}))(
               expect(ordinaryCalls.map((input) => input.instanceId)).toEqual([personalId]);
               expect(reviewCalls).toEqual([
                 {
+                  usageAccess: expect.anything(),
                   instanceId: reservedId,
                   displayName: "Review",
                   accentColor: undefined,

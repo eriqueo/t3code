@@ -1563,7 +1563,7 @@ describe("AcpRegistryAdapterV2", () => {
       const compactStdio = (authorization: string) =>
         stdio(authorization).map((server) => ({
           ...server,
-          env: [...server.env, { name: "T3_ACP_MCP_TOOL_EXPOSURE", value: "compact" }],
+          env: [...server.env, { name: "T3_ACP_MCP_TOOL_EXPOSURE", value: "deferred-proxy" }],
         }));
       assert.deepEqual(
         yield* sessionMcpServers({
