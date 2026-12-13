@@ -47,6 +47,8 @@ import { toastManager } from "../ui/toast";
 import { ReplyReviewDialog } from "./ReplyReviewDialog";
 import { PermissionGrantCard } from "./PermissionGrantCard";
 import { TrackerHubNotice } from "./TrackerPanel";
+import { ReviewRequest } from "./DecisionEvidence";
+import { PulseInsights } from "./PulseInsights";
 import { UnifiedDecisionCard, type UnifiedImmediateSubmission } from "./UnifiedDecisionCard";
 import { UnifiedProjectTitle } from "./UnifiedProjectTitle";
 import {
@@ -2319,40 +2321,64 @@ export function DomainPulsePanel(props: {
                             }}
                           />
                         ) : (
-                          <UnifiedDecisionCard
-                            cardKey={decision.key}
-                            idBadge={gt`${{ id: decision.cardId }} · ${{
-                              kind:
-                                cardKindWord(decision.kind) === "Question"
-                                  ? gt({ context: "kind of Pulse card" })`Question`
-                                  : gt({ context: "kind of Pulse card" })`Decision`,
-                            }}`}
-                            brief
-                            urgency={decision.urgency}
-                            project={
-                              <UnifiedProjectTitle
-                                environmentId={props.environmentId}
-                                title={decision.projectTitle}
-                                link={decision.link}
-                                hubProject={decision.project}
+                          <>
+                            <UnifiedDecisionCard
+                              projectId={decision.project}
+                              cardKey={decision.key}
+                              idBadge={gt`${{ id: decision.cardId }} · ${{
+                                kind:
+                                  cardKindWord(decision.kind) === "Question"
+                                    ? gt({ context: "kind of Pulse card" })`Question`
+                                    : gt({ context: "kind of Pulse card" })`Decision`,
+                              }}`}
+                              brief
+                              urgency={decision.urgency}
+                              project={
+                                <UnifiedProjectTitle
+                                  environmentId={props.environmentId}
+                                  title={decision.projectTitle}
+                                  link={decision.link}
+                                  hubProject={decision.project}
+                                />
+                              }
+                              title={decision.title}
+                              question={decision.question}
+                              context={decision.context}
+                              cardKind={decision.kind}
+                              options={decision.options}
+                              hubUrl={`${TRACKER_PUBLIC_URL}/p/${encodeURIComponent(decision.project)}/decisions?card=${encodeURIComponent(decision.cardId)}`}
+                              status="open"
+                              showStatus={false}
+                              disabled={busyKey !== null || !canAnswerCard}
+                              pending={busyKey === decision.key}
+                              mode="immediate"
+                              onImmediateSubmit={(submission) =>
+                                handleAnswerDecision(decision, submission)
+                              }
+                              compact
+                            />
+                            {canSendToConversation && canAnswerCard ? (
+                              <ReviewRequest
+                                key={JSON.stringify([
+                                  decision.key,
+                                  decision.version,
+                                  pulse.cardHashes?.[decision.key],
+                                ])}
+                                cardKey={decision.key}
+                                version={decision.version}
+                                hash={pulse.cardHashes?.[decision.key]}
+                                disabled={busyKey !== null}
+                                send={async (message) => {
+                                  if (
+                                    !props.onSendToConversation ||
+                                    !(await verifyLiveOrchestratorOwner())
+                                  )
+                                    throw new Error("Owner unavailable");
+                                  await props.onSendToConversation(message);
+                                }}
                               />
-                            }
-                            title={decision.title}
-                            question={decision.question}
-                            context={decision.context}
-                            cardKind={decision.kind}
-                            options={decision.options}
-                            hubUrl={`${TRACKER_PUBLIC_URL}/p/${encodeURIComponent(decision.project)}/decisions?card=${encodeURIComponent(decision.cardId)}`}
-                            status="open"
-                            showStatus={false}
-                            disabled={busyKey !== null || !canAnswerCard}
-                            pending={busyKey === decision.key}
-                            mode="immediate"
-                            onImmediateSubmit={(submission) =>
-                              handleAnswerDecision(decision, submission)
-                            }
-                            compact
-                          />
+                            ) : null}
+                          </>
                         )}
                       </li>
                     ))}
@@ -2413,6 +2439,7 @@ export function DomainPulsePanel(props: {
               ) : null}
             </div>
           )}
+          <PulseInsights pulse={pulse} />
         </Tabs.Panel>
 
         <Tabs.Panel value="tickets" keepMounted className="min-w-0 space-y-3 pt-3">

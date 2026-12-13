@@ -6,6 +6,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { Textarea } from "../ui/textarea";
+import { DecisionEvidence } from "./DecisionEvidence";
 import { leadSentences, plainHeadline } from "./pulseReadability";
 import { cardStatusLabel, trackerWhen } from "./tracker.logic";
 
@@ -43,6 +44,7 @@ export interface UnifiedDecisionCardProps {
   readonly project?: ReactNode;
   readonly title: string;
   readonly question: string;
+  readonly projectId?: string | undefined;
   readonly context?: string | undefined;
   readonly plan?: string | undefined;
   readonly risk?: string | undefined;
@@ -228,6 +230,7 @@ export function UnifiedDecisionCard(props: UnifiedDecisionCardProps) {
 
       {!decided && !isStaged ? (
         <>
+          <DecisionEvidence project={props.projectId} context={props.context} />
           {(props.compact || brief) && details.length > 0 ? (
             <details className="text-xs text-muted-foreground" data-card-details="true">
               <summary className="flex min-h-9 cursor-pointer select-none items-center text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:min-h-6">

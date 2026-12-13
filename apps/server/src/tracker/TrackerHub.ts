@@ -1,5 +1,7 @@
 import {
   TrackerHubError,
+  TrackerPulsePanel,
+  TrackerOutcome,
   trackerCardSeen,
   type TrackerAckDomainWaitInput,
   type TrackerAnswerCardInput,
@@ -49,6 +51,7 @@ import {
   trackerWaitBatch,
 } from "@t3tools/shared/trackerHubProtocol";
 import * as Cache from "effect/Cache";
+import * as Schema from "effect/Schema";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -906,6 +909,9 @@ function sweepOutcomeOf(value: unknown): { sweepOutcome?: TrackerDomainPulseSwee
   };
 }
 
+const decodePanel = Schema.decodeUnknownOption(TrackerPulsePanel);
+const decodeOutcome = Schema.decodeUnknownOption(TrackerOutcome);
+
 export const domainPulseFromHub = (
   value: unknown,
   context: HubReadContext,
@@ -1071,6 +1077,26 @@ export const domainPulseFromHub = (
         };
       }),
     digest: {
+      ...(Array.isArray(digestRaw.panels)
+        ? {
+            panels: list(digestRaw.panels)
+              .slice(0, 6)
+              .flatMap((row) => {
+                const item = decodePanel(row);
+                return item._tag === "Some" ? [item.value] : [];
+              }),
+          }
+        : {}),
+      ...(Array.isArray(digestRaw.outcomes)
+        ? {
+            outcomes: list(digestRaw.outcomes)
+              .slice(0, 12)
+              .flatMap((row) => {
+                const item = decodeOutcome(row);
+                return item._tag === "Some" ? [item.value] : [];
+              }),
+          }
+        : {}),
       groupKey: text(digestRaw.groupKey) || `domain-pulse:${domain}`,
       title: text(digestRaw.title) || `${domain} pulse`,
       decisions: list(digestRaw.decisions)

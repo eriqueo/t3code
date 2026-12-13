@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
 
 /**
@@ -758,6 +758,23 @@ export const TrackerDomainPulseSweepOutcome = Schema.Struct({
 });
 export type TrackerDomainPulseSweepOutcome = typeof TrackerDomainPulseSweepOutcome.Type;
 
+export const TrackerPulsePanel = Schema.Struct({
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
+  source: Schema.Literals(["tickets", "projects", "decisions"]),
+  filter: Schema.String.check(Schema.isMaxLength(160)),
+});
+export const TrackerOutcome = Schema.Struct({
+  project: TrackerWorkId,
+  label: TrimmedNonEmptyString.check(Schema.isMaxLength(320)),
+  date: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  runs: NonNegativeInt,
+  retries: NonNegativeInt,
+  delegates: NonNegativeInt,
+  tokens: NonNegativeInt,
+  usd: Schema.NullOr(Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0))),
+  partial: Schema.Boolean,
+});
+
 export const TrackerDomainPulse = Schema.Struct({
   host: Schema.String,
   hubUrl: Schema.String,
@@ -795,6 +812,8 @@ export const TrackerDomainPulse = Schema.Struct({
   ticketsTruncated: Schema.optionalKey(Schema.Boolean),
   ticketsUnavailable: Schema.optionalKey(Schema.Boolean),
   digest: Schema.Struct({
+    panels: Schema.optionalKey(Schema.Array(TrackerPulsePanel).check(Schema.isMaxLength(6))),
+    outcomes: Schema.optionalKey(Schema.Array(TrackerOutcome).check(Schema.isMaxLength(12))),
     groupKey: Schema.String,
     title: Schema.String,
     decisions: Schema.Array(TrackerDomainPulseDecision),

@@ -234,8 +234,8 @@ const samplePulse = (): TrackerDomainPulse => ({
   },
 });
 
-function renderSampleDomain() {
-  state.pulse = samplePulse();
+function renderSampleDomain(pulse = samplePulse()) {
+  state.pulse = pulse;
   state.commands = [];
   state.sentMessages = [];
 
@@ -252,6 +252,86 @@ function renderSampleDomain() {
     />,
   );
 }
+
+it("shows reported evidence, requests a review without answering and filters domain panels", async () => {
+  const pulse = samplePulse();
+  state.ownerWorkId = "infra-orchestrator";
+  await using screen = await renderSampleDomain({
+    ...pulse,
+    cardHashes: { "alpha/pick": "a".repeat(64) },
+    digest: {
+      ...pulse.digest,
+      decisions: pulse.digest.decisions.map((d) => ({
+        ...d,
+        context:
+          "Production rollout\nBlast radius: high\nTested: 22 checks passed\nScreenshot: evidence/layout.png",
+      })),
+      panels: [{ title: "Deployment calls", source: "decisions", filter: "rollout" }],
+      outcomes: [
+        {
+          project: "alpha",
+          label: "Rollout rehearsal",
+          date: "2026-12-13",
+          runs: 3,
+          retries: 1,
+          delegates: 2,
+          tokens: 2000,
+          usd: null,
+          partial: true,
+        },
+      ],
+    },
+  });
+  await expect.element(screen.getByText("22 checks passed")).toBeVisible();
+  await expect.element(screen.getByText("High", { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("link", { name: "Screenshot" }))
+    .toHaveAttribute(
+      "href",
+      "https://projects.hwc.iheartwoodcraft.com/files/alpha/evidence/layout.png",
+    );
+  const review = screen.getByRole("button", { name: "Request independent review" });
+  state.ownerWorkId = null;
+  await review.click();
+  expect(state.sentMessages).toHaveLength(0);
+  state.ownerWorkId = "infra-orchestrator";
+  await review.click();
+  expect(state.sentMessages).toHaveLength(1);
+  expect(state.sentMessages[0]).toContain("alpha/pick");
+  expect(state.sentMessages[0]).not.toContain("Production rollout");
+  expect(state.commands).toHaveLength(0);
+  await screen.getByText("Deployment calls", { exact: true }).click();
+  const search = screen.getByRole("searchbox", { name: "Deployment calls" });
+  await expect.element(search).toHaveValue("rollout");
+  await search.fill("not present");
+  await expect.element(screen.getByText("No matching rows")).toBeVisible();
+  await screen.getByText("Outcome costs", { exact: true }).click();
+  await expect.element(screen.getByText("Cost unknown")).toBeVisible();
+  await expect.element(screen.getByText("Rollout rehearsal")).toBeVisible();
+});
+
+it("keeps unsafe evidence inert and distinguishes missing tickets from no matches", async () => {
+  const pulse = samplePulse();
+  await using screen = await renderSampleDomain({
+    ...pulse,
+    ticketsUnavailable: true,
+    digest: {
+      ...pulse.digest,
+      decisions: pulse.digest.decisions.map((d) => ({
+        ...d,
+        context:
+          "Screenshot: evidence/../other.png\nScreenshot: https://example.org/a.png\nVerified: independent\nSensitivity: none",
+      })),
+      panels: [{ title: "Pending fixes", source: "tickets", filter: "claimed" }],
+    },
+  });
+  expect(screen.getByRole("link", { name: "Screenshot" }).query()).toBeNull();
+  expect(screen.getByText("Agent report").query()).toBeNull();
+  expect(screen.getByRole("button", { name: "Request independent review" }).query()).toBeNull();
+  await screen.getByText("Pending fixes").click();
+  await expect.element(screen.getByText("Tickets unavailable")).toBeVisible();
+  expect(screen.getByText("No matching rows").query()).toBeNull();
+});
 
 it("navigates Pulse and Projects with live counts", async () => {
   await using screen = await renderSampleDomain();

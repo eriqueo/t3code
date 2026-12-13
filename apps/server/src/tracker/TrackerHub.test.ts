@@ -1826,6 +1826,33 @@ describe("TrackerHub", () => {
     }).pipe(Effect.provide(hub.layer));
   });
 
+  it("keeps valid Pulse views and refuses negative or malformed figures", () => {
+    const panel = { title: "Waiting", source: "tickets", filter: "claimed" } as const;
+    const outcome = {
+      project: "alpha",
+      label: "Repair",
+      date: "2026-12-13",
+      runs: 2,
+      retries: 1,
+      delegates: 0,
+      tokens: 992,
+      usd: null,
+      partial: true,
+    };
+    const pulse = TrackerHub.domainPulseFromHub(
+      {
+        domain: "infra",
+        digest: {
+          panels: [panel, { ...panel, source: "html" }],
+          outcomes: [outcome, { ...outcome, usd: -2 }],
+        },
+      },
+      context,
+    );
+    assert.deepStrictEqual(pulse?.digest.panels, [panel]);
+    assert.deepStrictEqual(pulse?.digest.outcomes, [outcome]);
+  });
+
   it("parses sweepActive and ticketCounts.urgent on domainPulse", () => {
     const pulse = TrackerHub.domainPulseFromHub(
       {

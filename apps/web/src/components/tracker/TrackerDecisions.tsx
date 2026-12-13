@@ -92,6 +92,7 @@ function ProjectDecisionCard(props: {
       phase={card.phase || undefined}
       title={card.title}
       question={card.ask}
+      projectId={props.work.id}
       context={card.context || undefined}
       plan={card.plan || undefined}
       risk={card.risk || undefined}
