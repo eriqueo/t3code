@@ -151,21 +151,21 @@ export function UnifiedDecisionCard(props: UnifiedDecisionCardProps) {
 
   const placeholder = isQuestion
     ? isStaged
-      ? gt("Your answer")
-      : gt("Your answer. It goes into the next prompt.")
+      ? gt`Your answer`
+      : gt`Your answer. It goes into the next prompt.`
     : hasOptions
       ? isStaged
-        ? gt("Comment (optional)")
-        : gt("Comment or custom answer (e.g. 'all')")
-      : gt("Comment or instruction (optional). It goes into the next prompt.");
+        ? gt`Comment (optional)`
+        : gt`Comment or custom answer (e.g. 'all')`
+      : gt`Comment or instruction (optional). It goes into the next prompt.`;
 
   const ariaLabel = isStaged
     ? isQuestion
-      ? gt("Your answer")
-      : gt("Comment (optional)")
+      ? gt`Your answer`
+      : gt`Comment (optional)`
     : isQuestion
-      ? gt("Answer {title}", { title: props.title })
-      : gt("Comment on {title}", { title: props.title });
+      ? gt`Answer ${{ title: props.title }}`
+      : gt`Comment on ${{ title: props.title }}`;
 
   return (
     <article
@@ -192,7 +192,7 @@ export function UnifiedDecisionCard(props: UnifiedDecisionCardProps) {
         {props.phase ? <span className="text-muted-foreground">{props.phase}</span> : null}
         {props.urgency === "blocking" ? (
           <Badge variant="warning" size="sm">
-            {gt("Blocking", { $context: "badge: this decision blocks work" })}
+            {gt({ context: "badge: this decision blocks work" })`Blocking`}
           </Badge>
         ) : null}
         {props.project ? <span className="text-muted-foreground">{props.project}</span> : null}
@@ -245,13 +245,13 @@ export function UnifiedDecisionCard(props: UnifiedDecisionCardProps) {
               </div>
             </details>
           ) : props.compact || brief ? null : (
-            <CardField label={gt("Background")} text={props.context} />
+            <CardField label={gt`Background`} text={props.context} />
           )}
           <CardField
-            label={isQuestion || hasOptions ? gt("What your answer changes") : gt("If you approve")}
+            label={isQuestion || hasOptions ? gt`What your answer changes` : gt`If you approve`}
             text={props.plan}
           />
-          <CardField label={gt("Risk", { $context: "decision card field" })} text={props.risk} />
+          <CardField label={gt({ context: "decision card field" })`Risk`} text={props.risk} />
         </>
       ) : null}
 
@@ -270,8 +270,8 @@ export function UnifiedDecisionCard(props: UnifiedDecisionCardProps) {
             <li key={`${entry.at ?? ""}\n${entry.text}`} className="text-sm">
               <span className="text-muted-foreground text-xs">
                 {entry.at
-                  ? gt("You · {at}", { at: trackerWhen(entry.at) })
-                  : gt("You", { $context: "author of a comment" })}
+                  ? gt`You · ${{ at: trackerWhen(entry.at) }}`
+                  : gt({ context: "author of a comment" })`You`}
               </span>
               <p className="whitespace-pre-wrap wrap-anywhere">{entry.text}</p>
             </li>
@@ -285,7 +285,7 @@ export function UnifiedDecisionCard(props: UnifiedDecisionCardProps) {
             <CheckIcon className="size-3.5 shrink-0 text-success-foreground" aria-hidden />
             <span className="wrap-anywhere">
               {props.stagedAnswer.label ??
-                gt("Answered", { $context: "a decision the user already answered" })}
+                gt({ context: "a decision the user already answered" })`Answered`}
             </span>
           </p>
           {props.stagedAnswer.comment !== undefined ? (
@@ -324,8 +324,8 @@ export function UnifiedDecisionCard(props: UnifiedDecisionCardProps) {
                 {options.map((option) => {
                   const description = option.recommended
                     ? option.consequence
-                      ? gt("Recommended. {consequence}", { consequence: option.consequence })
-                      : gt("Recommended")
+                      ? gt`Recommended. ${{ consequence: option.consequence }}`
+                      : gt`Recommended`
                     : option.consequence;
                   return (
                     <label
@@ -343,7 +343,7 @@ export function UnifiedDecisionCard(props: UnifiedDecisionCardProps) {
                         >
                           {option.label}
                           {option.recommended ? (
-                            <span className="sr-only"> ({gt("Recommended")})</span>
+                            <span className="sr-only"> ({gt`Recommended`})</span>
                           ) : null}
                         </span>
                         {option.consequence !== undefined ? (
@@ -440,8 +440,8 @@ export function UnifiedDecisionCard(props: UnifiedDecisionCardProps) {
                   {options.map((option) => {
                     const description = option.recommended
                       ? option.consequence
-                        ? gt("Recommended. {consequence}", { consequence: option.consequence })
-                        : gt("Recommended")
+                        ? gt`Recommended. ${{ consequence: option.consequence }}`
+                        : gt`Recommended`
                       : option.consequence;
                     return (
                       <Button

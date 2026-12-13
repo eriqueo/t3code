@@ -45,13 +45,13 @@ export interface PermissionGrantCardSubject {
 }
 
 function formatDuration(seconds: number, gt: Gt): string {
-  if (seconds < 60) return gt("{seconds}s", { seconds });
+  if (seconds < 60) return gt`${{ seconds }}s`;
   if (seconds % 3600 === 0) {
     const hours = seconds / 3600;
-    return hours === 1 ? gt("1 hour") : gt("{hours} hours", { hours });
+    return hours === 1 ? gt`1 hour` : gt`${{ hours }} hours`;
   }
   const mins = Math.round(seconds / 60);
-  return gt("{mins} min", { mins });
+  return gt`${{ mins }} min`;
 }
 
 function formatTimestamp(iso: string | null | undefined): string | null {
@@ -72,37 +72,37 @@ function statusMeta(
   switch (status) {
     case "pending":
       return {
-        label: gt("Pending approval"),
+        label: gt`Pending approval`,
         toneClass: "border-border bg-muted text-foreground",
         Icon: ShieldAlertIcon,
       };
     case "approved":
       return {
-        label: gt("Approved"),
+        label: gt`Approved`,
         toneClass: "border-emerald-600/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
         Icon: ShieldCheckIcon,
       };
     case "denied":
       return {
-        label: gt("Denied"),
+        label: gt`Denied`,
         toneClass: "border-destructive/40 bg-destructive/10 text-destructive",
         Icon: XIcon,
       };
     case "revoked":
       return {
-        label: gt("Revoked"),
+        label: gt`Revoked`,
         toneClass: "border-destructive/40 bg-destructive/10 text-destructive",
         Icon: ShieldOffIcon,
       };
     case "expired":
       return {
-        label: gt("Expired"),
+        label: gt`Expired`,
         toneClass: "border-border bg-muted text-muted-foreground",
         Icon: ShieldOffIcon,
       };
     case "exhausted":
       return {
-        label: gt("Uses exhausted"),
+        label: gt`Uses exhausted`,
         toneClass: "border-border bg-muted text-muted-foreground",
         Icon: ShieldOffIcon,
       };
@@ -173,7 +173,7 @@ export function PermissionGrantCard(props: {
       const latest = await fetchTrackerGrant(environmentId, grant.id);
       setLiveState({ key: grantVersionKey, grant: latest });
     } catch (err) {
-      setError(err instanceof Error ? err.message : gt("Could not refresh grant state."));
+      setError(err instanceof Error ? err.message : gt`Could not refresh grant state.`);
     }
     // After the catch rather than in `finally`, which React Compiler cannot compile; the catch never rethrows.
     setBusyAction(null);
@@ -212,9 +212,7 @@ export function PermissionGrantCard(props: {
       setError(
         err instanceof Error
           ? err.message
-          : gt("Failed to {decision} permission grant. Refresh to verify current state.", {
-              decision,
-            }),
+          : gt`Failed to ${{ decision }} permission grant. Refresh to verify current state.`,
       );
     }
     inFlightRef.current = false;
@@ -222,9 +220,9 @@ export function PermissionGrantCard(props: {
   };
 
   const ttlPresets = [
-    { label: gt("15 min"), seconds: 900 },
-    { label: gt("1 hour"), seconds: 3600 },
-    { label: gt("4 hours"), seconds: 14400 },
+    { label: gt`15 min`, seconds: 900 },
+    { label: gt`1 hour`, seconds: 3600 },
+    { label: gt`4 hours`, seconds: 14400 },
   ];
   const ttlChoices = ttlPresets.some((preset) => preset.seconds === grant.ttlSeconds)
     ? ttlPresets
@@ -240,7 +238,7 @@ export function PermissionGrantCard(props: {
       data-v2-item-type={itemTypeAttr}
       data-grant-id={grant.id}
       data-grant-status={status}
-      aria-label={gt("Permission request: {enforcer} {action}", { enforcer, action })}
+      aria-label={gt`Permission request: ${{ enforcer }} ${{ action }}`}
       className="flex min-w-0 flex-col gap-3 border border-border bg-card p-3.5 sm:p-4"
     >
       {contextLabel !== null || grant.threadLink ? (
@@ -280,7 +278,7 @@ export function PermissionGrantCard(props: {
             type="button"
             size="icon-xs"
             variant="ghost-muted"
-            aria-label={gt("Refresh permission grant status")}
+            aria-label={gt`Refresh permission grant status`}
             disabled={busyAction !== null}
             onClick={() => void refreshGrant()}
           >
@@ -299,10 +297,7 @@ export function PermissionGrantCard(props: {
           </dt>
           <dd className="font-medium wrap-anywhere text-foreground">
             {expiryText
-              ? gt("{duration} (until {time})", {
-                  duration: formatDuration(ttlSeconds, gt),
-                  time: expiryText,
-                })
+              ? gt`${{ duration: formatDuration(ttlSeconds, gt) }} (until ${{ time: expiryText }})`
               : formatDuration(ttlSeconds, gt)}
           </dd>
         </div>
@@ -311,7 +306,7 @@ export function PermissionGrantCard(props: {
             <T>Uses</T>
           </dt>
           <dd className="font-medium wrap-anywhere text-foreground">
-            {maxUses !== null ? `${uses} / ${maxUses}` : gt("{uses} (unlimited)", { uses })}
+            {maxUses !== null ? `${uses} / ${maxUses}` : gt`${{ uses }} (unlimited)`}
           </dd>
         </div>
         <div className="col-span-2 min-w-0 sm:col-span-1">
@@ -381,7 +376,7 @@ export function PermissionGrantCard(props: {
               disabled={busyAction !== null}
               onClick={() => void submitDecision("deny")}
             >
-              {busyAction === "deny" ? gt("Denying…") : gt("Deny")}
+              {busyAction === "deny" ? gt`Denying…` : gt`Deny`}
             </Button>
             <Button
               type="button"
@@ -390,7 +385,7 @@ export function PermissionGrantCard(props: {
               onClick={() => void submitDecision("approve")}
             >
               <CheckIcon className="mr-1 size-3.5" aria-hidden />
-              {busyAction === "approve" ? gt("Approving…") : gt("Approve")}
+              {busyAction === "approve" ? gt`Approving…` : gt`Approve`}
             </Button>
           </div>
         </div>
@@ -424,7 +419,7 @@ export function PermissionGrantCard(props: {
             onClick={() => void submitDecision("revoke")}
           >
             <ShieldOffIcon className="mr-1 size-3.5" aria-hidden />
-            {busyAction === "revoke" ? gt("Revoking…") : gt("Revoke")}
+            {busyAction === "revoke" ? gt`Revoking…` : gt`Revoke`}
           </Button>
         </div>
       ) : (

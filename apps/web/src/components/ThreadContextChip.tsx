@@ -4,7 +4,9 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { MessagesSquareIcon } from "lucide-react";
 import { useGT } from "gt-react";
 
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
+import { textDirection } from "~/textDirection";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { useProject, useThreadShell } from "~/state/entities";
 import { orchestrationEnvironment } from "~/state/orchestration";
@@ -40,6 +42,7 @@ export function ThreadContextChip(props: {
   const threadTitle = shell?.title?.trim() || metadata?.title.trim() || props.record.title;
   const title = props.displayTitle?.trim() || threadTitle;
   const navigate = useNavigate();
+  const view = useOwnerWindow();
   return (
     <Tooltip>
       <TooltipTrigger
@@ -59,14 +62,14 @@ export function ThreadContextChip(props: {
                   void navigate({
                     to: "/$environmentId/$threadId",
                     params: buildThreadRouteParams(
-                      resolveThreadOpenRoute({ environmentId, threadId }, shell),
+                      resolveThreadOpenRoute({ environmentId, threadId }, shell, view !== window),
                     ),
                   });
                 }}
                 draggable={false}
               />
             }
-            aria-label={gt("Thread, {title}", { title })}
+            aria-label={gt`Thread, ${{ title }}`}
             data-markdown-copy={props.copyMarkdown}
             className="no-underline"
           >
@@ -75,7 +78,7 @@ export function ThreadContextChip(props: {
             ) : (
               <MessagesSquareIcon />
             )}
-            <ContextChipLabel>{title}</ContextChipLabel>
+            <ContextChipLabel dir={textDirection(title)}>{title}</ContextChipLabel>
           </ContextChip>
         }
       />

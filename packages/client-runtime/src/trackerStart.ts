@@ -1,5 +1,5 @@
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as MFunctionType } from "gt-i18n";
 
 import { squashAtomCommandFailure } from "./state/runtime.ts";
 
@@ -17,8 +17,5 @@ export function trackerFailureText(
 
 export const agentStillStartingText = (host: string, resolve: MFunctionType = mFallback) =>
   resolve(
-    msg(
-      "The agent is still starting on {host}. It will appear in your threads, and as the record's conversation on the Tracker page.",
-      { host },
-    ),
+    msg`The agent is still starting on ${{ host }}. It will appear in your threads, and as the record's conversation on the Tracker page.`,
   );

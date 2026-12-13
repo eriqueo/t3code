@@ -163,6 +163,17 @@ describe("tracker logic", () => {
     expect(workStatus(work("a", { overdue: true })).label).toBe("Overdue");
     expect(workStatus(work("a", { status: "parked" })).label).toBe("Parked");
     expect(workStatus(work("a")).label).toBe("Active");
+    const blocked = work("infra-361", {
+      pulseState: "blocked",
+      goal: "Restore nightly playback",
+      tagline: "Missed recordings",
+    });
+    expect(workStatus(blocked).label).toBe("Blocked");
+    expect(workStatus({ ...blocked, waitingOnYou: true }).label).toBe("Waiting on you");
+    expect(workStatus({ ...blocked, pulseState: "pr-watch" }).label).toBe("Monitoring");
+    expect(workMatchesQuery(blocked, "infra 361")).toBe(true);
+    expect(workMatchesQuery(blocked, "nightly playback")).toBe(true);
+    expect(workMatchesQuery(blocked, "missed recordings")).toBe(true);
   });
 
   it("names the first phase that is not done", () => {

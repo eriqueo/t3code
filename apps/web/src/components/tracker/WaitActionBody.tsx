@@ -55,10 +55,10 @@ export function WaitActionBody(props: {
     try {
       await navigator.clipboard.writeText(command);
       setCopied(true);
-      toastManager.add({ type: "success", title: gt("Command copied") });
+      toastManager.add({ type: "success", title: gt`Command copied` });
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      toastManager.add({ type: "error", title: gt("Could not copy command") });
+      toastManager.add({ type: "error", title: gt`Could not copy command` });
     }
   };
 
@@ -84,7 +84,7 @@ export function WaitActionBody(props: {
             variant="outline"
             className="min-h-11 sm:min-h-7"
             onClick={() => void copyCommand()}
-            aria-label={gt("Copy command")}
+            aria-label={gt`Copy command`}
           >
             <CopyIcon className="size-3" aria-hidden />
             {copied ? <T>Copied</T> : <T>Copy</T>}

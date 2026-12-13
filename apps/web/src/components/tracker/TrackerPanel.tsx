@@ -93,13 +93,13 @@ function LinkThisConversation(props: {
     if (result._tag === "Success") {
       toastManager.add({
         type: "success",
-        title: gt("Linked to {title}", { title: props.work.title }),
+        title: gt`Linked to ${{ title: props.work.title }}`,
       });
       props.onLinked();
     } else if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Could not link this conversation"),
+        title: gt`Could not link this conversation`,
         description: errorText(squashAtomCommandFailure(result)),
       });
     }
@@ -152,13 +152,13 @@ function UnlinkThisConversation(props: {
     if (result._tag === "Success") {
       toastManager.add({
         type: "success",
-        title: gt("Unlinked from {title}", { title: props.work.title }),
+        title: gt`Unlinked from ${{ title: props.work.title }}`,
       });
       props.onUnlinked();
     } else if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Could not unlink this conversation"),
+        title: gt`Could not unlink this conversation`,
         description: errorText(squashAtomCommandFailure(result)),
       });
     }
@@ -212,12 +212,12 @@ function AgentActions(props: {
     if (result === null) {
       toastManager.add({
         type: "success",
-        title: gt("{action} sent to this conversation", { action: label }),
+        title: gt`${{ action: label }} sent to this conversation`,
       });
     } else {
       toastManager.add({
         type: "error",
-        title: gt("Could not send {action}", { action: label }),
+        title: gt`Could not send ${{ action: label }}`,
         description: result,
       });
     }
@@ -290,8 +290,8 @@ function MakeProjectButton(props: { threadId: string; onSend: (text: string) => 
     setSending(false);
     toastManager.add(
       failed === null
-        ? { type: "success", title: gt("Make This a Project sent to this conversation") }
-        : { type: "error", title: gt("Could not send Make This a Project"), description: failed },
+        ? { type: "success", title: gt`Make This a Project sent to this conversation` }
+        : { type: "error", title: gt`Could not send Make This a Project`, description: failed },
     );
   };
   return (
@@ -328,8 +328,8 @@ function WorkPicker(props: {
       {props.makeProject}
       <input
         className="h-9 rounded-md border border-input bg-transparent px-3 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:h-8 sm:text-sm"
-        placeholder={gt("Filter work by name")}
-        aria-label={gt("Filter work by name")}
+        placeholder={gt`Filter work by name`}
+        aria-label={gt`Filter work by name`}
         value={query}
         onChange={(event) => setQuery(event.target.value)}
       />
@@ -341,7 +341,17 @@ function WorkPicker(props: {
               className="flex min-h-11 w-full items-center gap-3 rounded-md px-2 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none sm:min-h-9"
               onClick={() => props.onPick(work.id)}
             >
-              <span className="min-w-0 flex-1 truncate">{work.title}</span>
+              <span className="min-w-0 flex-1 py-2 wrap-anywhere">
+                <span className="block font-medium">{work.title}</span>
+                {work.title !== work.id ? (
+                  <span className="block text-xs text-muted-foreground break-all">{work.id}</span>
+                ) : null}
+                {work.goal.trim() && work.goal.trim() !== work.title.trim() ? (
+                  <span className="mt-1 line-clamp-2 text-xs text-muted-foreground">
+                    {work.goal}
+                  </span>
+                ) : null}
+              </span>
               <TrackerStatusText {...workStatus(work, resolve)} />
             </button>
           </li>
@@ -476,7 +486,7 @@ export function TrackerPanel(props: {
                   portfolio.value?.works.find((entry) => entry.id === work.value?.id)?.standing ===
                   true
                     ? (work.value.closeRefusal ??
-                      gt("This orchestrator is standing and cannot be closed."))
+                      gt`This orchestrator is standing and cannot be closed.`)
                     : null
                 }
                 onSendToConversation={
@@ -493,7 +503,7 @@ export function TrackerPanel(props: {
                           type="button"
                           size="xs"
                           variant="outline"
-                          aria-label={gt("Orchestrator actions")}
+                          aria-label={gt`Orchestrator actions`}
                           data-domain-actions-trigger="true"
                         />
                       }

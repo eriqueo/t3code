@@ -55,7 +55,7 @@ function ProjectDecisionCard(props: {
     const showError = (error: unknown) =>
       toastManager.add({
         type: "error",
-        title: gt("Your answer was not saved"),
+        title: gt`Your answer was not saved`,
         description: errorText(error),
       });
     try {
@@ -105,7 +105,7 @@ function ProjectDecisionCard(props: {
         tone: option.tone,
       }))}
       hubUrl={`${TRACKER_PUBLIC_URL}/p/${encodeURIComponent(props.work.id)}/decisions?card=${encodeURIComponent(card.id)}`}
-      hubNotice={gt("This card has its own review form, which only the hub draws.")}
+      hubNotice={gt`This card has its own review form, which only the hub draws.`}
       status={card.status}
       selectedLabel={card.selectedLabel}
       decidedAt={card.decidedAt}
@@ -141,7 +141,7 @@ function DoneDeciding(props: {
     if (result._tag !== "Success" && !isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Your answers were not sent"),
+        title: gt`Your answers were not sent`,
         description: errorText(squashAtomCommandFailure(result)),
       });
     }
@@ -201,7 +201,7 @@ export function TrackerDecisions(props: {
           onDecisionSaved={props.onDecisionSaved}
         />
       ))}
-      {decided.length > 0 || props.work.handoff.waiting ? (
+      {!props.work.hasScreenedCards && (decided.length > 0 || props.work.handoff.waiting) ? (
         <DoneDeciding environmentId={props.environmentId} work={props.work} canWrite={canWrite} />
       ) : null}
       {decided.map((card) => (

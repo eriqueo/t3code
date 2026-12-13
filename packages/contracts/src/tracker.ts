@@ -54,6 +54,9 @@ export const TrackerDomain = Schema.Struct({
 export type TrackerDomain = typeof TrackerDomain.Type;
 
 export const TrackerWorkSummary = Schema.Struct({
+  /** The same activity signal used by Pulse, absent on older hubs. */
+  pulseState: Schema.optionalKey(Schema.String),
+  tagline: Schema.optionalKey(Schema.String),
   id: Schema.String,
   title: Schema.String,
   goal: Schema.String,
@@ -270,6 +273,8 @@ export const TrackerWorkDetail = Schema.Struct({
   goal: Schema.String,
   /** The record's one-line summary when it has one; empty otherwise. */
   tagline: Schema.String,
+  pulseState: Schema.optionalKey(Schema.String),
+  hasScreenedCards: Schema.optionalKey(Schema.Boolean),
   statusState: Schema.optionalKey(Schema.String),
   statusSummary: Schema.optionalKey(Schema.String),
   statusAt: Schema.optionalKey(Schema.String),

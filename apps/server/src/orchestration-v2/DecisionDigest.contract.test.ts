@@ -1,4 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off processEnvInEffect:off - goldens are hashed byte for byte as Tracker reads them.
+import * as EffectNodeCrypto from "@effect/platform-node/NodeCrypto";
+// oxlint-disable effecttsgo/node-builtin-import -- Hash and read the exact fixture bytes that Tracker consumes.
 
 // Tracker -> T3 -> Tracker contract on real producers: decodes Tracker's golden digest
 // (contracts/tracker, copied from eriqueo/tracker contracts/t3) and captures T3's direct
@@ -82,7 +83,10 @@ const trackerHubLayer = TrackerHub.layerWithHubUrl(hubUrl).pipe(
 );
 const layerTest = Layer.mergeAll(
   layerDatabase,
-  ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+  ProjectionStore.layer.pipe(
+    Layer.provide(layerDatabase),
+    Layer.provide(EffectNodeCrypto.layerDigest),
+  ),
   EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
   ProviderReplayHarness.layerWithRegistry(
     { name: "decision-digest-contract" },
@@ -207,6 +211,7 @@ it.effect("acknowledges live domain pulses and submits answers from historical c
     };
     const text = `${JSON.stringify(produced, null, 2)}\n`;
     const golden = new URL("digest-submit.json", goldens);
+    // oxlint-disable-next-line effecttsgo/process-env-in-effect -- Regeneration is opt-in for this file-backed contract test.
     if (process.env.UPDATE_GOLDENS) {
       NodeFS.writeFileSync(golden, text);
       return;

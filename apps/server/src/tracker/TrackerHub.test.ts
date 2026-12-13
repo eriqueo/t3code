@@ -105,6 +105,8 @@ describe("TrackerHub", () => {
               title: "A",
               status: "active",
               state: "ok",
+              pulseState: "blocked",
+              tagline: "Fix missed assignments",
               open: 1,
               progress: { done: 1, total: 4 },
             },
@@ -128,10 +130,13 @@ describe("TrackerHub", () => {
     assert.deepStrictEqual(
       portfolio.works.map((work) => [work.id, work.title, work.waitingOnYou]),
       [
-        ["a", "A", true],
+        ["a", "A", false], // Pulse supersedes legacy open counts.
         ["parked", "parked", false],
       ],
     );
+    assert.strictEqual(portfolio.works[0]?.pulseState, "blocked");
+    assert.strictEqual(portfolio.works[0]?.tagline, "Fix missed assignments");
+    assert.strictEqual(portfolio.works[1]?.pulseState, undefined);
     assert.deepStrictEqual(portfolio.domains[0]?.workIds, ["a"]);
     assert.deepStrictEqual(portfolio.domains[0]?.subdomains, [
       { id: "development", label: "Development", workIds: ["a"] },
@@ -344,6 +349,22 @@ describe("TrackerHub", () => {
         ["t4", "untitled"],
       ],
     );
+  });
+
+  it("uses Pulse for acknowledged waits and keeps screened questions with the orchestrator", () => {
+    const work = TrackerHub.workFromHub(
+      {
+        project: "p",
+        pulseState: "running",
+        clock: { waitingOnEric: true },
+        cards: [{ id: "a", status: "open", screen: {} }],
+      },
+      context,
+    );
+    assert.strictEqual(work?.waitingOnYou, false);
+    assert.strictEqual(work?.pulseState, "running");
+    assert.strictEqual(work?.hasScreenedCards, true);
+    assert.deepStrictEqual(work?.cards, []);
   });
 
   it("reads phases, waits, cards and the linked thread from a project record", () => {

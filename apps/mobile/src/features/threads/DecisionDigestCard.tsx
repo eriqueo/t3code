@@ -28,7 +28,7 @@ import { Pressable, View } from "react-native";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
-import type { ThreadFeedEntry } from "../../lib/threadActivity";
+import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -182,7 +182,7 @@ function DecisionDigestCard(props: {
       projectActions: [],
     };
     const showSubmitError = (failure: unknown) =>
-      setError(failure instanceof Error ? failure.message : gt("Could not submit your answers."));
+      setError(failure instanceof Error ? failure.message : gt`Could not submit your answers.`);
     const result = await submitDigestToHost(httpBaseUrl, item, input)
       .then((saved) =>
         submitDigest({
@@ -218,27 +218,27 @@ function DecisionDigestCard(props: {
   const openHub = async (url: string) => {
     setError(null);
     if (!/^https?:\/\//i.test(url) || !(await tryOpenWebLink(url))) {
-      setError(gt("Could not open the hub."));
+      setError(gt`Could not open the hub.`);
     }
   };
   const waitChoices: ReadonlyArray<{
     id: Exclude<OrchestrationV2DecisionDigestWaitActionKind, "unacknowledge">;
     label: string;
   }> = [
-    { id: "done", label: gt("Accept") },
-    { id: "reply", label: gt("Reply") },
-    { id: "acknowledge", label: gt("Acknowledge") },
+    { id: "done", label: gt`Accept` },
+    { id: "reply", label: gt`Reply` },
+    { id: "acknowledge", label: gt`Acknowledge` },
   ];
   const waitReceiptLabel = (kind: OrchestrationV2DecisionDigestWaitActionKind) => {
     switch (kind) {
       case "done":
-        return gt("Sent: Accept", { $context: "a wait acceptance sent to the orchestrator" });
+        return gt({ context: "a wait acceptance sent to the orchestrator" })`Sent: Accept`;
       case "reply":
-        return gt("Sent: Reply", { $context: "a wait reply sent to the orchestrator" });
+        return gt({ context: "a wait reply sent to the orchestrator" })`Sent: Reply`;
       case "acknowledge":
-        return gt("Sent: Acknowledged", { $context: "a wait acknowledgement sent to Tracker" });
+        return gt({ context: "a wait acknowledgement sent to Tracker" })`Sent: Acknowledged`;
       case "unacknowledge":
-        return gt("Sent: Unacknowledged", { $context: "a wait unacknowledgement sent to Tracker" });
+        return gt({ context: "a wait unacknowledgement sent to Tracker" })`Sent: Unacknowledged`;
     }
   };
 
@@ -256,7 +256,7 @@ function DecisionDigestCard(props: {
             [decision.key]: { ...current[decision.key], ...next },
           }));
         const commentLabel =
-          decision.kind === "question" ? gt("Your answer") : gt("Comment (optional)");
+          decision.kind === "question" ? gt`Your answer` : gt`Comment (optional)`;
         return (
           <View key={decision.key} className="gap-2 border-t border-border pt-3">
             <Text className="font-t3-medium">{decision.title}</Text>
@@ -264,15 +264,12 @@ function DecisionDigestCard(props: {
             {decision.question ? <Text>{decision.question}</Text> : null}
             {answer ? (
               <Text>
-                {answer.label ?? gt("Answered")}
+                {answer.label ?? gt`Answered`}
                 {answer.comment ? `\n${answer.comment}` : ""}
               </Text>
             ) : decision.kind === "hub" ? (
               decision.url ? (
-                <Button
-                  label={gt("Answer on the hub")}
-                  onPress={() => void openHub(decision.url!)}
-                />
+                <Button label={gt`Answer on the hub`} onPress={() => void openHub(decision.url!)} />
               ) : null
             ) : (
               <>
@@ -322,7 +319,7 @@ function DecisionDigestCard(props: {
             setWaitDrafts((current) => ({ ...current, [key]: { ...current[key], ...next } }));
           }
         };
-        const commentLabel = draft.choice === "reply" ? gt("Your reply") : gt("Comment (optional)");
+        const commentLabel = draft.choice === "reply" ? gt`Your reply` : gt`Comment (optional)`;
         return (
           <View key={rowKey} className="gap-2 border-t border-border pt-3">
             {wait.projectTitle ? <Text className="font-t3-medium">{wait.projectTitle}</Text> : null}
@@ -371,7 +368,7 @@ function DecisionDigestCard(props: {
             className="min-h-11 justify-center"
           >
             <Text className="text-sm text-foreground-muted">
-              {gt("{count} acknowledged until due or worse", { count: acknowledgedWaits.length })}
+              {gt`${{ count: acknowledgedWaits.length }} acknowledged until due or worse`}
             </Text>
           </Pressable>
           {showAcknowledged
@@ -388,7 +385,7 @@ function DecisionDigestCard(props: {
                     <Text className="text-sm">{wait.text}</Text>
                     {wait.acknowledgedUntil ? (
                       <Text className="text-xs text-foreground-muted">
-                        {gt("Until {when}", { when: wait.acknowledgedUntil })}
+                        {gt`Until ${{ when: wait.acknowledgedUntil }}`}
                       </Text>
                     ) : null}
                     {receipt ? (
@@ -397,7 +394,7 @@ function DecisionDigestCard(props: {
                       </Text>
                     ) : canUnack && canAnswer ? (
                       <Button
-                        label={staged ? gt("Unacknowledge staged") : gt("Unacknowledge")}
+                        label={staged ? gt`Unacknowledge staged` : gt`Unacknowledge`}
                         disabled={busy}
                         onPress={() => toggleUnack(key)}
                       />
@@ -417,7 +414,7 @@ function DecisionDigestCard(props: {
             className="min-h-11 justify-center"
           >
             <Text className="text-sm text-foreground-muted">
-              {gt("Waiting on others ({count})", { count: externalWaits.length })}
+              {gt`Waiting on others (${{ count: externalWaits.length }})`}
             </Text>
           </Pressable>
           {showExternal
@@ -444,7 +441,7 @@ function DecisionDigestCard(props: {
         [...actionableWaits.keys()].some((key) => !actedOn.has(key)) ||
         unackWaitActions.length > 0) ? (
         <Button
-          label={gt("Submit")}
+          label={gt`Submit`}
           tone="primary"
           fullWidth
           disabled={!hasSubmission}
@@ -469,7 +466,7 @@ function RadioOption(props: {
     <Pressable
       accessibilityRole="radio"
       accessibilityLabel={props.label}
-      accessibilityHint={props.recommended ? gt("Recommended") : undefined}
+      accessibilityHint={props.recommended ? gt`Recommended` : undefined}
       accessibilityState={{ checked: props.checked, disabled: props.disabled }}
       disabled={props.disabled}
       onPress={props.onPress}

@@ -56,7 +56,7 @@ function ThreadPlacementPickerContent(props: {
   const [domainId, setDomainId] = useState(props.initialDomain ?? menu?.current?.domain ?? null);
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
-  const title = readThreadShell(props.target)?.title ?? gt("this conversation");
+  const title = readThreadShell(props.target)?.title ?? gt`this conversation`;
   const domain = menu?.catalogue.find((entry) => entry.id === domainId) ?? null;
   const currentDomain = menu?.catalogue.find((entry) => entry.id === menu.current?.domain);
   const currentLabel = menu?.current
@@ -85,16 +85,16 @@ function ThreadPlacementPickerContent(props: {
         </DialogTitle>
         <DialogDescription>
           {menu === null
-            ? gt("The tracker hub is not available from this conversation's machine.")
+            ? gt`The tracker hub is not available from this conversation's machine.`
             : currentLabel
-              ? gt('"{title}" is in {place}.', { title, place: currentLabel })
-              : gt('Choose a domain and subdomain for "{title}".', { title })}
+              ? gt`"${{ title }}" is in ${{ place: currentLabel }}.`
+              : gt`Choose a domain and subdomain for "${{ title }}".`}
         </DialogDescription>
       </DialogHeader>
       {menu === null ? null : (
         <DialogPanel>
           <div className="space-y-3">
-            <div className="flex flex-wrap gap-1.5" role="group" aria-label={gt("Domain")}>
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label={gt`Domain`}>
               {menu.catalogue.map((entry) => (
                 <Button
                   key={entry.id}
@@ -109,7 +109,7 @@ function ThreadPlacementPickerContent(props: {
             </div>
             {domain === null ? null : (
               <>
-                <div className="flex flex-wrap gap-1.5" role="group" aria-label={gt("Subdomain")}>
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label={gt`Subdomain`}>
                   {domain.subdomains.map((sub) => {
                     const here =
                       menu.current?.domain === domain.id && menu.current.subdomain === sub.id;
@@ -132,8 +132,8 @@ function ThreadPlacementPickerContent(props: {
                 </div>
                 <Input
                   autoFocus={props.initialDomain !== null}
-                  aria-label={gt("New subdomain name")}
-                  placeholder={gt("New subdomain in {domain}", { domain: domain.label })}
+                  aria-label={gt`New subdomain name`}
+                  placeholder={gt`New subdomain in ${{ domain: domain.label }}`}
                   value={name}
                   maxLength={60}
                   onChange={(event) => setName(event.target.value)}

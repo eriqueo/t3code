@@ -40,7 +40,7 @@ export function useTrackerAgentStart() {
       if (!isAtomCommandInterrupted(result)) {
         toastManager.add({
           type: "error",
-          title: gt("Could not start the agent"),
+          title: gt`Could not start the agent`,
           description: trackerFailureText(result, resolve),
         });
       }
@@ -49,7 +49,7 @@ export function useTrackerAgentStart() {
     if (result.value.threadId === null) {
       toastManager.add({
         type: "info",
-        title: gt("Agent starting"),
+        title: gt`Agent starting`,
         description: agentStillStartingText(result.value.host, resolve),
       });
       return true;

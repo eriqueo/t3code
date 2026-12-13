@@ -75,7 +75,9 @@ export const layer: Layer.Layer<
       readonly runId: RunId;
       readonly scopeId: CheckpointScopeId;
     }) {
-      const context = yield* projections.getCheckpointCaptureContext(input.threadId, input);
+      const context = yield* projections.getCheckpointCaptureContext(input.threadId, input, {
+        preservedCheckpoints: "baselines",
+      });
       const { run, rootNode, scope, providerThread, preservedCheckpointOrdinals, sideChat } =
         context;
       if (isReviewInstance(run?.providerInstanceId, providerThread?.providerInstanceId)) {
@@ -86,7 +88,10 @@ export const layer: Layer.Layer<
       }
       // Runs settle before capture; `waiting` is a run persisted before captures ran after settling.
       const settled =
-        run?.status === "completed" || run?.status === "interrupted" || run?.status === "cancelled";
+        run?.status === "completed" ||
+        run?.status === "interrupted" ||
+        run?.status === "cancelled" ||
+        run?.status === "failed";
 
       // A checkpoint on a settled run proves this at-least-once effect already committed.
       if (run !== undefined && run.checkpointId !== null && settled) {
@@ -264,7 +269,8 @@ export const layer: Layer.Layer<
             !legacyWaiting &&
             currentRun.status !== "completed" &&
             currentRun.status !== "interrupted" &&
-            currentRun.status !== "cancelled"
+            currentRun.status !== "cancelled" &&
+            currentRun.status !== "failed"
           ) {
             return;
           }
@@ -275,6 +281,7 @@ export const layer: Layer.Layer<
               ? []
               : (yield* projections.getThreadRecords(input.threadId, ["turnItems"], {
                   turnItemTypes: ["run_interrupt_request", "run_interrupt_result"],
+                  turnItemStatuses: ["completed", "interrupted"],
                   turnItemRunIds: [run.id],
                 })).turnItems;
           const stopRequest = stopSignals.some((item) => item.type === "run_interrupt_result")

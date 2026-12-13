@@ -18,7 +18,7 @@ import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { formatMonthDayTime } from "../../timestampFormat";
-import { ScheduledRelativeLabel } from "../settings/ScheduledTasksSettings";
+import { ScheduledRelativeLabel } from "../settings/ScheduledRelativeLabel";
 import { scheduleLabel } from "../settings/scheduledTasksSettings.logic";
 import { Badge } from "../ui/badge";
 import { TrackerLink } from "./TrackerLink";
@@ -72,14 +72,14 @@ function watchState(
   gt: Gt,
 ): { readonly label: string; readonly variant: "info" | "warning" | "error" | "outline" } {
   if (watch.unlinked === true) {
-    return { label: gt("Cannot fire · no conversation"), variant: "error" };
+    return { label: gt`Cannot fire · no conversation`, variant: "error" };
   }
-  if (watch.fired === "failed") return { label: gt("Wake failed"), variant: "error" };
-  if (watch.fired !== undefined) return { label: gt("Fired · waking"), variant: "info" };
+  if (watch.fired === "failed") return { label: gt`Wake failed`, variant: "error" };
+  if (watch.fired !== undefined) return { label: gt`Fired · waking`, variant: "info" };
   if (watch.snoozedUntil !== undefined && Date.parse(watch.snoozedUntil) > Date.now()) {
-    return { label: gt("Snoozed"), variant: "outline" };
+    return { label: gt`Snoozed`, variant: "outline" };
   }
-  return { label: gt("Waiting"), variant: "warning" };
+  return { label: gt`Waiting`, variant: "warning" };
 }
 
 function Field(props: { readonly label: string; readonly children: ReactNode }) {
@@ -218,7 +218,7 @@ function TrainItemRow(props: {
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
         <Badge variant={inFlight ? "info" : "warning"} size="sm">
-          {inFlight ? gt("Shipping") : gt("Waiting")}
+          {inFlight ? gt`Shipping` : gt`Waiting`}
         </Badge>
         <span className="min-w-0 text-sm font-medium wrap-anywhere text-foreground">
           <UnifiedProjectTitle
@@ -235,32 +235,30 @@ function TrainItemRow(props: {
           <span className="tabular-nums">{formatAge(item.ageSec)}</span>
         ) : null}
       </div>
-      <Drilldown group={`holds-${props.domainId}`} label={gt("Details")}>
+      <Drilldown group={`holds-${props.domainId}`} label={gt`Details`}>
         <dl className="flex min-w-0 flex-col gap-1">
           {item.branch !== undefined ? (
-            <Field label={gt("Branch")}>
+            <Field label={gt`Branch`}>
               <span className="font-mono wrap-anywhere">{item.branch}</span>
             </Field>
           ) : null}
           {item.head !== undefined ? (
-            <Field label={gt("Commit")}>
+            <Field label={gt`Commit`}>
               <span className="font-mono">{item.head.slice(0, 12)}</span>
             </Field>
           ) : null}
           {item.hosts !== undefined && item.hosts.length > 0 ? (
-            <Field label={gt("Hosts")}>{item.hosts.join(", ")}</Field>
+            <Field label={gt`Hosts`}>{item.hosts.join(", ")}</Field>
           ) : null}
           {item.requires !== undefined ? (
-            <Field label={gt("Needs first")}>
+            <Field label={gt`Needs first`}>
               <span className="font-mono">{item.requires}</span>
             </Field>
           ) : null}
-          {item.at !== undefined ? <Field label={gt("Queued")}>{when(item.at)}</Field> : null}
-          {item.since !== undefined ? (
-            <Field label={gt("Started")}>{when(item.since)}</Field>
-          ) : null}
+          {item.at !== undefined ? <Field label={gt`Queued`}>{when(item.at)}</Field> : null}
+          {item.since !== undefined ? <Field label={gt`Started`}>{when(item.since)}</Field> : null}
           {item.check !== undefined ? (
-            <Field label={gt("Live check")}>
+            <Field label={gt`Live check`}>
               <code className="font-mono whitespace-pre-wrap wrap-anywhere">{item.check}</code>
             </Field>
           ) : null}
@@ -281,8 +279,8 @@ function TrainGroup(props: {
   const gt = useGT();
   const { train } = props;
   const parts: Array<string> = [];
-  if (train.inFlight > 0) parts.push(gt("{count} shipping", { count: train.inFlight }));
-  if (train.waiting > 0) parts.push(gt("{count} waiting", { count: train.waiting }));
+  if (train.inFlight > 0) parts.push(gt`${{ count: train.inFlight }} shipping`);
+  if (train.waiting > 0) parts.push(gt`${{ count: train.waiting }} waiting`);
   return (
     <div className="flex min-w-0 flex-col gap-1" data-hold-train={train.repo}>
       <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
@@ -348,35 +346,31 @@ function WatchRow(props: {
         </span>
         {watch.fromProject !== undefined ? (
           <span className="min-w-0 wrap-anywhere">
-            {gt("handed over by {project}", { project: watch.fromProject })}
+            {gt`handed over by ${{ project: watch.fromProject }}`}
           </span>
         ) : watch.ownerTitle !== undefined ? (
-          <span className="min-w-0 wrap-anywhere">
-            {gt("set by {owner}", { owner: watch.ownerTitle })}
-          </span>
+          <span className="min-w-0 wrap-anywhere">{gt`set by ${{ owner: watch.ownerTitle }}`}</span>
         ) : null}
-        {setAt !== null ? <span>{gt("since {when}", { when: setAt })}</span> : null}
-        {snoozed !== null ? <span>{gt("snoozed until {when}", { when: snoozed })}</span> : null}
+        {setAt !== null ? <span>{gt`since ${{ when: setAt }}`}</span> : null}
+        {snoozed !== null ? <span>{gt`snoozed until ${{ when: snoozed }}`}</span> : null}
       </p>
-      <Drilldown group={`holds-${props.domainId}`} label={gt("Follow-up when it fires")}>
+      <Drilldown group={`holds-${props.domainId}`} label={gt`Follow-up when it fires`}>
         {watch.note !== undefined ? (
-          <FollowUp title={gt("Then")} text={watch.note} />
+          <FollowUp title={gt`Then`} text={watch.note} />
         ) : (
           <p className="text-xs text-destructive-foreground">
             <T>No follow-up recorded. Add a note so this wait is not lost.</T>
           </p>
         )}
         <dl className="flex min-w-0 flex-col gap-1">
-          {watch.repo !== undefined ? <Field label={gt("Repo")}>{watch.repo}</Field> : null}
+          {watch.repo !== undefined ? <Field label={gt`Repo`}>{watch.repo}</Field> : null}
           {watch.branch !== undefined ? (
-            <Field label={gt("Branch")}>
+            <Field label={gt`Branch`}>
               <span className="font-mono">{watch.branch}</span>
             </Field>
           ) : null}
-          {watch.served !== undefined ? (
-            <Field label={gt("Served by")}>{watch.served}</Field>
-          ) : null}
-          <Field label={gt("Watch id")}>
+          {watch.served !== undefined ? <Field label={gt`Served by`}>{watch.served}</Field> : null}
+          <Field label={gt`Watch id`}>
             <span className="font-mono">{watch.id}</span>
           </Field>
         </dl>
@@ -417,11 +411,11 @@ function SoakRow(props: {
         <Badge variant={overdue ? "error" : "warning"} size="sm">
           {soak.until !== undefined
             ? overdue
-              ? gt("Due {date} · overdue", { date: soak.until })
-              : gt("Until {date}", { date: soak.until })
+              ? gt`Due ${{ date: soak.until }} · overdue`
+              : gt`Until ${{ date: soak.until }}`
             : soak.on === "agent"
-              ? gt("Agent soak")
-              : gt("Waiting on others")}
+              ? gt`Agent soak`
+              : gt`Waiting on others`}
         </Badge>
         <span className="min-w-0 text-sm font-medium wrap-anywhere text-foreground">
           {soak.phaseTitle ?? soak.phase ?? soak.projectTitle}
@@ -439,12 +433,12 @@ function SoakRow(props: {
         />
         {soak.phase !== undefined ? <span className="font-mono">{soak.phase}</span> : null}
         {soak.where !== undefined ? (
-          <span className="min-w-0 wrap-anywhere">{gt("at {where}", { where: soak.where })}</span>
+          <span className="min-w-0 wrap-anywhere">{gt`at ${{ where: soak.where }}`}</span>
         ) : null}
-        {soak.since !== undefined ? <span>{gt("since {date}", { date: soak.since })}</span> : null}
+        {soak.since !== undefined ? <span>{gt`since ${{ date: soak.since }}`}</span> : null}
       </p>
-      <Drilldown group={`holds-${props.domainId}`} label={gt("Follow-up when it ends")}>
-        {soak.check !== undefined ? <FollowUp title={gt("Pass check")} text={soak.check} /> : null}
+      <Drilldown group={`holds-${props.domainId}`} label={gt`Follow-up when it ends`}>
+        {soak.check !== undefined ? <FollowUp title={gt`Pass check`} text={soak.check} /> : null}
         {soak.next !== undefined && soak.next.length > 0 ? (
           <div className="flex min-w-0 flex-col gap-1">
             <p className="font-mono text-xs uppercase tracking-wide text-muted-foreground">
@@ -460,16 +454,13 @@ function SoakRow(props: {
                   {step.status === "waiting" ? (
                     <span className="block text-xs text-foreground">
                       {step.until !== undefined
-                        ? gt("Then waits on {on} until {date}", {
-                            on: step.on ?? "?",
-                            date: step.until,
-                          })
-                        : gt("Then waits on {on}", { on: step.on ?? "?" })}
+                        ? gt`Then waits on ${{ on: step.on ?? "?" }} until ${{ date: step.until }}`
+                        : gt`Then waits on ${{ on: step.on ?? "?" }}`}
                     </span>
                   ) : null}
                   {step.gate !== undefined && step.gate !== "auto" ? (
                     <span className="block text-xs text-foreground">
-                      {gt("Gate: {gate}", { gate: step.gate })}
+                      {gt`Gate: ${{ gate: step.gate }}`}
                     </span>
                   ) : null}
                   {step.check !== undefined ? (
@@ -487,7 +478,7 @@ function SoakRow(props: {
         ) : null}
         {soak.budget !== undefined ? (
           <dl className="flex min-w-0 flex-col gap-1">
-            <Field label={gt("Budget")}>{soak.budget}</Field>
+            <Field label={gt`Budget`}>{soak.budget}</Field>
           </dl>
         ) : null}
         <ExternalLink href={`${TRACKER_PUBLIC_URL}/p/${encodeURIComponent(soak.project)}/roadmap`}>
@@ -529,14 +520,14 @@ function TimerRow(props: {
           size="sm"
         >
           {task.blockedByPolicy !== undefined
-            ? gt("Blocked by policy")
+            ? gt`Blocked by policy`
             : !task.enabled
-              ? gt("Paused")
+              ? gt`Paused`
               : task.lastRunStatus === "running"
-                ? gt("Running now")
+                ? gt`Running now`
                 : failed
-                  ? gt("Last run failed")
-                  : gt("Scheduled")}
+                  ? gt`Last run failed`
+                  : gt`Scheduled`}
         </Badge>
         <span className="min-w-0 text-sm font-medium wrap-anywhere text-foreground">
           {task.title}
@@ -544,7 +535,7 @@ function TimerRow(props: {
       </div>
       <p className="text-xs text-muted-foreground wrap-anywhere">
         {props.threadTitle !== undefined
-          ? `${gt("wakes {project}", { project: props.threadTitle })} · `
+          ? `${gt`wakes ${{ project: props.threadTitle }}`} · `
           : null}
         {task.blockedByPolicy !== undefined ? `${task.blockedByPolicy} · ` : null}
         {scheduleLabel(task.schedule, timestampFormat, props.timeZone, task.nextRunAt, m)}
@@ -557,8 +548,8 @@ function TimerRow(props: {
           </>
         ) : null}
       </p>
-      <Drilldown group={`holds-${props.domainId}`} label={gt("What it runs")}>
-        <FollowUp title={gt("Prompt")} text={task.prompt} />
+      <Drilldown group={`holds-${props.domainId}`} label={gt`What it runs`}>
+        <FollowUp title={gt`Prompt`} text={task.prompt} />
         {task.lastRunError !== null ? (
           <p className="text-xs leading-relaxed wrap-anywhere text-destructive-foreground">
             {task.lastRunError}
@@ -672,10 +663,10 @@ export function DomainHoldsPanel(props: {
   };
 
   const pillOptions: ReadonlyArray<TogglePillOption> = [
-    { id: "trains", label: gt("Release Trains"), count: counts.trains, active: show("trains") },
-    { id: "pr", label: gt("PR Waits"), count: counts.pr, active: show("pr") },
-    { id: "soaks", label: gt("Soaks & Timers"), count: counts.soaks, active: show("soaks") },
-    { id: "deps", label: gt("Dependencies"), count: counts.deps, active: show("deps") },
+    { id: "trains", label: gt`Release Trains`, count: counts.trains, active: show("trains") },
+    { id: "pr", label: gt`PR Waits`, count: counts.pr, active: show("pr") },
+    { id: "soaks", label: gt`Soaks & Timers`, count: counts.soaks, active: show("soaks") },
+    { id: "deps", label: gt`Dependencies`, count: counts.deps, active: show("deps") },
   ];
 
   return (
@@ -700,7 +691,7 @@ export function DomainHoldsPanel(props: {
       ) : null}
 
       <TogglePillBar
-        ariaLabel={gt("Filter waits by type")}
+        ariaLabel={gt`Filter waits by type`}
         dataAttr="data-hold-filter"
         options={pillOptions}
         onToggle={toggleClass}
@@ -709,9 +700,9 @@ export function DomainHoldsPanel(props: {
       {show("trains") ? (
         <HoldSection
           id="trains"
-          title={gt("Release Trains")}
+          title={gt`Release Trains`}
           count={counts.trains}
-          hint={gt("Nothing from this domain is queued on a release train.")}
+          hint={gt`Nothing from this domain is queued on a release train.`}
         >
           <div className="flex min-w-0 flex-col gap-3">
             {(props.holds?.trains ?? []).map((train) => (
@@ -730,9 +721,9 @@ export function DomainHoldsPanel(props: {
       {show("pr") ? (
         <HoldSection
           id="pr"
-          title={gt("PR & Deploy Waits")}
+          title={gt`PR & Deploy Waits`}
           count={counts.pr}
-          hint={gt("No pull request, deploy or served-build waits.")}
+          hint={gt`No pull request, deploy or served-build waits.`}
         >
           <ul className="flex min-w-0 flex-col gap-2">
             {prWatches.map((watch) => (
@@ -750,12 +741,12 @@ export function DomainHoldsPanel(props: {
       {show("soaks") ? (
         <HoldSection
           id="soaks"
-          title={gt("Soaks & Timers")}
+          title={gt`Soaks & Timers`}
           count={counts.soaks}
           hint={
             props.timersFailed
-              ? gt("No soaks or dated waits. Timers could not be read.")
-              : gt("No soaks, dated waits or timers.")
+              ? gt`No soaks or dated waits. Timers could not be read.`
+              : gt`No soaks, dated waits or timers.`
           }
         >
           <ul className="flex min-w-0 flex-col gap-2">
@@ -785,9 +776,9 @@ export function DomainHoldsPanel(props: {
       {show("deps") ? (
         <HoldSection
           id="deps"
-          title={gt("Dependency Watches")}
+          title={gt`Dependency Watches`}
           count={counts.deps}
-          hint={gt("No waits on other tickets, phases or projects.")}
+          hint={gt`No waits on other tickets, phases or projects.`}
         >
           <ul className="flex min-w-0 flex-col gap-2">
             {depWatches.map((watch) => (

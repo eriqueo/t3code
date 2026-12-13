@@ -102,7 +102,7 @@ export function TrackerProgressBar(props: {
         aria-valuemin={0}
         aria-valuemax={props.progress.total}
         aria-valuenow={props.progress.done}
-        aria-label={gt("Phases done")}
+        aria-label={gt`Phases done`}
       >
         <div
           className="h-full rounded-full bg-primary"
@@ -151,11 +151,11 @@ function TrackerWatches(props: { environmentId: EnvironmentId; work: TrackerWork
 
   const cancel = async (watch: TrackerWatch) => {
     const approved = await requestConfirmDialog(
-      gt("Stop waiting for {pullRequest}? The agent will not be woken.", {
+      gt`Stop waiting for ${{
         pullRequest: isPullRequest(watch)
           ? `${watch.repo}#${watch.number}`
           : (watch.ticket ?? watch.project ?? watch.id),
-      }),
+      }}? The agent will not be woken.`,
       { variant: "destructive" },
     );
     if (approved !== true) return;
@@ -168,7 +168,7 @@ function TrackerWatches(props: { environmentId: EnvironmentId; work: TrackerWork
     if (result._tag !== "Success" && !isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Not saved"),
+        title: gt`Not saved`,
         description: errorText(squashAtomCommandFailure(result)),
       });
     }
@@ -184,25 +184,20 @@ function TrackerWatches(props: { environmentId: EnvironmentId; work: TrackerWork
                 <>
                   {watch.ticketTitle}
                   <span className="block text-xs">
-                    {watch.ticketOwner
-                      ? gt("Assigned to {owner}", { owner: watch.ticketOwner })
-                      : null}{" "}
+                    {watch.ticketOwner ? gt`Assigned to ${{ owner: watch.ticketOwner }}` : null}{" "}
                     {watch.ticket}
                   </span>
                 </>
               ) : !isPullRequest(watch) || watch.served ? (
                 watchWaitingFor(watch, gt)
               ) : watch.branch ? (
-                gt("{pullRequest} to reach {branch}", {
-                  pullRequest: `${watch.repo}#${watch.number}`,
-                  branch: watch.branch,
-                })
+                gt`${{ pullRequest: `${watch.repo}#${watch.number}` }} to reach ${{ branch: watch.branch }}`
               ) : (
-                gt("{pullRequest} to merge", { pullRequest: `${watch.repo}#${watch.number}` })
+                gt`${{ pullRequest: `${watch.repo}#${watch.number}` }} to merge`
               )}
               <span className="block text-muted-foreground text-xs">
                 {!isPullRequest(watch) && !watch.delivery && !watch.snoozedUntil
-                  ? gt("Watching")
+                  ? gt`Watching`
                   : watchStateLabel(watch, watchTime, resolve)}
               </span>
             </summary>
@@ -238,7 +233,7 @@ function ProjectFiles({ work }: { work: TrackerWorkDetail }) {
   return (
     <details className="border-t border-border pt-2">
       <summary className="cursor-pointer text-sm font-medium">
-        {gt("Files")} <span className="text-muted-foreground">({files.length})</span>
+        {gt`Files`} <span className="text-muted-foreground">({files.length})</span>
       </summary>
       <ul className="mt-2 flex flex-col gap-1">
         {files.map((doc) => (
@@ -308,7 +303,7 @@ function LaunchAgentButton(props: { environmentId: EnvironmentId; work: TrackerW
               id={noteId}
               rows={3}
               maxLength={2000}
-              placeholder={gt("Optional")}
+              placeholder={gt`Optional`}
               value={note}
               onChange={(event) => setNote(event.target.value)}
             />
@@ -394,15 +389,15 @@ function RunTrainButton(props: { environmentId: EnvironmentId; repo: string }) {
         type: result.value.state === "started" ? "success" : "info",
         title:
           result.value.state === "started"
-            ? gt("The {repo} train is starting", { repo: props.repo })
+            ? gt`The ${{ repo: props.repo }} train is starting`
             : result.value.state === "running"
-              ? gt("The {repo} train is already running", { repo: props.repo })
-              : gt("The {repo} train is already about to start", { repo: props.repo }),
+              ? gt`The ${{ repo: props.repo }} train is already running`
+              : gt`The ${{ repo: props.repo }} train is already about to start`,
       });
     } else if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Could not start the train"),
+        title: gt`Could not start the train`,
         description: errorText(squashAtomCommandFailure(result)),
       });
     }
@@ -416,7 +411,7 @@ function RunTrainButton(props: { environmentId: EnvironmentId; repo: string }) {
       onClick={() => void start()}
     >
       <TrainFrontIcon />
-      {pending ? <T>Starting…</T> : gt("Run {repo} Train", { repo: props.repo })}
+      {pending ? <T>Starting…</T> : gt`Run ${{ repo: props.repo }} Train`}
     </Button>
   );
 }
@@ -530,14 +525,14 @@ export function TrackerWorkView(props: {
         ) : null}
         {work.tagline.trim() && work.goal.trim() && work.goal.trim() !== work.tagline.trim() ? (
           <div className="text-sm leading-relaxed break-words" data-tracker-outcome>
-            <h3 className="font-medium">{gt("Expected outcome")}</h3>
+            <h3 className="font-medium">{gt`Expected outcome`}</h3>
             <p>{work.goal}</p>
           </div>
         ) : null}
         {update.text ? (
           <div className="grid gap-1 border-l-2 border-border pl-3 text-sm">
             <div className="flex flex-wrap items-baseline gap-2 font-medium">
-              {gt("Status")}
+              {gt`Status`}
               <span className="text-xs text-muted-foreground">{update.date}</span>
             </div>
             <p className="break-words">{update.text}</p>
@@ -560,15 +555,13 @@ export function TrackerWorkView(props: {
         openCards.length === 0 &&
         decidedCards.length === 0 &&
         work.status === "active" ? (
-          <p className="text-sm text-muted-foreground">{gt("No decision pending")}</p>
+          <p className="text-sm text-muted-foreground">{gt`No decision pending`}</p>
         ) : null}
         <TrackerProgressBar progress={work.progress} colour={props.domainColour} />
         {work.needsReview ? (
           <TrackerStatusText
             tone="attention"
-            label={gt("Record needs review: {reasons}", {
-              reasons: work.needsReview.reasons.join("; "),
-            })}
+            label={gt`Record needs review: ${{ reasons: work.needsReview.reasons.join("; ") }}`}
           />
         ) : null}
         {work.trains.map((train) => (
@@ -578,10 +571,7 @@ export function TrackerWorkView(props: {
             data-tracker-train={train.repo}
           >
             <span className="block">
-              {gt("Waiting for the train: {repo} ({waiting} waiting)", {
-                repo: train.repo,
-                waiting: train.waiting,
-              })}
+              {gt`Waiting for the train: ${{ repo: train.repo }} (${{ waiting: train.waiting }} waiting)`}
             </span>
             <span className="block break-all font-mono">{train.check}</span>
             <RunTrainButton environmentId={props.environmentId} repo={train.repo} />
@@ -591,7 +581,7 @@ export function TrackerWorkView(props: {
 
       {props.density === "page" ? (
         openCards.length > 0 || decidedCards.length > 0 || work.handoff.waiting ? (
-          <Section title={gt("Decisions")}>
+          <Section title={gt`Decisions`}>
             <TrackerDecisions
               environmentId={props.environmentId}
               work={work}
@@ -600,7 +590,7 @@ export function TrackerWorkView(props: {
           </Section>
         ) : null
       ) : openCards.length > 0 || (decidedCards.length > 0 && !work.handoff.waiting) ? (
-        <Section title={gt("Waiting on You")}>
+        <Section title={gt`Waiting on You`}>
           <ul className="flex flex-col gap-1.5 text-sm">
             {openCards.map((card) => (
               <li key={card.id} className="flex items-baseline gap-2">
@@ -646,7 +636,7 @@ export function TrackerWorkView(props: {
       ) : null}
 
       {fixes.length ? (
-        <Section title={gt("What changed")}>
+        <Section title={gt`What changed`}>
           {fixes.map(([key, fix]) => (
             <details
               key={key}
@@ -662,7 +652,7 @@ export function TrackerWorkView(props: {
       ) : null}
       {work.phases.length > 0 || props.density === "page" ? (
         <Section
-          title={gt("Roadmap")}
+          title={gt`Roadmap`}
           aside={
             <span
               className={cn(
@@ -702,7 +692,7 @@ export function TrackerWorkView(props: {
                           type="button"
                           onClick={() => togglePhase(item.id)}
                           aria-expanded={isExpanded}
-                          aria-label={gt("Toggle step details")}
+                          aria-label={gt`Toggle step details`}
                           className="-ml-1 mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
                         >
                           {isExpanded ? (
@@ -804,7 +794,7 @@ export function TrackerWorkView(props: {
       ) : null}
 
       {work.watches.length > 0 ? (
-        <Section title={gt("Waiting For")}>
+        <Section title={gt`Waiting For`}>
           <TrackerWatches environmentId={props.environmentId} work={work} />
         </Section>
       ) : null}
@@ -812,7 +802,7 @@ export function TrackerWorkView(props: {
       <ProjectFiles work={work} />
       {props.agentActions}
       <details className="border-t border-border pt-2">
-        <summary className="cursor-pointer text-sm font-medium">{gt("Details")}</summary>
+        <summary className="cursor-pointer text-sm font-medium">{gt`Details`}</summary>
         <div className="mt-2 grid gap-2">
           {/* The id agents, ws and the folder use, so the record can be matched to what they say. */}
           <p className="flex min-w-0 flex-wrap gap-x-2 font-mono text-muted-foreground text-xs">
@@ -836,7 +826,7 @@ export function TrackerWorkView(props: {
       </details>
 
       {props.density === "page" ? (
-        <Section title={gt("Conversation")}>
+        <Section title={gt`Conversation`}>
           <LinkedConversation environmentId={props.environmentId} work={work} />
           <div className="flex flex-wrap gap-2">
             <LaunchAgentButton environmentId={props.environmentId} work={work} />
@@ -849,7 +839,7 @@ export function TrackerWorkView(props: {
 
       {/* The sidebar judges progress from the roadmap; the run journal lives on the page. */}
       {props.density === "page" && work.briefs.length > 0 ? (
-        <Section title={gt("Runs", { $context: "agent run history" })}>
+        <Section title={gt({ context: "agent run history" })`Runs`}>
           <ul className="flex flex-col gap-3">
             {work.briefs.slice(0, 8).map((brief) => (
               <li key={brief.id} className="flex flex-col gap-0.5 text-sm">

@@ -127,14 +127,14 @@ export function ReplyReviewDialog(props: {
         if (data?.proof && JSON.stringify(data.row) !== JSON.stringify(row)) {
           setPreview({
             key,
-            error: gt("The draft changed. Refresh the review and read it again."),
+            error: gt`The draft changed. Refresh the review and read it again.`,
           });
           return;
         }
         setPreview(
           data
             ? { key, data }
-            : { key, error: gt("The Messenger review connection is unavailable.") },
+            : { key, error: gt`The Messenger review connection is unavailable.` },
         );
       },
       (failure: unknown) => {
@@ -188,7 +188,7 @@ export function ReplyReviewDialog(props: {
         setReview(data);
         selectRow(data, nextEditable(data) ?? data.rows[0]?.id ?? "");
       } else {
-        setError(gt("The Tracker review connection is unavailable."));
+        setError(gt`The Tracker review connection is unavailable.`);
       }
     } catch (failure) {
       setError(errorText(failure));
@@ -231,9 +231,7 @@ export function ReplyReviewDialog(props: {
           ) {
             return Promise.reject(
               new Error(
-                gt(
-                  "The original review changed. Copy any edits you want to keep before refreshing.",
-                ),
+                gt`The original review changed. Copy any edits you want to keep before refreshing.`,
               ),
             );
           }
@@ -246,7 +244,7 @@ export function ReplyReviewDialog(props: {
             )
               return snapshot;
             return Promise.reject(
-              new Error(gt("This reply already has a different decision in Tracker.")),
+              new Error(gt`This reply already has a different decision in Tracker.`),
             );
           }
           await proxy.saveManualReplyReview(project, cardId, snapshot.revision, [answer]);
@@ -259,7 +257,7 @@ export function ReplyReviewDialog(props: {
         selectRow(result, nextEditable(result) ?? current.id);
         props.onSaved();
       } else {
-        setError(gt("The Tracker review connection is unavailable."));
+        setError(gt`The Tracker review connection is unavailable.`);
       }
     } catch (failure) {
       setError(errorText(failure));
@@ -286,7 +284,7 @@ export function ReplyReviewDialog(props: {
         setRework(false);
         onSaved();
       } else {
-        setError(gt("The Messenger review connection is unavailable."));
+        setError(gt`The Messenger review connection is unavailable.`);
       }
     } catch (failure) {
       setError(errorText(failure));
@@ -312,30 +310,30 @@ export function ReplyReviewDialog(props: {
   function status(saved: Readonly<Record<string, unknown>> | undefined) {
     switch (saved?.disposition) {
       case "held":
-        return gt("Held");
+        return gt`Held`;
       case "rework":
-        return gt("Rework requested");
+        return gt`Rework requested`;
       case "approved_for_manual_posting":
-        return gt("Approved for manual posting");
+        return gt`Approved for manual posting`;
       case "approved_for_crm_handoff":
-        return gt("Approved to finish in CRM");
+        return gt`Approved to finish in CRM`;
       case "crm_messenger_send":
         switch (messengerStatus(saved)) {
           case "sent":
-            return gt("Sent in Messenger");
+            return gt`Sent in Messenger`;
           case "failed":
           case "refused":
           case "not_found":
-            return gt("Messenger reply not sent");
+            return gt`Messenger reply not sent`;
           case "uncertain":
-            return gt("Messenger delivery uncertain");
+            return gt`Messenger delivery uncertain`;
           case "conflict":
-            return gt("Messenger receipt conflict");
+            return gt`Messenger receipt conflict`;
           default:
-            return gt("Checking Messenger delivery…");
+            return gt`Checking Messenger delivery…`;
         }
       default:
-        return gt("Pending");
+        return gt`Pending`;
     }
   }
 
@@ -358,10 +356,10 @@ export function ReplyReviewDialog(props: {
         }}
       >
         <DialogTrigger render={<Button size="sm" disabled={props.disabled} />}>
-          {count ? gt("Review ({count})", { count }) : gt("View saved review")}
+          {count ? gt`Review (${{ count }})` : gt`View saved review`}
         </DialogTrigger>
         <DialogPopup className="max-w-2xl">
-          <DialogTitle>{review?.source || gt("Reply review")}</DialogTitle>
+          <DialogTitle>{review?.source || gt`Reply review`}</DialogTitle>
           <DialogPanel>
             {error && <p role="alert">{error}</p>}
             {hasPendingSend && receiptError && (
@@ -388,7 +386,7 @@ export function ReplyReviewDialog(props: {
                 }}
               >
                 {review.rows.length > 1 && (
-                  <Tabs.List className="flex flex-wrap gap-2" aria-label={gt("Replies")}>
+                  <Tabs.List className="flex flex-wrap gap-2" aria-label={gt`Replies`}>
                     {review.rows.map((row) => {
                       const saved = review.saved.find((item) => item.id === row.id);
                       return (
@@ -423,11 +421,7 @@ export function ReplyReviewDialog(props: {
                       {current.postedAt ? (
                         <> · {formatMonthDayTime(current.postedAt)}</>
                       ) : current.capturedAt ? (
-                        <>
-                          {" "}
-                          ·{" "}
-                          {gt("Captured {time}", { time: formatMonthDayTime(current.capturedAt) })}
-                        </>
+                        <> · {gt`Captured ${{ time: formatMonthDayTime(current.capturedAt) }}`}</>
                       ) : null}
                     </p>
                     <blockquote className="whitespace-pre-wrap wrap-break-word rounded-md border p-3 text-sm">

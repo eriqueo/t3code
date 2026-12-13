@@ -17,7 +17,7 @@ import {
   type OrchestrationV2DecisionDigestWaitActionKind,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { plural, part, T, useGT } from "gt-react";
 import { CheckIcon, ChevronDownIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
@@ -236,7 +236,7 @@ function CurrentDecisionDigestCard(props: {
       projectActions: [],
     };
     const showSubmitError = (failure: unknown) =>
-      setError(failure instanceof Error ? failure.message : gt("Could not submit your answers."));
+      setError(failure instanceof Error ? failure.message : gt`Could not submit your answers.`);
     try {
       const saved = await withTrackerEricProxy((proxy) => proxy.submitDigest(item, input), {
         environmentId,
@@ -344,7 +344,7 @@ function CurrentDecisionDigestCard(props: {
               aria-expanded={showAllNeeds}
               onClick={() => setShowAllNeeds((current) => !current)}
             >
-              {showAllNeeds ? gt("Show fewer") : gt("Show {count} more", { count: hiddenNeeds })}
+              {showAllNeeds ? gt`Show fewer` : gt`Show ${{ count: hiddenNeeds }} more`}
             </Button>
           </div>
         ) : null}
@@ -382,11 +382,11 @@ function CurrentDecisionDigestCard(props: {
               )}
             />
             <span>
-              {gt("{count} acknowledged until due or worse", { count: acknowledgedWaits.length })}
+              {gt`${{ count: acknowledgedWaits.length }} acknowledged until due or worse`}
             </span>
             {readyUnacks.length > 0 ? (
               <Badge variant="info" size="sm">
-                {gt("{count} staged", { count: readyUnacks.length })}
+                {gt`${{ count: readyUnacks.length }} staged`}
               </Badge>
             ) : null}
           </button>
@@ -418,14 +418,14 @@ function CurrentDecisionDigestCard(props: {
                         <span className="wrap-anywhere text-foreground">{wait.text}</span>
                         {untilLabel !== null ? (
                           <span className="text-xs text-muted-foreground">
-                            {gt("Until {when}", { when: untilLabel })}
+                            {gt`Until ${{ when: untilLabel }}`}
                           </span>
                         ) : null}
                       </div>
                       {receipt !== undefined ? (
                         <Badge variant="success" size="sm">
                           <CheckIcon aria-hidden />
-                          {gt("Sent: Unacknowledged")}
+                          {gt`Sent: Unacknowledged`}
                         </Badge>
                       ) : canUnack ? (
                         <Toggle
@@ -435,7 +435,7 @@ function CurrentDecisionDigestCard(props: {
                           disabled={submitting || !canOperate}
                           onPressedChange={() => toggleUnack(wait.key)}
                         >
-                          {staged ? gt("Unacknowledge staged") : gt("Unacknowledge")}
+                          {staged ? gt`Unacknowledge staged` : gt`Unacknowledge`}
                         </Toggle>
                       ) : null}
                     </li>
@@ -462,18 +462,14 @@ function CurrentDecisionDigestCard(props: {
             onClick={() => void submit()}
           >
             {readyCount === 0
-              ? gt("Submit", { $context: "button: send answers to decisions" })
+              ? gt({ context: "button: send answers to decisions" })`Submit`
               : everythingReady
-                ? gt("Submit all")
+                ? gt`Submit all`
                 : readyCount === ready.length
-                  ? gt(
-                      "{count, plural, one {Submit {count} answer} other {Submit {count} answers}}",
-                      { count: ready.length },
-                    )
-                  : gt("{count, plural, one {Submit {count} item} other {Submit {count} items}}", {
-                      count: readyCount,
-                      $context: "button: send answers, wait replies and project actions",
-                    })}
+                  ? gt`${plural({ count: ready.length }, { one: part`Submit ${{ count: ready.length }} answer`, other: part`Submit ${{ count: ready.length }} answers` })}`
+                  : gt({
+                      context: "button: send answers, wait replies and project actions",
+                    })`${plural({ count: readyCount }, { one: part`Submit ${{ count: readyCount }} item`, other: part`Submit ${{ count: readyCount }} items` })}`}
           </Button>
         </footer>
       ) : null}
@@ -495,20 +491,20 @@ function WaitRow(props: {
   const textId = useId();
   const commentId = useId();
   const choices: ReadonlyArray<readonly [OpenWaitChoice, string]> = [
-    ["done", gt("Accept", { $context: "accept a wait: the work it waited on is done" })],
-    ["reply", gt("Reply", { $context: "reply to a wait: needs changes" })],
-    ["acknowledge", gt("Acknowledge", { $context: "acknowledge a wait until due or worse" })],
+    ["done", gt({ context: "accept a wait: the work it waited on is done" })`Accept`],
+    ["reply", gt({ context: "reply to a wait: needs changes" })`Reply`],
+    ["acknowledge", gt({ context: "acknowledge a wait until due or worse" })`Acknowledge`],
   ];
   const receiptLabel = (kind: OrchestrationV2DecisionDigestWaitActionKind) => {
     switch (kind) {
       case "done":
-        return gt("Sent: Accept", { $context: "a wait acceptance sent to the orchestrator" });
+        return gt({ context: "a wait acceptance sent to the orchestrator" })`Sent: Accept`;
       case "reply":
-        return gt("Sent: Reply", { $context: "a wait reply sent to the orchestrator" });
+        return gt({ context: "a wait reply sent to the orchestrator" })`Sent: Reply`;
       case "acknowledge":
-        return gt("Sent: Acknowledged", { $context: "a wait acknowledgement sent to Tracker" });
+        return gt({ context: "a wait acknowledgement sent to Tracker" })`Sent: Acknowledged`;
       case "unacknowledge":
-        return gt("Sent: Unacknowledged", { $context: "a wait unacknowledgement sent to Tracker" });
+        return gt({ context: "a wait unacknowledgement sent to Tracker" })`Sent: Unacknowledged`;
     }
   };
   return (
@@ -528,7 +524,7 @@ function WaitRow(props: {
         ) : null}
         {wait.due !== undefined ? (
           <Badge variant={wait.severity === "red" ? "warning" : "outline"} size="sm">
-            {gt("Due {date}", { date: wait.due })}
+            {gt`Due ${{ date: wait.due }}`}
           </Badge>
         ) : null}
         {wait.projectTitle !== undefined ? (
@@ -576,13 +572,13 @@ function WaitRow(props: {
           {draft.action === "done" || draft.action === "reply" ? (
             <>
               <label htmlFor={commentId} className="sr-only">
-                {draft.action === "reply" ? gt("Your reply") : gt("Comment (optional)")}
+                {draft.action === "reply" ? gt`Your reply` : gt`Comment (optional)`}
               </label>
               <Textarea
                 id={commentId}
                 size="sm"
                 rows={2}
-                placeholder={draft.action === "reply" ? gt("Your reply") : gt("Comment (optional)")}
+                placeholder={draft.action === "reply" ? gt`Your reply` : gt`Comment (optional)`}
                 value={draft.comment}
                 disabled={props.disabled}
                 onChange={(event) => props.onChange({ comment: event.currentTarget.value })}

@@ -20,7 +20,7 @@ import {
   type TrackerDomainPulseWait,
   type TrackerPendingRelease,
 } from "@t3tools/contracts";
-import { T, useGT, Var } from "gt-react";
+import { plural, part, T, useGT, Var } from "gt-react";
 import {
   ArrowUpRightIcon,
   CheckIcon,
@@ -99,7 +99,7 @@ function PendingReleaseApprovalList(props: {
     try {
       const response = await requestTrackerReleaseDecision(props.environmentId, release.id, kind);
       if (response?.ok) {
-        const label = kind === "approve" ? gt("Release approved") : gt("Release rejected");
+        const label = kind === "approve" ? gt`Release approved` : gt`Release rejected`;
         props.onDecided(release.id, { kind, label });
         toastManager.add({ type: "success", title: label });
         return;
@@ -118,36 +118,22 @@ function PendingReleaseApprovalList(props: {
       }
       const message =
         status === 404 || status === 405
-          ? gt(
-              "Direct release approval requires T3 Code over HTTPS via Caddy. Approve in the Projects hub instead.",
-            )
+          ? gt`Direct release approval requires T3 Code over HTTPS via Caddy. Approve in the Projects hub instead.`
           : reason !== ""
-            ? gt("Release {action} refused ({status}): {reason}", {
-                action: kind,
-                status,
-                reason,
-              })
-            : gt(
-                "Release {action} refused ({status}). Use T3 Code over HTTPS via Caddy or open the Projects hub.",
-                { action: kind, status },
-              );
+            ? gt`Release ${{ action: kind }} refused (${{ status }}): ${{ reason }}`
+            : gt`Release ${{ action: kind }} refused (${{ status }}). Use T3 Code over HTTPS via Caddy or open the Projects hub.`;
       setErrors((current) => ({ ...current, [release.id]: message }));
       toastManager.add({
         type: "error",
-        title:
-          kind === "approve" ? gt("Could not approve release") : gt("Could not reject release"),
+        title: kind === "approve" ? gt`Could not approve release` : gt`Could not reject release`,
         description: message,
       });
     } catch (error) {
-      const message = gt(
-        "Could not reach the release approval endpoint ({detail}). Approve in the Projects hub instead.",
-        { detail: errorText(error) },
-      );
+      const message = gt`Could not reach the release approval endpoint (${{ detail: errorText(error) }}). Approve in the Projects hub instead.`;
       setErrors((current) => ({ ...current, [release.id]: message }));
       toastManager.add({
         type: "error",
-        title:
-          kind === "approve" ? gt("Could not approve release") : gt("Could not reject release"),
+        title: kind === "approve" ? gt`Could not approve release` : gt`Could not reject release`,
         description: message,
       });
     }
@@ -160,7 +146,7 @@ function PendingReleaseApprovalList(props: {
 
   return (
     <section
-      aria-label={gt("Pending release approvals")}
+      aria-label={gt`Pending release approvals`}
       data-pending-releases="true"
       className="flex min-w-0 flex-col gap-2"
     >
@@ -184,9 +170,7 @@ function PendingReleaseApprovalList(props: {
                   </Badge>
                   <span className="font-mono text-xs text-foreground">{shortSha}</span>
                   <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                    {gt("{count, plural, one {# risky path} other {# risky paths}}", {
-                      count: release.riskyPaths.length,
-                    })}
+                    {gt`${plural({ count: release.riskyPaths.length }, { one: part`${{ count: release.riskyPaths.length }} risky path`, other: part`${{ count: release.riskyPaths.length }} risky paths` })}`}
                   </span>
                 </div>
                 <a
@@ -329,17 +313,17 @@ function projectStateBadgeVariant(
 function projectStateLabel(state: ActiveProjectState, gt: ReturnType<typeof useGT>): string {
   switch (state) {
     case "running":
-      return gt("Running");
+      return gt`Running`;
     case "waiting-on-eric":
-      return gt("Waiting on you");
+      return gt`Waiting on you`;
     case "blocked":
-      return gt("Blocked");
+      return gt`Blocked`;
     case "pr-watch":
-      return gt("PR watch");
+      return gt`PR watch`;
     case "hold":
-      return gt("Hold");
+      return gt`Hold`;
     case "idle":
-      return gt("Idle");
+      return gt`Idle`;
   }
 }
 
@@ -385,9 +369,9 @@ const PROJECT_GROUP_ORDER: ReadonlyArray<ActiveProjectState> = [
 function projectGroupTitle(state: ActiveProjectState, gt: ReturnType<typeof useGT>): string {
   switch (state) {
     case "pr-watch":
-      return gt("Watching");
+      return gt`Watching`;
     case "hold":
-      return gt("On hold");
+      return gt`On hold`;
     default:
       return projectStateLabel(state, gt);
   }
@@ -439,8 +423,7 @@ function PulseWaitRow(props: {
   const gt = useGT();
   const command = wait.action?.kind === "terminal" ? wait.action.command : undefined;
   const heading = plainHeadline(wait.text, command);
-  const waitBadge =
-    wait.phase !== undefined ? gt("{phase} · Action", { phase: wait.phase }) : gt("Action");
+  const waitBadge = wait.phase !== undefined ? gt`${{ phase: wait.phase }} · Action` : gt`Action`;
   const [mode, setMode] = useState<WaitConverseKind | null>(null);
   const [comment, setComment] = useState("");
   const [sending, setSending] = useState(false);
@@ -482,7 +465,7 @@ function PulseWaitRow(props: {
         ) : null}
         {wait.due !== undefined ? (
           <Badge variant={wait.severity === "red" ? "error" : "warning"} size="sm">
-            {gt("Due {date}", { date: wait.due })}
+            {gt`Due ${{ date: wait.due }}`}
           </Badge>
         ) : null}
         <UnifiedProjectTitle
@@ -551,8 +534,8 @@ function PulseWaitRow(props: {
             rows={2}
             value={comment}
             disabled={sending}
-            placeholder={mode === "reply" ? gt("Your reply") : gt("Comment (optional)")}
-            aria-label={mode === "reply" ? gt("Your reply") : gt("Comment (optional)")}
+            placeholder={mode === "reply" ? gt`Your reply` : gt`Comment (optional)`}
+            aria-label={mode === "reply" ? gt`Your reply` : gt`Comment (optional)`}
             onChange={(event) => setComment(event.currentTarget.value)}
           />
           <div className="flex items-center gap-2">
@@ -636,13 +619,13 @@ function PulseActiveProjectRow(props: {
           {props.frozen !== undefined ? (
             <Badge variant="error" size="sm" data-project-frozen={props.frozen}>
               {props.frozen === "approval"
-                ? gt("Stopped · needs approval")
-                : gt("Stopped · needs your answer")}
+                ? gt`Stopped · needs approval`
+                : gt`Stopped · needs your answer`}
             </Badge>
           ) : null}
           {project.watches > 0 ? (
             <span className="font-mono text-muted-foreground text-xs tabular-nums">
-              {gt("{count, plural, one {# watch} other {# watches}}", { count: project.watches })}
+              {gt`${plural({ count: project.watches }, { one: part`${{ count: project.watches }} watch`, other: part`${{ count: project.watches }} watches` })}`}
             </span>
           ) : null}
         </div>
@@ -652,7 +635,7 @@ function PulseActiveProjectRow(props: {
             size="xs"
             variant="ghost"
             aria-expanded={expanded}
-            aria-label={gt("Actions for {title}", { title: project.title })}
+            aria-label={gt`Actions for ${{ title: project.title }}`}
             onClick={() => setExpanded((current) => !current)}
           >
             <SlidersHorizontalIcon aria-hidden />
@@ -678,9 +661,9 @@ function PulseActiveProjectRow(props: {
           <div className="flex flex-wrap gap-1.5">
             {(
               [
-                ["steer", gt("Steer")],
-                ["close", gt("Close")],
-                ["park", gt("Park")],
+                ["steer", gt`Steer`],
+                ["close", gt`Close`],
+                ["park", gt`Park`],
               ] as const
             ).map(([kind, label]) => (
               <Button
@@ -703,12 +686,12 @@ function PulseActiveProjectRow(props: {
                 value={comment}
                 disabled={sending}
                 placeholder={
-                  action === "steer" ? gt("Instruction for this project") : gt("Note (optional)")
+                  action === "steer" ? gt`Instruction for this project` : gt`Note (optional)`
                 }
                 aria-label={
                   action === "steer"
-                    ? gt("Instruction for {title}", { title: project.title })
-                    : gt("Note for {title}", { title: project.title })
+                    ? gt`Instruction for ${{ title: project.title }}`
+                    : gt`Note for ${{ title: project.title }}`
                 }
                 onChange={(event) => setComment(event.currentTarget.value)}
               />
@@ -774,17 +757,17 @@ function ticketActivityBadge(
 ): { readonly label: string; readonly variant: "info" | "warning" | "secondary" | "outline" } {
   switch (activity) {
     case "working":
-      return { label: gt("Being worked now"), variant: "info" };
+      return { label: gt`Being worked now`, variant: "info" };
     case "triaging":
-      return { label: gt("Triage running"), variant: "info" };
+      return { label: gt`Triage running`, variant: "info" };
     case "queued":
-      return { label: gt("Assigned · not running now"), variant: "warning" };
+      return { label: gt`Assigned · not running now`, variant: "warning" };
     case "verifying":
-      return { label: gt("Fix ready · verifying"), variant: "secondary" };
+      return { label: gt`Fix ready · verifying`, variant: "secondary" };
     case "unassigned":
-      return { label: gt("Unassigned · nobody on it"), variant: "warning" };
+      return { label: gt`Unassigned · nobody on it`, variant: "warning" };
     case null:
-      return { label: gt("In progress"), variant: "outline" };
+      return { label: gt`In progress`, variant: "outline" };
   }
 }
 
@@ -805,37 +788,37 @@ function ticketStatusWords(
     case "open":
       return sweepActive
         ? {
-            label: gt("Triaging"),
-            hint: gt("The orchestrator is reading it now to pick an owner."),
+            label: gt`Triaging`,
+            hint: gt`The orchestrator is reading it now to pick an owner.`,
             variant: "info",
           }
         : {
-            label: gt("Needs triage"),
-            hint: gt("Filed, not yet given an owner. The next orchestrator sweep picks it up."),
+            label: gt`Needs triage`,
+            hint: gt`Filed, not yet given an owner. The next orchestrator sweep picks it up.`,
             variant: "warning",
           };
     case "owned":
       return {
-        label: gt("In progress"),
-        hint: gt("A project owns it and is working on the fix."),
+        label: gt`In progress`,
+        hint: gt`A project owns it and is working on the fix.`,
         variant: "outline",
       };
     case "claimed":
       return {
-        label: gt("Fix ready · verifying"),
-        hint: gt("The fix has shipped; it waits for an independent check before it closes."),
+        label: gt`Fix ready · verifying`,
+        hint: gt`The fix has shipped; it waits for an independent check before it closes.`,
         variant: "info",
       };
     case "reopened":
       return {
-        label: gt("Needs retry"),
-        hint: gt("A fix was tried and the check still failed; it needs another owner."),
+        label: gt`Needs retry`,
+        hint: gt`A fix was tried and the check still failed; it needs another owner.`,
         variant: "warning",
       };
     case "stalled":
       return {
-        label: gt("Stuck"),
-        hint: gt("Its owner stopped making progress; it needs attention."),
+        label: gt`Stuck`,
+        hint: gt`Its owner stopped making progress; it needs attention.`,
         variant: "error",
       };
     default:
@@ -985,17 +968,17 @@ function DomainTicketList(props: {
   }> = [
     {
       id: "triage" as const,
-      title: gt("Needs triage"),
+      title: gt`Needs triage`,
       tickets: filtered.filter((ticket) => ticketGroupOf(ticket.status) === "triage"),
     },
     {
       id: "in-progress" as const,
-      title: gt("In progress"),
+      title: gt`In progress`,
       tickets: filtered.filter((ticket) => ticketGroupOf(ticket.status) === "in-progress"),
     },
     {
       id: "ready-to-verify" as const,
-      title: gt("Fix ready · verifying"),
+      title: gt`Fix ready · verifying`,
       tickets: filtered.filter((ticket) => ticketGroupOf(ticket.status) === "ready-to-verify"),
     },
   ].filter((group) => group.tickets.length > 0);
@@ -1030,12 +1013,12 @@ function DomainTicketList(props: {
       );
       toastManager.add({
         type: "success",
-        title: gt("Asked orchestrator about {id}", { id: ticket.id }),
+        title: gt`Asked orchestrator about ${{ id: ticket.id }}`,
       });
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: gt("Could not send ticket question"),
+        title: gt`Could not send ticket question`,
         description: errorText(error),
       });
     }
@@ -1056,23 +1039,23 @@ function DomainTicketList(props: {
   const ticketPills: ReadonlyArray<TogglePillOption> = [
     {
       id: "open",
-      label: gt("Needs triage"),
+      label: gt`Needs triage`,
       count: openTriageCount,
       active: activeStatuses.has("open"),
     },
     {
       id: "owned",
-      label: gt("In progress"),
+      label: gt`In progress`,
       count: ownedCount,
       active: activeStatuses.has("owned"),
     },
     {
       id: "claimed",
-      label: gt("Fix ready"),
+      label: gt`Fix ready`,
       count: claimedCount,
       active: activeStatuses.has("claimed"),
     },
-    { id: "urgent", label: gt("Urgent"), count: urgentCount, active: urgentOnly },
+    { id: "urgent", label: gt`Urgent`, count: urgentCount, active: urgentOnly },
   ];
 
   return (
@@ -1089,10 +1072,10 @@ function DomainTicketList(props: {
           >
             {isRunning ? <ClockIcon aria-hidden /> : <PlayIcon aria-hidden />}
             {isRunning
-              ? gt("Investigating…")
+              ? gt`Investigating…`
               : openTriageCount > 0
-                ? gt("Investigate tickets ({count})", { count: openTriageCount })
-                : gt("Investigate tickets")}
+                ? gt`Investigate tickets (${{ count: openTriageCount }})`
+                : gt`Investigate tickets`}
           </Button>
           {openTriageCount === 0 && sorted.length > 0 ? (
             <span className="text-muted-foreground text-xs">
@@ -1114,9 +1097,7 @@ function DomainTicketList(props: {
             data-tickets-sweep-status="active"
             className="text-xs leading-relaxed wrap-anywhere text-foreground"
           >
-            {gt("Sweep active on {domain} orchestrator. Ticket updates appear automatically.", {
-              domain: props.domainLabel,
-            })}
+            {gt`Sweep active on ${{ domain: props.domainLabel }} orchestrator. Ticket updates appear automatically.`}
           </p>
         ) : props.investigateNotice !== null ? (
           <p
@@ -1148,28 +1129,22 @@ function DomainTicketList(props: {
               const stillOpen = outcome.open ?? openTriageCount;
               const tally =
                 outcome.assigned !== undefined
-                  ? gt(
-                      "{assigned} assigned · {open, plural, one {# still open} other {# still open}}",
-                      { assigned: outcome.assigned, open: stillOpen },
-                    )
+                  ? gt`${{ assigned: outcome.assigned }} assigned · ${plural({ open: stillOpen }, { one: part`${{ open: stillOpen }} still open`, other: part`${{ open: stillOpen }} still open` })}`
                   : stillOpen > 0
-                    ? gt(
-                        "{count, plural, one {# ticket still open} other {# tickets still open}}",
-                        { count: stillOpen },
-                      )
+                    ? gt`${plural({ count: stillOpen }, { one: part`${{ count: stillOpen }} ticket still open`, other: part`${{ count: stillOpen }} tickets still open` })}`
                     : null;
               if (outcome.status === "completed") {
-                return [gt("Last sweep completed {when}", { when }), tally, reason || null]
+                return [gt`Last sweep completed ${{ when }}`, tally, reason || null]
                   .filter((part): part is string => part !== null)
                   .join(" · ");
               }
               if (outcome.status === "failed") {
                 return reason !== ""
-                  ? gt("Last sweep failed {when} · {reason}", { when, reason })
-                  : gt("Last sweep failed {when}", { when });
+                  ? gt`Last sweep failed ${{ when }} · ${{ reason }}`
+                  : gt`Last sweep failed ${{ when }}`;
               }
               return [
-                gt("Sweep wake delivered {when} · waiting for completion", { when }),
+                gt`Sweep wake delivered ${{ when }} · waiting for completion`,
                 outcome.assigned !== undefined ? tally : null,
               ]
                 .filter((part): part is string => part !== null)
@@ -1187,7 +1162,7 @@ function DomainTicketList(props: {
         <>
           <div className="flex min-w-0 flex-col gap-2" data-ticket-filters="true">
             <TogglePillBar
-              ariaLabel={gt("Filter tickets by status")}
+              ariaLabel={gt`Filter tickets by status`}
               dataAttr="data-ticket-filter"
               options={ticketPills}
               onToggle={toggleTicketPill}
@@ -1198,20 +1173,20 @@ function DomainTicketList(props: {
                 type="search"
                 value={query}
                 onChange={(event) => setQuery(event.currentTarget.value)}
-                placeholder={gt("Filter tickets…")}
-                aria-label={gt("Search tickets")}
+                placeholder={gt`Filter tickets…`}
+                aria-label={gt`Search tickets`}
                 data-ticket-search="true"
                 className="h-11 min-w-0 flex-1 border border-input bg-background px-2.5 text-base text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring sm:h-8 sm:text-sm"
               />
               {distinctHosts.length > 1 ? (
                 <select
-                  aria-label={gt("Filter by host")}
+                  aria-label={gt`Filter by host`}
                   data-ticket-host-filter="true"
                   value={activeHostFilter}
                   onChange={(event) => setHostFilter(event.currentTarget.value)}
                   className="h-11 min-w-0 max-w-full border border-input bg-background px-2 text-base text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:h-8 sm:text-xs"
                 >
-                  <option value="all">{gt("All hosts")}</option>
+                  <option value="all">{gt`All hosts`}</option>
                   {distinctHosts.map((host) => (
                     <option key={host} value={host}>
                       {host}
@@ -1234,10 +1209,7 @@ function DomainTicketList(props: {
               </p>
               {props.truncated ? (
                 <p className="text-xs leading-relaxed">
-                  {gt(
-                    "Showing top {shown} of {total} active tickets. Matching tickets may be outside this window.",
-                    { shown: sorted.length, total: props.totalCount },
-                  )}{" "}
+                  {gt`Showing top ${{ shown: sorted.length }} of ${{ total: props.totalCount }} active tickets. Matching tickets may be outside this window.`}{" "}
                   <a
                     href={props.fallbackHubUrl}
                     target="_blank"
@@ -1275,7 +1247,10 @@ function DomainTicketList(props: {
                         className="flex min-w-0 flex-col gap-1.5 border border-border bg-card p-3"
                       >
                         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                          <span className="font-mono text-xs font-medium text-foreground">
+                          <span className="w-full text-base font-medium leading-snug wrap-anywhere text-foreground">
+                            {ticket.title}
+                          </span>
+                          <span className="font-mono text-xs text-muted-foreground">
                             {ticket.id}
                           </span>
                           {(() => {
@@ -1320,13 +1295,9 @@ function DomainTicketList(props: {
                           ) : null}
                         </div>
 
-                        <p className="min-w-0 text-sm font-medium leading-snug wrap-anywhere text-foreground">
-                          {ticket.title}
-                        </p>
-
                         {ticket.ownerSummary !== undefined ? (
                           <p className="min-w-0 text-xs leading-relaxed wrap-anywhere text-foreground">
-                            {gt("Owner says: {summary}", { summary: ticket.ownerSummary })}
+                            {gt`Owner says: ${{ summary: ticket.ownerSummary }}`}
                           </p>
                         ) : null}
 
@@ -1393,9 +1364,7 @@ function DomainTicketList(props: {
                               ) : null}
                               {ticket.attempts !== undefined && ticket.attempts > 0 ? (
                                 <span className="font-mono">
-                                  {gt("{count, plural, one {# attempt} other {# attempts}}", {
-                                    count: ticket.attempts,
-                                  })}
+                                  {gt`${plural({ count: ticket.attempts }, { one: part`${{ count: ticket.attempts }} attempt`, other: part`${{ count: ticket.attempts }} attempts` })}`}
                                 </span>
                               ) : null}
                               <TrackerLink
@@ -1435,10 +1404,7 @@ function DomainTicketList(props: {
 
           {props.truncated && groups.length > 0 ? (
             <p className="text-muted-foreground text-xs leading-relaxed">
-              {gt("Showing top {shown} of {total} active tickets.", {
-                shown: sorted.length,
-                total: props.totalCount,
-              })}{" "}
+              {gt`Showing top ${{ shown: sorted.length }} of ${{ total: props.totalCount }} active tickets.`}{" "}
               <a
                 href={props.fallbackHubUrl}
                 target="_blank"
@@ -1494,10 +1460,10 @@ function TicketActivityRibbon(props: {
     >
       <p className="text-xs font-medium text-foreground">
         {props.sweepState === "queued"
-          ? gt("Orchestrator triage: queued, starting soon")
+          ? gt`Orchestrator triage: queued, starting soon`
           : props.sweepActive
-            ? gt("Orchestrator triage: running now")
-            : gt("Orchestrator triage: not running")}
+            ? gt`Orchestrator triage: running now`
+            : gt`Orchestrator triage: not running`}
       </p>
       <ul className="flex min-w-0 flex-wrap gap-1.5">
         {order
@@ -1562,10 +1528,7 @@ function FrozenThreadsAlert(props: {
       className="flex min-w-0 flex-col gap-1.5 border border-destructive/40 bg-destructive/8 p-2.5"
     >
       <p className="text-sm font-semibold text-destructive-foreground">
-        {gt(
-          "{count, plural, one {# conversation is stopped until you answer it} other {# conversations are stopped until you answer them}}",
-          { count: props.threads.length },
-        )}
+        {gt`${plural({ count: props.threads.length }, { one: part`${{ count: props.threads.length }} conversation is stopped until you answer it`, other: part`${{ count: props.threads.length }} conversations are stopped until you answer them` })}`}
       </p>
       <ul className="flex min-w-0 flex-col gap-1">
         {props.threads.map((thread) => (
@@ -1575,7 +1538,7 @@ function FrozenThreadsAlert(props: {
             className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm"
           >
             <Badge variant="error" size="sm">
-              {thread.reason === "approval" ? gt("Needs approval") : gt("Needs your answer")}
+              {thread.reason === "approval" ? gt`Needs approval` : gt`Needs your answer`}
             </Badge>
             <UnifiedProjectTitle
               environmentId={props.environmentId}
@@ -1686,10 +1649,7 @@ export function DomainPulsePanel(props: {
     (polled.value === null || freshPulse.fetchedAt >= polled.value.fetchedAt)
       ? freshPulse
       : polled.value;
-  const timerThreads = domainTimerThreads(
-    pulse,
-    gt("{domain} orchestrator", { domain: props.domainLabel }),
-  );
+  const timerThreads = domainTimerThreads(pulse, gt`${{ domain: props.domainLabel }} orchestrator`);
   const domainTimers = useDomainTimers(props.environmentId, timerThreads);
   const frozenThreads = useFrozenDomainThreads(timerThreads);
 
@@ -1820,7 +1780,7 @@ export function DomainPulsePanel(props: {
     const showError = (error: unknown) =>
       toastManager.add({
         type: "error",
-        title: gt("Could not save your answer"),
+        title: gt`Could not save your answer`,
         description: errorText(error),
       });
     try {
@@ -1843,7 +1803,7 @@ export function DomainPulsePanel(props: {
         if (saved.handoffError !== undefined) {
           toastManager.add({
             type: "warning",
-            title: gt("Your answer was saved, but notifying the agent failed"),
+            title: gt`Your answer was saved, but notifying the agent failed`,
             description: saved.handoffError,
           });
           return true;
@@ -1851,7 +1811,7 @@ export function DomainPulsePanel(props: {
       }
       toastManager.add({
         type: "success",
-        title: gt("Saved answer for {title}", { title: decision.title }),
+        title: gt`Saved answer for ${{ title: decision.title }}`,
       });
       return true;
     } catch (error) {
@@ -1904,15 +1864,15 @@ export function DomainPulsePanel(props: {
       if (!(await saveWait(input))) return;
       toastManager.add({
         type: "success",
-        title: action === "acknowledge" ? gt("Acknowledged wait") : gt("Unacknowledged wait"),
+        title: action === "acknowledge" ? gt`Acknowledged wait` : gt`Unacknowledged wait`,
       });
     } catch (error) {
       toastManager.add({
         type: "error",
         title:
           action === "acknowledge"
-            ? gt("Could not acknowledge wait")
-            : gt("Could not unacknowledge wait"),
+            ? gt`Could not acknowledge wait`
+            : gt`Could not unacknowledge wait`,
         description: errorText(error),
       });
     }
@@ -1937,12 +1897,12 @@ export function DomainPulsePanel(props: {
       setFreshPulse(result.value);
       toastManager.add({
         type: "success",
-        title: autoStart ? gt("Automatic trains on") : gt("Automatic trains off"),
+        title: autoStart ? gt`Automatic trains on` : gt`Automatic trains off`,
       });
     } else if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Could not change automatic trains"),
+        title: gt`Could not change automatic trains`,
         description: errorText(squashAtomCommandFailure(result)),
       });
     }
@@ -1963,51 +1923,41 @@ export function DomainPulsePanel(props: {
       polled.refresh();
       if (state === "queued") {
         setQueuedAtFetch(fetchBefore);
-        const message = gt(
-          "Started ticket investigation on {domain} ({count, plural, one {# open ticket} other {# open tickets}}).",
-          { domain: props.domainLabel, count: openCount },
-        );
+        const message = gt`Started ticket investigation on ${{ domain: props.domainLabel }} (${plural({ count: openCount }, { one: part`${{ count: openCount }} open ticket`, other: part`${{ count: openCount }} open tickets` })}).`;
         setInvestigateNotice({ text: message, queuedAtFetch: fetchBefore, outcomeAt });
         toastManager.add({
           type: "success",
-          title: gt("Ticket investigation started"),
+          title: gt`Ticket investigation started`,
           description: message,
         });
       } else if (state === "alreadyRunning") {
-        const message = gt("{domain} orchestrator is already running a sweep.", {
-          domain: props.domainLabel,
-        });
+        const message = gt`${{ domain: props.domainLabel }} orchestrator is already running a sweep.`;
         setInvestigateNotice({ text: message, queuedAtFetch: null, outcomeAt });
         toastManager.add({
           type: "info",
-          title: gt("Sweep already running"),
+          title: gt`Sweep already running`,
           description: message,
         });
       } else if (state === "noOpenTickets") {
-        const message = gt("No unassigned tickets to investigate in {domain}.", {
-          domain: props.domainLabel,
-        });
+        const message = gt`No unassigned tickets to investigate in ${{ domain: props.domainLabel }}.`;
         setInvestigateNotice({ text: message, queuedAtFetch: null, outcomeAt });
-        toastManager.add({ type: "info", title: gt("No open tickets"), description: message });
+        toastManager.add({ type: "info", title: gt`No open tickets`, description: message });
       } else if (state === "coolingDown") {
-        const message = gt(
-          "A sweep was just delivered to {domain}. Wait a moment before triggering again.",
-          { domain: props.domainLabel },
-        );
+        const message = gt`A sweep was just delivered to ${{ domain: props.domainLabel }}. Wait a moment before triggering again.`;
         setInvestigateNotice({ text: message, queuedAtFetch: null, outcomeAt });
         toastManager.add({
           type: "info",
-          title: gt("Sweep recently delivered"),
+          title: gt`Sweep recently delivered`,
           description: message,
         });
       } else {
         const message = reason
-          ? gt("Could not start ticket investigation ({reason}).", { reason })
-          : gt("Could not start ticket investigation.");
+          ? gt`Could not start ticket investigation (${{ reason }}).`
+          : gt`Could not start ticket investigation.`;
         setInvestigateNotice({ text: message, queuedAtFetch: null, outcomeAt });
         toastManager.add({
           type: "warning",
-          title: gt("Ticket investigation deferred"),
+          title: gt`Ticket investigation deferred`,
           description: message,
         });
       }
@@ -2016,7 +1966,7 @@ export function DomainPulsePanel(props: {
       setInvestigateNotice({ text: detail, queuedAtFetch: null, outcomeAt });
       toastManager.add({
         type: "error",
-        title: gt("Could not start ticket investigation"),
+        title: gt`Could not start ticket investigation`,
         description: detail,
       });
     }
@@ -2040,7 +1990,7 @@ export function DomainPulsePanel(props: {
     if (!(await verifyLiveOrchestratorOwner())) {
       toastManager.add({
         type: "error",
-        title: gt("Orchestrator moved to another conversation"),
+        title: gt`Orchestrator moved to another conversation`,
       });
       return false;
     }
@@ -2057,14 +2007,14 @@ export function DomainPulsePanel(props: {
         }))
       )
         return false;
-      const label = action === "done" ? gt("Sent: Accept") : gt("Sent: Reply");
+      const label = action === "done" ? gt`Sent: Accept` : gt`Sent: Reply`;
       setSentWaits((current) => ({ ...current, [waitReceiptKey(wait)]: label }));
       toastManager.add({ type: "success", title: label });
       return true;
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: gt("Could not send wait response"),
+        title: gt`Could not send wait response`,
         description: errorText(error),
       });
       return false;
@@ -2079,7 +2029,7 @@ export function DomainPulsePanel(props: {
     if (!props.onSendToConversation || !(await verifyLiveOrchestratorOwner())) {
       toastManager.add({
         type: "error",
-        title: gt("Orchestrator moved to another conversation"),
+        title: gt`Orchestrator moved to another conversation`,
       });
       return;
     }
@@ -2098,16 +2048,16 @@ export function DomainPulsePanel(props: {
       await props.onSendToConversation(message);
       const label =
         action === "steer"
-          ? gt("Sent: Steer")
+          ? gt`Sent: Steer`
           : action === "close"
-            ? gt("Sent: Close")
-            : gt("Sent: Park");
+            ? gt`Sent: Close`
+            : gt`Sent: Park`;
       setSentProjects((current) => ({ ...current, [project.project]: label }));
       toastManager.add({ type: "success", title: label });
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: gt("Could not send project action"),
+        title: gt`Could not send project action`,
         description: errorText(error),
       });
     }
@@ -2174,26 +2124,22 @@ export function DomainPulsePanel(props: {
           data-pulse-counts="true"
         >
           <span className="font-medium text-foreground">
-            {gt("{count} active", { count: counts.active })}
+            {gt`${{ count: counts.active }} active`}
           </span>
-          <span className="text-foreground">
-            {gt("{count} running", { count: counts.running })}
-          </span>
+          <span className="text-foreground">{gt`${{ count: counts.running }} running`}</span>
           {Math.max(counts.waitingOnEric, pendingPermissionsCount > 0 ? 1 : 0) > 0 ? (
             <span className="text-foreground" data-pulse-waiting-count="true">
-              {gt("{count} waiting", {
-                count: Math.max(counts.waitingOnEric, pendingPermissionsCount > 0 ? 1 : 0),
-              })}
+              {gt`${{ count: Math.max(counts.waitingOnEric, pendingPermissionsCount > 0 ? 1 : 0) }} waiting`}
             </span>
           ) : null}
           {counts.blocked > 0 ? (
             <span className="text-destructive-foreground">
-              {gt("{count} blocked", { count: counts.blocked })}
+              {gt`${{ count: counts.blocked }} blocked`}
             </span>
           ) : null}
           {counts.prWatch > 0 ? (
             <span className="text-muted-foreground">
-              {gt("{count} watching", { count: counts.prWatch })}
+              {gt`${{ count: counts.prWatch }} watching`}
             </span>
           ) : null}
         </div>
@@ -2201,7 +2147,7 @@ export function DomainPulsePanel(props: {
 
       <Tabs.Root defaultValue="pulse" className="min-w-0">
         <Tabs.List
-          aria-label={gt("Domain sections")}
+          aria-label={gt`Domain sections`}
           className="sticky top-0 z-10 grid min-w-0 grid-cols-4 border-b border-border bg-background"
         >
           <Tabs.Tab value="pulse" className={PULSE_TAB_CLASS}>
@@ -2216,7 +2162,7 @@ export function DomainPulsePanel(props: {
                 className="font-mono text-xs tabular-nums text-info-foreground"
                 data-tab-live="tickets"
               >
-                {gt("{count} live", { count: liveTickets })}
+                {gt`${{ count: liveTickets }} live`}
               </span>
             ) : null}
             {unownedTickets > 0 ? (
@@ -2224,7 +2170,7 @@ export function DomainPulsePanel(props: {
                 className="font-mono text-xs tabular-nums text-warning-foreground"
                 data-tab-attention="tickets"
               >
-                {gt("{count} need owner", { count: unownedTickets })}
+                {gt`${{ count: unownedTickets }} need owner`}
               </span>
             ) : null}
           </Tabs.Tab>
@@ -2236,7 +2182,7 @@ export function DomainPulsePanel(props: {
                 className="font-mono text-xs tabular-nums text-info-foreground"
                 data-tab-live="projects"
               >
-                {gt("{count} live", { count: counts.running })}
+                {gt`${{ count: counts.running }} live`}
               </span>
             ) : null}
           </Tabs.Tab>
@@ -2248,7 +2194,7 @@ export function DomainPulsePanel(props: {
                 className="font-mono text-xs tabular-nums text-destructive-foreground"
                 data-tab-live="trains-overdue"
               >
-                {gt("{count} overdue", { count: overdueHolds })}
+                {gt`${{ count: overdueHolds }} overdue`}
               </span>
             ) : null}
             {shippingHolds > 0 ? (
@@ -2256,7 +2202,7 @@ export function DomainPulsePanel(props: {
                 className="font-mono text-xs tabular-nums text-info-foreground"
                 data-tab-live="trains"
               >
-                {gt("{count} live", { count: shippingHolds })}
+                {gt`${{ count: shippingHolds }} live`}
               </span>
             ) : null}
           </Tabs.Tab>
@@ -2270,14 +2216,14 @@ export function DomainPulsePanel(props: {
           ) : (
             <div className="flex min-w-0 flex-col gap-3">
               <TogglePillBar
-                ariaLabel={gt("Filter Pulse sections")}
+                ariaLabel={gt`Filter Pulse sections`}
                 dataAttr="data-pulse-pill"
                 options={[
                   ...(permissionGrants.length > 0
                     ? [
                         {
                           id: "permissions",
-                          label: gt("Permissions"),
+                          label: gt`Permissions`,
                           count: permissionGrants.length,
                           active: !hiddenPulseSections.has("permissions"),
                         },
@@ -2287,7 +2233,7 @@ export function DomainPulsePanel(props: {
                     ? [
                         {
                           id: "decide",
-                          label: gt("Decide"),
+                          label: gt`Decide`,
                           count: digest.decisions.length,
                           active: !hiddenPulseSections.has("decide"),
                         },
@@ -2297,7 +2243,7 @@ export function DomainPulsePanel(props: {
                     ? [
                         {
                           id: "by-hand",
-                          label: gt("Do by hand"),
+                          label: gt`Do by hand`,
                           count: actionableEricWaits.length,
                           active: !hiddenPulseSections.has("by-hand"),
                         },
@@ -2307,7 +2253,7 @@ export function DomainPulsePanel(props: {
                     ? [
                         {
                           id: "notes",
-                          label: gt("For your information"),
+                          label: gt`For your information`,
                           count: noticeEricWaits.length,
                           active: !hiddenPulseSections.has("notes"),
                         },
@@ -2330,7 +2276,7 @@ export function DomainPulsePanel(props: {
                 <SectionGroup
                   tierId="permissions"
                   section="permissions"
-                  title={gt("Permissions")}
+                  title={gt`Permissions`}
                   count={permissionGrants.length}
                 >
                   <ol className="flex min-w-0 flex-col gap-2">
@@ -2355,7 +2301,7 @@ export function DomainPulsePanel(props: {
                 <SectionGroup
                   tierId="decide"
                   section="decide"
-                  title={gt("Decide")}
+                  title={gt`Decide`}
                   count={digest.decisions.length}
                 >
                   <ol className="flex min-w-0 flex-col gap-3">
@@ -2375,13 +2321,12 @@ export function DomainPulsePanel(props: {
                         ) : (
                           <UnifiedDecisionCard
                             cardKey={decision.key}
-                            idBadge={gt("{id} · {kind}", {
-                              id: decision.cardId,
+                            idBadge={gt`${{ id: decision.cardId }} · ${{
                               kind:
                                 cardKindWord(decision.kind) === "Question"
-                                  ? gt("Question", { $context: "kind of Pulse card" })
-                                  : gt("Decision", { $context: "kind of Pulse card" }),
-                            })}
+                                  ? gt({ context: "kind of Pulse card" })`Question`
+                                  : gt({ context: "kind of Pulse card" })`Decision`,
+                            }}`}
                             brief
                             urgency={decision.urgency}
                             project={
@@ -2419,7 +2364,7 @@ export function DomainPulsePanel(props: {
                 <SectionGroup
                   tierId="by-hand"
                   section="by-hand"
-                  title={gt("Do by hand")}
+                  title={gt`Do by hand`}
                   count={actionableEricWaits.length}
                 >
                   <ul className="flex min-w-0 flex-col gap-2">
@@ -2446,7 +2391,7 @@ export function DomainPulsePanel(props: {
                 <SectionGroup
                   tierId="notes"
                   section="notes"
-                  title={gt("For your information")}
+                  title={gt`For your information`}
                   count={noticeEricWaits.length}
                 >
                   <ul className="flex min-w-0 flex-col gap-1.5 text-sm text-muted-foreground">
@@ -2518,7 +2463,7 @@ export function DomainPulsePanel(props: {
                 ? [
                     {
                       id: "waiting-watching-held",
-                      label: gt("Waiting & Held"),
+                      label: gt`Waiting & Held`,
                       count: tier3Count,
                       active: activeProjectPills.has("waiting-watching-held"),
                     },
@@ -2528,7 +2473,7 @@ export function DomainPulsePanel(props: {
                 ? [
                     {
                       id: "recent-acknowledged",
-                      label: gt("Recent & Acked"),
+                      label: gt`Recent & Acked`,
                       count: tier4Count,
                       active: activeProjectPills.has("recent-acknowledged"),
                     },
@@ -2548,7 +2493,7 @@ export function DomainPulsePanel(props: {
             return (
               <div className="flex min-w-0 flex-col gap-3">
                 <TogglePillBar
-                  ariaLabel={gt("Filter Projects sections")}
+                  ariaLabel={gt`Filter Projects sections`}
                   dataAttr="data-project-pill"
                   options={projectPillOptions}
                   onToggle={toggleProjectPill}
@@ -2591,7 +2536,7 @@ export function DomainPulsePanel(props: {
                 {tier3Count > 0 && activeProjectPills.has("waiting-watching-held") ? (
                   <SectionGroup
                     tierId="waiting-watching-held"
-                    title={gt("Waiting, Watching & Held")}
+                    title={gt`Waiting, Watching & Held`}
                     count={tier3Count}
                   >
                     <div className="flex min-w-0 flex-col gap-3">
@@ -2626,7 +2571,7 @@ export function DomainPulsePanel(props: {
                                     variant={wait.severity === "red" ? "error" : "outline"}
                                     size="sm"
                                   >
-                                    {gt("Due {date}", { date: wait.due })}
+                                    {gt`Due ${{ date: wait.due }}`}
                                   </Badge>
                                 ) : null}
                               </li>
@@ -2673,7 +2618,7 @@ export function DomainPulsePanel(props: {
                 {tier4Count > 0 && activeProjectPills.has("recent-acknowledged") ? (
                   <SectionGroup
                     tierId="recent-acknowledged"
-                    title={gt("Recent Movement & Acknowledged")}
+                    title={gt`Recent Movement & Acknowledged`}
                     count={tier4Count}
                   >
                     <div className="flex min-w-0 flex-col gap-3">
@@ -2698,8 +2643,8 @@ export function DomainPulsePanel(props: {
                                 onClick={() => setShowAllMoved((current) => !current)}
                               >
                                 {showAllMoved
-                                  ? gt("Show fewer")
-                                  : gt("Show {count} more", { count: hiddenMoved })}
+                                  ? gt`Show fewer`
+                                  : gt`Show ${{ count: hiddenMoved }} more`}
                               </Button>
                             </div>
                           ) : null}
@@ -2741,7 +2686,7 @@ export function DomainPulsePanel(props: {
                                       </span>
                                       {untilLabel !== null ? (
                                         <span className="text-muted-foreground">
-                                          {gt("Until {when}", { when: untilLabel })}
+                                          {gt`Until ${{ when: untilLabel }}`}
                                         </span>
                                       ) : null}
                                     </div>
@@ -2825,14 +2770,12 @@ function TrainAutoStartRow(props: {
   const hintId = useId();
   const supported = props.value !== undefined;
   const hint = !supported
-    ? gt("This tracker hub has no switch yet. Update the hub to use it.")
+    ? gt`This tracker hub has no switch yet. Update the hub to use it.`
     : props.pending
-      ? gt("Saving…")
+      ? gt`Saving…`
       : props.value
-        ? gt(
-            "On for every domain: ready work ships by itself. Run train ships all waiting repos (including T3 if queued).",
-          )
-        : gt("Off for every domain: Run train ships all waiting repos (including T3 if queued).");
+        ? gt`On for every domain: ready work ships by itself. Run train ships all waiting repos (including T3 if queued).`
+        : gt`Off for every domain: Run train ships all waiting repos (including T3 if queued).`;
   return (
     <div
       className="flex min-w-0 items-center justify-between gap-3 "

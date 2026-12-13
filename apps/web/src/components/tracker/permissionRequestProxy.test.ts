@@ -31,7 +31,8 @@ function makeTrackerPayload(
     remainingUses: status === "exhausted" ? 0 : 2,
     scopeHash: "scope-hash-abc123",
     createdAt: 1796850000,
-    approvedAt: status === "approved" || status === "revoked" || status === "exhausted" ? 1796850060 : null,
+    approvedAt:
+      status === "approved" || status === "revoked" || status === "exhausted" ? 1796850060 : null,
     expiresAt: status === "approved" ? 1796864460 : null,
     deniedAt: status === "denied" ? 1796850060 : null,
     revokedAt: status === "revoked" ? 1796850300 : null,

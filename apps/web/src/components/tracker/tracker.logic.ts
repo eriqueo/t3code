@@ -20,9 +20,17 @@ const searchWords = (text: string) =>
     .trim();
 
 /** Eric searches by the title he sees or by the id an agent reported. */
-export function workMatchesQuery(work: Pick<TrackerWorkSummary, "title" | "id">, query: string) {
+export function workMatchesQuery(
+  work: Pick<TrackerWorkSummary, "title" | "id" | "tagline"> & { goal?: string },
+  query: string,
+) {
   const needle = searchWords(query);
-  return needle === "" || searchWords(`${work.title} ${work.id}`).includes(needle);
+  return (
+    needle === "" ||
+    searchWords(`${work.title} ${work.id} ${work.tagline ?? ""} ${work.goal ?? ""}`).includes(
+      needle,
+    )
+  );
 }
 
 /** Herdr terminals share the hub's link slot; T3 cannot open one. */
@@ -108,16 +116,22 @@ export type TrackerTone = "attention" | "problem" | "quiet" | "ok";
 
 /** One status word per work item: the thing Eric acts on first wins. */
 export function workStatus(
-  work: Pick<TrackerWorkSummary, "waitingOnYou" | "overdue" | "status" | "state">,
+  work: Pick<TrackerWorkSummary, "waitingOnYou" | "overdue" | "status" | "state" | "pulseState">,
   resolve: MessageResolver = m,
 ): { readonly label: string; readonly tone: TrackerTone } {
-  if (work.waitingOnYou) return { label: resolve(msg("Waiting on you")), tone: "attention" };
-  if (work.overdue) return { label: resolve(msg("Overdue")), tone: "problem" };
+  if (work.waitingOnYou || work.pulseState === "waiting-on-eric")
+    return { label: resolve(msg("Waiting on you")), tone: "attention" };
+  if (work.pulseState === "blocked") return { label: resolve(msg("Blocked")), tone: "problem" };
+  if (work.pulseState === "hold") return { label: resolve(msg("On hold")), tone: "attention" };
   if (work.status === "parked") {
-    return { label: resolve(msg("Parked", { $context: "tracker work status" })), tone: "quiet" };
+    return { label: resolve(msg({ context: "tracker work status" })`Parked`), tone: "quiet" };
   }
+  if (work.pulseState === "pr-watch") return { label: resolve(msg("Monitoring")), tone: "quiet" };
+  if (work.pulseState === "running") return { label: resolve(msg("In progress")), tone: "ok" };
+  if (work.pulseState === "idle") return { label: resolve(msg("Idle")), tone: "quiet" };
+  if (work.overdue) return { label: resolve(msg("Overdue")), tone: "problem" };
   if (work.state === "stale") return { label: resolve(msg("Stale")), tone: "quiet" };
-  // Portfolio rows have no execution status. Active only describes their lifecycle.
+  // Older hubs only report the project lifecycle.
   return { label: resolve(msg("Active")), tone: "quiet" };
 }
 
@@ -170,6 +184,8 @@ export function projectStatus(
     return workStatus({ ...work, waitingOnYou, overdue: false, state: "" }, resolve);
   if (work.status === "complete") return { label: resolve(msg("Completed")), tone: "ok" };
   if (work.status !== "active") return { label: work.status, tone: "quiet" };
+  if (work.pulseState)
+    return workStatus({ ...work, overdue: work.overdue ?? false, state: "" }, resolve);
   if (work.statusState === "blocked") return { label: resolve(msg("Blocked")), tone: "problem" };
   if (work.statusState === "hold") return { label: resolve(msg("On hold")), tone: "attention" };
   if (work.overdue) return { label: resolve(msg("Overdue")), tone: "problem" };
@@ -179,9 +195,11 @@ export function projectStatus(
   return { label: resolve(msg("In progress")), tone: "quiet" };
 }
 
-type WaitState = Pick<TrackerWorkDetail, "statusState"> &
+type WaitState = Pick<TrackerWorkDetail, "statusState" | "pulseState"> &
   Partial<Pick<TrackerWorkDetail, "watches">>;
 function isWaiting(work: WaitState) {
+  if (work.pulseState)
+    return ["blocked", "pr-watch", "hold", "waiting-on-eric"].includes(work.pulseState);
   return (
     ["waiting", "blocked", "hold", "pr-watch"].includes(work.statusState ?? "") ||
     (work.statusState !== "working" && Boolean(work.watches?.length))
@@ -208,15 +226,15 @@ export function deriveLoopStage(
 export function loopStageLabel(stage: LoopStage, resolve: MessageResolver = m): string {
   switch (stage) {
     case "setup":
-      return resolve(msg("Setup", { $context: "loop lifecycle stage" }));
+      return resolve(msg({ context: "loop lifecycle stage" })`Setup`);
     case "looping":
-      return resolve(msg("Looping", { $context: "loop lifecycle stage" }));
+      return resolve(msg({ context: "loop lifecycle stage" })`Looping`);
     case "review":
-      return resolve(msg("Review", { $context: "loop lifecycle stage" }));
+      return resolve(msg({ context: "loop lifecycle stage" })`Review`);
     case "waiting":
-      return resolve(msg("Waiting", { $context: "loop lifecycle stage" }));
+      return resolve(msg({ context: "loop lifecycle stage" })`Waiting`);
     case "done":
-      return resolve(msg("Done", { $context: "loop lifecycle stage" }));
+      return resolve(msg({ context: "loop lifecycle stage" })`Done`);
   }
 }
 
@@ -233,9 +251,7 @@ export function trackerActionRefusal(
   if (owner === null) return resolve(msg("This record has no conversation. Link this one first."));
   if (owner.threadId === threadId) return null;
   return resolve(
-    msg("This record belongs to {owner}. Open that conversation or move the link here.", {
-      owner: owner.title || owner.threadId,
-    }),
+    msg`This record belongs to ${{ owner: owner.title || owner.threadId }}. Open that conversation or move the link here.`,
   );
 }
 
@@ -254,24 +270,17 @@ export function watchWaitingFor(
       : watch.id;
   switch (watch.kind) {
     case "pr-merged":
-      return gt("{pr} to merge or close", { pr });
+      return gt`${{ pr }} to merge or close`;
     case "pr-deployed":
       return watch.served !== undefined
-        ? gt("{pr} to reach {branch} and be served by {served}", {
-            pr,
-            branch: watch.branch ?? "?",
-            served: watch.served,
-          })
-        : gt("{pr} to reach {branch}", { pr, branch: watch.branch ?? "?" });
+        ? gt`${{ pr }} to reach ${{ branch: watch.branch ?? "?" }} and be served by ${{ served: watch.served }}`
+        : gt`${{ pr }} to reach ${{ branch: watch.branch ?? "?" }}`;
     case "ticket-resolved":
-      return gt("Ticket {ticket} to be verified or dropped", { ticket: watch.ticket ?? watch.id });
+      return gt`Ticket ${{ ticket: watch.ticket ?? watch.id }} to be verified or dropped`;
     case "project-phase":
-      return gt("{project} to finish phase {phase}", {
-        project: watch.project ?? "?",
-        phase: watch.phase ?? "?",
-      });
+      return gt`${{ project: watch.project ?? "?" }} to finish phase ${{ phase: watch.phase ?? "?" }}`;
     case "project-closed":
-      return gt("{project} to close", { project: watch.project ?? "?" });
+      return gt`${{ project: watch.project ?? "?" }} to close`;
     default:
       return watch.id;
   }
@@ -285,7 +294,7 @@ export function watchStateLabel(
   if (watch.delivery === "pending") return resolve(msg("Fired · waking the agent"));
   if (watch.delivery === "failed") return resolve(msg("Fired · the wake failed, retrying"));
   if (watch.snoozedUntil !== null) {
-    return resolve(msg("Snoozed until {time}", { time: formatTime(watch.snoozedUntil) }));
+    return resolve(msg`Snoozed until ${{ time: formatTime(watch.snoozedUntil) }}`);
   }
   return resolve(msg("Watching · checked every 15 minutes"));
 }
@@ -296,21 +305,21 @@ export function phaseStatusLabel(
 ): string {
   switch (phase.status) {
     case "done":
-      return resolve(msg("Done", { $context: "roadmap phase status" }));
+      return resolve(msg({ context: "roadmap phase status" })`Done`);
     case "dropped":
-      return resolve(msg("Dropped", { $context: "roadmap phase status" }));
+      return resolve(msg({ context: "roadmap phase status" })`Dropped`);
     case "waiting":
       return phase.wait
-        ? resolve(msg("Waiting: {wait}", { wait: phase.wait }))
-        : resolve(msg("Waiting", { $context: "roadmap phase status" }));
+        ? resolve(msg`Waiting: ${{ wait: phase.wait }}`)
+        : resolve(msg({ context: "roadmap phase status" })`Waiting`);
     case "next":
-      return resolve(msg("Next", { $context: "roadmap phase status" }));
+      return resolve(msg({ context: "roadmap phase status" })`Next`);
     case "active":
       return resolve(msg("In progress"));
     default:
       // A status this build does not know stays in the hub's words.
       return phase.status === ""
-        ? resolve(msg("Planned", { $context: "roadmap phase status" }))
+        ? resolve(msg({ context: "roadmap phase status" })`Planned`)
         : phase.status;
   }
 }
@@ -336,11 +345,11 @@ export function cardStatusLabel(
     case "open":
       return resolve(msg("Waiting on you"));
     case "approved":
-      return resolve(msg("Approved", { $context: "decision card status" }));
+      return resolve(msg({ context: "decision card status" })`Approved`);
     case "rejected":
-      return resolve(msg("Rejected", { $context: "decision card status" }));
+      return resolve(msg({ context: "decision card status" })`Rejected`);
     case "answered":
-      return resolve(msg("Answered", { $context: "decision card status" }));
+      return resolve(msg({ context: "decision card status" })`Answered`);
     default:
       return card.status;
   }
@@ -367,52 +376,52 @@ export function doneDecidingText(
       );
     }
     return title === null
-      ? resolve(msg("Send your saved answers to the linked conversation on {host}.", { host }))
-      : resolve(msg("Send your saved answers to {title} on {host}.", { title, host }));
+      ? resolve(msg`Send your saved answers to the linked conversation on ${{ host }}.`)
+      : resolve(msg`Send your saved answers to ${{ title }} on ${{ host }}.`);
   }
   switch (handoff.delivery) {
     case "pending":
       if (at === null) {
         return host === null
           ? resolve(msg("Recorded; waiting for the relay to post it."))
-          : resolve(msg("Recorded; waiting for {host} to post it.", { host }));
+          : resolve(msg`Recorded; waiting for ${{ host }} to post it.`);
       }
       return host === null
-        ? resolve(msg("Recorded {at}; waiting for the relay to post it.", { at }))
-        : resolve(msg("Recorded {at}; waiting for {host} to post it.", { at, host }));
+        ? resolve(msg`Recorded ${{ at }}; waiting for the relay to post it.`)
+        : resolve(msg`Recorded ${{ at }}; waiting for ${{ host }} to post it.`);
     case "stale": {
       const reason = handoff.reason;
       if (at === null) {
         return reason === null
           ? resolve(msg("Recorded, not posted yet: no reason given."))
-          : resolve(msg("Recorded, not posted yet: {reason}.", { reason }));
+          : resolve(msg`Recorded, not posted yet: ${{ reason }}.`);
       }
       return reason === null
-        ? resolve(msg("Recorded {at}, not posted yet: no reason given.", { at }))
-        : resolve(msg("Recorded {at}, not posted yet: {reason}.", { at, reason }));
+        ? resolve(msg`Recorded ${{ at }}, not posted yet: no reason given.`)
+        : resolve(msg`Recorded ${{ at }}, not posted yet: ${{ reason }}.`);
     }
     case "sent":
       if (thread === null) {
-        return at === null ? resolve(msg("Sent.")) : resolve(msg("Sent {at}.", { at }));
+        return at === null ? resolve(msg("Sent.")) : resolve(msg`Sent ${{ at }}.`);
       }
       if (title === null) {
         return at === null
-          ? resolve(msg("Sent to the linked conversation on {host}.", { host }))
-          : resolve(msg("Sent {at} to the linked conversation on {host}.", { at, host }));
+          ? resolve(msg`Sent to the linked conversation on ${{ host }}.`)
+          : resolve(msg`Sent ${{ at }} to the linked conversation on ${{ host }}.`);
       }
       return at === null
-        ? resolve(msg("Sent to {title} on {host}.", { title, host }))
-        : resolve(msg("Sent {at} to {title} on {host}.", { at, title, host }));
+        ? resolve(msg`Sent to ${{ title }} on ${{ host }}.`)
+        : resolve(msg`Sent ${{ at }} to ${{ title }} on ${{ host }}.`);
     default: {
       const reason = handoff.reason;
       if (at === null) {
         return reason === null
           ? resolve(msg("Saved, but not sent: no delivery yet."))
-          : resolve(msg("Saved, but not sent: {reason}.", { reason }));
+          : resolve(msg`Saved, but not sent: ${{ reason }}.`);
       }
       return reason === null
-        ? resolve(msg("Saved {at}, but not sent: no delivery yet.", { at }))
-        : resolve(msg("Saved {at}, but not sent: {reason}.", { at, reason }));
+        ? resolve(msg`Saved ${{ at }}, but not sent: no delivery yet.`)
+        : resolve(msg`Saved ${{ at }}, but not sent: ${{ reason }}.`);
     }
   }
 }

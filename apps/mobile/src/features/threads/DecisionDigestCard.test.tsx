@@ -7,7 +7,10 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import trackerFixture from "../../../../server/src/orchestration-v2/contracts/tracker/decision-digest.json";
-import { buildThreadFeed, deriveThreadFeedPresentation } from "../../lib/threadActivity";
+import {
+  buildThreadFeed,
+  deriveThreadFeedPresentation,
+} from "@t3tools/client-runtime/work-log/thread-feed";
 import { renderDecisionDigestFeedRow } from "./DecisionDigestCard";
 
 const test = vi.hoisted(() => ({

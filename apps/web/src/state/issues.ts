@@ -18,7 +18,7 @@ import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { useServerConfigs } from "./entities";
+import { environmentPresentations } from "./presentation";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "./query";
 
 export type { IssueListTarget };
@@ -38,12 +38,13 @@ export function useLinkedIssueDetail(
   link: ThreadIssueLink | undefined,
   mountScope?: "sidebar" | "thread-details" | "linked-items" | "sidebar-tooltip",
 ) {
-  const configs = useServerConfigs();
-  // A Tracker ticket has no provider to read it; its row shows the title it was linked with.
+  const issuesSupported = useAtomValue(
+    environmentPresentations.serverConfigsAtom,
+    (configs) =>
+      link !== undefined && configs.get(environmentId)?.environment.capabilities.issues === true,
+  );
   return useEnvironmentQuery(
-    link &&
-      !isNativeTicketLink(link) &&
-      configs.get(environmentId)?.environment.capabilities.issues === true
+    link && !isNativeTicketLink(link) && issuesSupported
       ? issueEnvironment.detail({ environmentId, input: linkedIssueRef(link) }, mountScope)
       : null,
   ).data;
@@ -55,11 +56,15 @@ export function useSidebarLinkedIssueState(
   environmentId: EnvironmentId,
   links: ReadonlyArray<ThreadIssueLink> | undefined,
 ) {
-  const configs = useServerConfigs();
-  // Tracker tickets have no provider state, so they neither count nor blank the others.
+  const issuesSupported = useAtomValue(
+    environmentPresentations.serverConfigsAtom,
+    (configs) =>
+      Boolean(links?.length) &&
+      configs.get(environmentId)?.environment.capabilities.issues === true,
+  );
   const read = links?.filter((link) => !isNativeTicketLink(link));
   const aggregate =
-    read?.length && configs.get(environmentId)?.environment.capabilities.issues === true
+    read?.length && issuesSupported
       ? Atom.make((get): IssueState | null => {
           const states = read.map(
             (link) =>
@@ -89,13 +94,16 @@ const mergedIssueLists = createMergedIssueListAtoms(issueEnvironment, formatEnvi
 
 /** The same listing read across every connected environment, as the pull-request page does. */
 export function useIssueList(targets: ReadonlyArray<IssueListTarget>): MergedIssueList & {
+  readonly readAnswers: () => MergedIssueList["answers"];
   readonly refresh: () => void;
   readonly reload: () => void;
   readonly retry: () => void;
 } {
-  const view = useAtomValue(mergedIssueLists.atom(targets));
+  const list = mergedIssueLists.atom(targets);
+  const view = useAtomValue(list);
   return {
     ...view,
+    readAnswers: () => appAtomRegistry.get(list).answers,
     refresh: () => mergedIssueLists.refresh(appAtomRegistry, targets, "manual"),
     reload: () => mergedIssueLists.refresh(appAtomRegistry, targets, "background"),
     retry: () => mergedIssueLists.retry(appAtomRegistry, targets),

@@ -1,3 +1,4 @@
+import * as EffectNodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   EventId,
@@ -52,6 +53,7 @@ const githubFileResponse = {
 const layer = EventSink.layer.pipe(
   Layer.provideMerge(Layer.merge(EventStore.layer, ProjectionStore.layer)),
   Layer.provideMerge(Sqlite.layerMemory),
+  Layer.provide(EffectNodeCrypto.layerDigest),
 );
 
 function sourceFromOutput(output: unknown): string {

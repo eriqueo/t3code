@@ -234,11 +234,14 @@ export const portfolioFromHub = (
       id: text(work.id),
       title: text(work.title).trim() || text(work.id),
       goal: text(work.goal),
+      ...optionalTexts(work, ["pulseState", "tagline"]),
       domain: textOrNull(work.domain),
       status: text(work.status),
       state: text(work.state),
       openCards: count(work.open),
-      waitingOnYou: work.waitingOnEric === true || count(work.open) > 0,
+      waitingOnYou: text(work.pulseState)
+        ? work.pulseState === "waiting-on-eric"
+        : work.waitingOnEric === true || count(work.open) > 0,
       overdue: work.overdue === true,
       lastWork: textOrNull(work.lastWork),
       progress: progressOf(work.progress),
@@ -461,22 +464,25 @@ export const workFromHub = (value: unknown, context: HubReadContext): TrackerWor
   const id = text(work.project);
   if (id === "") return null;
   const clock = record(work.clock);
-  const cards = list(work.cards).map(record);
+  const allCards = list(work.cards).map(record);
+  const cards = allCards.filter((card) => card.screen == null);
   return {
     ...context,
     id,
     title: text(work.title) || id,
     goal: text(work.goal),
     tagline: text(work.tagline),
-    ...optionalTexts(work, ["statusState", "statusSummary", "statusAt"]),
+    ...(cards.length < allCards.length ? { hasScreenedCards: true } : {}),
+    ...optionalTexts(work, ["pulseState", "statusState", "statusSummary", "statusAt"]),
     overdue: clock.overdue === true,
     domain: textOrNull(work.domain),
     // The hub stores no status on a record that was never parked or closed.
     status: text(work.status) || "active",
     updated: textOrNull(work.updated),
     lastWork: textOrNull(clock.lastWork),
-    waitingOnYou:
-      clock.waitingOnEric === true || cards.some((card) => text(card.status) === "open"),
+    waitingOnYou: text(work.pulseState)
+      ? work.pulseState === "waiting-on-eric"
+      : clock.waitingOnEric === true || cards.some((card) => text(card.status) === "open"),
     progress: progressOf(clock.progress),
     phases: list(work.phases)
       .map(record)
@@ -1302,6 +1308,9 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
         ? HttpClientRequest.get(url)
         : HttpClientRequest.post(url).pipe(HttpClientRequest.bodyJsonUnsafe(body));
     return client.execute(request).pipe(
+      Effect.tapError((error) =>
+        Effect.logDebug("Tracker request failed", { reason: error.reason._tag }),
+      ),
       Effect.mapError(
         () =>
           new TrackerHubError({
@@ -1435,6 +1444,9 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
         ).pipe(HttpClientRequest.bodyJsonUnsafe(body)),
       )
       .pipe(
+        Effect.tapError((error) =>
+          Effect.logDebug("Tracker write failed", { reason: error.reason._tag }),
+        ),
         Effect.mapError(
           () =>
             new TrackerHubError({
@@ -1486,6 +1498,12 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
         record(yield* json(`/api/v1/projects/${encodeURIComponent(workId)}`)).revision,
       );
       const fresh = yield* work({ workId });
+      if (everyCard && fresh.hasScreenedCards) {
+        return yield* new TrackerHubError({
+          reason: "cardChanged",
+          detail: "The orchestrator is reviewing a decision. Refresh before finishing.",
+        });
+      }
       const unseen = everyCard
         ? fresh.cards.find((card) => !seen.some((entry) => entry.id === card.id))
         : undefined;
@@ -1530,10 +1548,7 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
         observations: json(`/api/observations?host=${encodeURIComponent(host)}`),
       },
       { concurrency: 3 },
-    ).pipe(
-      Effect.flatMap((sources) => Effect.map(context, (read) => portfolioFromHub(sources, read))),
-      Effect.withSpan("TrackerHub.portfolio"),
-    ),
+    ).pipe(Effect.zipWith(context, portfolioFromHub), Effect.withSpan("TrackerHub.portfolio")),
     work,
     domainPulse,
     ticket: Effect.fn("TrackerHub.ticket")(function* ({ id }) {
@@ -1724,7 +1739,7 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
         const rawProject = record(yield* json(projectPath));
         const rawCard = list(rawProject.cards)
           .map(record)
-          .find((entry) => text(entry.id) === input.cardId);
+          .find((entry) => entry.screen == null && text(entry.id) === input.cardId);
         const card = rawCard === undefined ? undefined : trackerCardFromHub(rawCard);
         const changed = yield* Effect.promise(() => changedDomainCard(input, card, rawCard));
         if (changed !== null) {

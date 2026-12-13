@@ -1,25 +1,18 @@
 import { StrictMode } from "react";
-import { EnvironmentId, ProjectId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
-import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
+import { useRightPanelStore } from "../../rightPanelStore";
 import { PopoverCreateHandle } from "../ui/popover";
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
-import { ThreadRepositorySections } from "./ThreadRepositorySections";
-import { useThreadRepositoryPinsStore } from "../../threadRepositoryPinsStore";
 
 vi.mock(import("~/state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: () => ({ data: null, error: null }) as never,
 }));
-
-const threadA: ScopedThreadRef = {
-  environmentId: EnvironmentId.make("environment"),
-  threadId: ThreadId.make("thread-a"),
-};
 const threadB: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),
   threadId: ThreadId.make("thread-b"),
@@ -40,13 +33,6 @@ function setup({ inlineOpen = false } = {}) {
     [Symbol.dispose]: () => anchor.remove(),
   };
 }
-
-const popoverOpen = (threadRef: ScopedThreadRef) =>
-  selectThreadPanelOpen(
-    useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
-    threadRef,
-    "popover",
-  );
 
 function Card({
   threadRef,
@@ -78,7 +64,6 @@ function Card({
           lane: { padding: 48, minChatWidth: 640 },
           layout: resolveChatCanvasLayout({ container, preview: null }),
           previewKey: null,
-          registerTimeline: () => {},
           measureDetailsCard: () => {},
           detailsCardTopInset: 0,
           preferredDetailsCard: placement,
@@ -96,6 +81,9 @@ function Card({
               <p style={{ height: density === "full" ? rows * 100 : 50 }}>
                 Details for {threadRef.threadId}
               </p>
+              <button type="button" aria-roledescription="sortable" aria-pressed="false">
+                Grip
+              </button>
               {density === "full" && automationRows > 0 ? (
                 <section data-thread-automations-panel style={{ height: automationRows * 100 }} />
               ) : null}
@@ -115,59 +103,6 @@ function Card({
     </StrictMode>
   );
 }
-
-it("stays open once opened", async () => {
-  using fixture = setup();
-  await using _screen = await render(<Card threadRef={threadB} inline={false} fixture={fixture} />);
-  await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadB, "popover", true));
-  await expect.element(page.getByText("Details for thread-b")).toBeVisible();
-  expect(popoverOpen(threadB)).toBe(true);
-});
-
-it("closes a popup left open when the card switches inline, and reopens from the flag", async () => {
-  using fixture = setup();
-  await using screen = await render(<Card threadRef={threadB} inline={false} fixture={fixture} />);
-  const setOpen = (open: boolean) =>
-    act(() => useRightPanelStore.getState().setThreadPanelOpen(threadB, "popover", open));
-  await setOpen(true);
-  await expect.element(page.getByText("Details for thread-b")).toBeVisible();
-
-  useRightPanelStore.getState().setThreadPanelOpen(threadB, "inline", false);
-  await screen.rerender(<Card threadRef={threadB} inline fixture={fixture} />);
-  await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
-  await setOpen(false);
-
-  await screen.rerender(<Card threadRef={threadB} inline={false} fixture={fixture} />);
-  await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
-  await setOpen(true);
-  await expect.element(page.getByText("Details for thread-b")).toBeVisible();
-});
-
-it("does not reopen the popover when the card returns from inline mode", async () => {
-  using fixture = setup();
-  await using screen = await render(<Card threadRef={threadB} inline={false} fixture={fixture} />);
-  await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadB, "popover", true));
-  await expect.element(page.getByText("Details for thread-b")).toBeVisible();
-
-  useRightPanelStore.getState().setThreadPanelOpen(threadB, "inline", false);
-  await screen.rerender(<Card threadRef={threadB} inline fixture={fixture} />);
-  await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
-
-  await screen.rerender(<Card threadRef={threadB} inline={false} fixture={fixture} />);
-  await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
-  expect(popoverOpen(threadB)).toBe(false);
-});
-
-it("removes the leaving thread's popup on a thread switch", async () => {
-  using fixture = setup();
-  await using screen = await render(<Card threadRef={threadB} inline={false} fixture={fixture} />);
-  await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadB, "popover", true));
-  await expect.element(page.getByText("Details for thread-b")).toBeVisible();
-
-  await screen.rerender(<Card threadRef={threadA} inline={false} fixture={fixture} />);
-  await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
-  await expect.element(page.getByText("Details for thread-a")).not.toBeInTheDocument();
-});
 
 it("reopens after a normal close", async () => {
   using fixture = setup();
@@ -221,61 +156,4 @@ it("stays full while expanded issue rows overflow", async () => {
   await expect
     .element(page.getByRole("region", { name: "Thread details" }))
     .toHaveAttribute("data-density", "full");
-});
-
-it("keeps the repository list reachable after Show more expands it", async () => {
-  using fixture = setup({ inlineOpen: true });
-  for (let index = 1; index <= 30; index++) {
-    useThreadRepositoryPinsStore
-      .getState()
-      .pin(threadB, { repositoryPath: `/repos/repo-${index}`, name: `repo-${index}` });
-  }
-  await using _screen = await render(
-    <StrictMode>
-      <ChatCanvasContext
-        value={{
-          container,
-          lane: { padding: 48, minChatWidth: 640 },
-          layout: resolveChatCanvasLayout({ container, preview: null }),
-          previewKey: null,
-          registerTimeline: () => {},
-          measureDetailsCard: () => {},
-          detailsCardTopInset: 0,
-          preferredDetailsCard: placement,
-          detailsCardPlacement: placement,
-        }}
-      >
-        <ThreadDetailsCard
-          threadRef={threadB}
-          anchor={fixture.anchor}
-          handle={fixture.handle}
-          contentKey="repositories"
-        >
-          {(density) =>
-            // As ThreadDetailsPanel does, essential density drops the repository section.
-            density === "essential" ? null : (
-              <ThreadRepositorySections
-                environmentId={threadB.environmentId}
-                threadId={threadB.threadId}
-                projectId={ProjectId.make("project")}
-                isServerThread={false}
-                threadCwd="/repos"
-                taskFolder={null}
-                reachesTracked
-                onTaskFolderChange={() => {}}
-                explainsEmpty={false}
-                showActions={false}
-              />
-            )
-          }
-        </ThreadDetailsCard>
-      </ChatCanvasContext>
-    </StrictMode>,
-  );
-  await page.getByRole("button", { name: "Show 26 more" }).click();
-
-  await expect.element(page.getByRole("button", { name: "Show fewer" })).toBeVisible();
-  await expect
-    .element(page.getByRole("region", { name: "Thread details" }))
-    .not.toHaveAttribute("data-density", "essential");
 });

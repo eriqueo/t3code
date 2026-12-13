@@ -1,4 +1,5 @@
 import type { EnvironmentId, TrackerPortfolio } from "@t3tools/contracts";
+import { useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { ArrowLeftIcon } from "lucide-react";
@@ -9,7 +10,12 @@ import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { SidebarInset } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
-import { domainSections, workStatus, type TrackerDomainSection } from "./tracker.logic";
+import {
+  domainSections,
+  workMatchesQuery,
+  workStatus,
+  type TrackerDomainSection,
+} from "./tracker.logic";
 import { domainOf, TrackerHubNotice } from "./TrackerPanel";
 import { TrackerProgressBar, TrackerStatusText, TrackerWorkView } from "./TrackerWorkView";
 
@@ -93,7 +99,7 @@ function DomainFilter(props: {
     <div
       className="flex flex-wrap items-center gap-1.5"
       role="group"
-      aria-label={gt("Filter by domain")}
+      aria-label={gt`Filter by domain`}
     >
       <Button
         size="xs"
@@ -141,24 +147,33 @@ function DomainSection(props: { section: TrackerDomainSection; onOpen: (workId: 
         </h2>
         <span className="text-muted-foreground text-xs">
           {section.needYou > 0
-            ? gt("{live} live · {waiting} waiting on you", {
-                live: section.works.length,
-                waiting: section.needYou,
-              })
-            : gt("{live} live", { live: section.works.length })}
+            ? gt`${{ live: section.works.length }} live · ${{ waiting: section.needYou }} waiting on you`
+            : gt`${{ live: section.works.length }} live`}
         </span>
       </div>
-      <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      <ul className="divide-y divide-border rounded-xl border border-border bg-card">
         {section.works.map((work) => (
           <li key={work.id}>
             <button
               type="button"
-              className="flex h-full min-h-24 w-full flex-col gap-2 rounded-2xl border border-border bg-card p-3 text-left shadow-sm transition-colors duration-100 hover:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+
+              className="grid w-full min-w-0 gap-2 rounded-xl px-4 py-3 text-left transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:grid-cols-[minmax(0,1fr)_10rem] sm:items-center sm:gap-6"
               onClick={() => props.onOpen(work.id)}
             >
-              <span className="line-clamp-2 font-medium text-sm">{work.title}</span>
-              <TrackerStatusText {...workStatus(work, resolve)} />
-              <span className="mt-auto block w-full">
+              <span className="min-w-0 wrap-anywhere">
+                <span className="block text-base font-medium leading-snug">{work.title}</span>
+                {work.title !== work.id ? (
+                  <span className="block text-xs text-muted-foreground break-all">{work.id}</span>
+                ) : null}
+                {(work.goal.trim() || work.tagline?.trim()) &&
+                (work.goal.trim() || work.tagline?.trim()) !== work.title.trim() ? (
+                  <span className="mt-1 block text-sm leading-relaxed text-muted-foreground">
+                    {work.goal.trim() || work.tagline?.trim()}
+                  </span>
+                ) : null}
+              </span>
+              <span className="flex flex-wrap items-center justify-between gap-2 sm:grid sm:justify-stretch">
+                <TrackerStatusText {...workStatus(work, resolve)} />
                 <TrackerProgressBar progress={work.progress} colour={section.colour} />
               </span>
             </button>
@@ -203,6 +218,7 @@ function WorkDetail(props: {
 export function TrackerPage() {
   const environmentId = useTrackerEnvironmentId();
   const portfolio = useTrackerPortfolio(environmentId);
+  const [query, setQuery] = useState("");
   const { search, openWork, closeWork, setDomain } = useTrackerNavigation();
   const gt = useGT();
   const resolve = useMessages();
@@ -229,6 +245,11 @@ export function TrackerPage() {
 
   const sections = portfolio.value
     ? domainSections(portfolio.value, search.domain ?? null, resolve)
+        .map((section) => {
+          const works = section.works.filter((work) => workMatchesQuery(work, query));
+          return { ...section, works, needYou: works.filter((work) => work.waitingOnYou).length };
+        })
+        .filter((section) => section.works.length > 0)
     : [];
 
   return (
@@ -243,9 +264,7 @@ export function TrackerPage() {
                 </h1>
                 {portfolio.value ? (
                   <span className="text-muted-foreground text-sm">
-                    {gt("{live} live", {
-                      live: portfolio.value.works.filter((work) => work.status === "active").length,
-                    })}
+                    {gt`${{ live: portfolio.value.works.filter((work) => work.status === "active").length }} live`}
                   </span>
                 ) : null}
               </header>
@@ -255,6 +274,14 @@ export function TrackerPage() {
               {portfolio.value ? (
                 <>
                   <WaitingOnYou portfolio={portfolio.value} onOpen={openWork} />
+                  <input
+                    type="search"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    className="w-full rounded-lg border border-input bg-background px-3 py-2 text-base focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:text-sm"
+                    aria-label={gt`Search projects`}
+                    placeholder={gt`Find a project by name, goal or ID`}
+                  />
                   <DomainFilter
                     portfolio={portfolio.value}
                     active={search.domain ?? null}
@@ -265,7 +292,11 @@ export function TrackerPage() {
                   ))}
                   {sections.length === 0 ? (
                     <p className="text-muted-foreground text-sm">
-                      <T>No live work in this domain.</T>
+                      {query.trim() ? (
+                        <T>No active work matches.</T>
+                      ) : (
+                        <T>No live work in this domain.</T>
+                      )}
                     </p>
                   ) : null}
                 </>
