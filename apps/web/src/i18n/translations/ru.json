@@ -12359,6 +12359,7 @@
   "ffaa75d2db1e7cc1": "Обновление не применилось",
   "626bcbe04dc55f93": "T3 Code всё ещё на {current}. Установите {version} снова с помощью кнопки обновления.",
   "49214c047fbb1606": "Обновление провайдера прервано",
+  "9af0104880c22199": "Tracker hub not reachable",
   "5c40e348dc73ad17": "Shipping",
   "1646c7dfdff5defd": "Commit",
   "fa394b159a323e10": "Hosts",
@@ -12798,7 +12799,6 @@
   "6b7745f2997f5cb9": "This orchestrator is standing and cannot be closed.",
   "a77f8e2a2b71182e": "Orchestrator actions",
   "7cb42fa40e9026d0": "Showing the last answer from the tracker hub",
-  "9af0104880c22199": "Tracker hub not reachable",
   "8d0b7dfb568d6d6f": [
     {
       "i": 1,
@@ -12844,12 +12844,12 @@
   "858d7839281bf34c": "The {repo} train is already about to start",
   "ab802fae5b2cb3ad": "Could not start the train",
   "514ea441829e0f25": "Run {repo} Train",
+  "08667dcfe61a64a8": "Нет ожидающих решений",
   "caa0c7b0ed09a6df": "Record needs review: {reasons}",
   "0a2078a14d701f70": "Waiting for the train: {repo} ({waiting} waiting)",
-  "f2e393e1419f8c99": "Docs",
   "00a6d0354a69334e": "Decisions",
   "6eccfd7a6895705b": "Waiting on You",
-  "00e7e0b61516a9aa": "Loop",
+  "184bbdd246744957": "План работ",
   "12973d91c1d4bfc5": "Toggle step details",
   "604beaf509aa53c5": "Waiting For",
   "e2e359154ae31010": "Runs",
@@ -12878,7 +12878,6 @@
     }
   ],
   "9547452315c815d0": "Open Conversation",
-  "e805456cd84170b5": "Open on Hub",
   "14f4557113c8d7cb": "Decide:",
   "c4da604aa38d8824": "Answered, not sent yet: press Done Deciding",
   "5dd13440b2fa4f57": [
@@ -12896,6 +12895,7 @@
   "436bcb13c10e911d": "Check:",
   "9c25b1d51696b8ba": "Budget:",
   "9d777f278d11d255": "Every loop step is done.",
+  "e805456cd84170b5": "Open on Hub",
   "99bb168e6864111e": [
     "Went wrong: ",
     {
@@ -12944,7 +12944,7 @@
   "f609ec8dc0b7a17b": "Overdue",
   "bb89f17a35652da2": "Parked",
   "06d9f2f933698edc": "Stale",
-  "7acd5fe8d20c5bcd": "On track",
+  "370aa80e162adbf6": "Активен",
   "cb83435ae8de0aeb": "Setup",
   "85801af863d80e76": "Looping",
   "7e47b5894b565788": "Review",

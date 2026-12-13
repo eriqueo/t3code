@@ -223,12 +223,14 @@ export const TrackerTrainWait = Schema.Struct({
 });
 export type TrackerTrainWait = typeof TrackerTrainWait.Type;
 
-/**
- * Something outside the hub the work's agent waits on (tracker watches): today a pull
- * request merging. The hub host checks it and wakes the linked conversation.
- */
+/** A dependency that wakes the agent. Older T3 servers only supplied PR fields. */
 export const TrackerWatch = Schema.Struct({
   id: Schema.String,
+  kind: Schema.optionalKey(Schema.String),
+  ticket: Schema.optionalKey(Schema.String),
+  project: Schema.optionalKey(Schema.String),
+  phase: Schema.optionalKey(Schema.String),
+  served: Schema.optionalKey(Schema.String),
   repo: Schema.String,
   number: Schema.Number,
   /** A deploy watch's branch: it fires once the merge reaches it. Absent or null waits for the merge. */
@@ -263,6 +265,10 @@ export const TrackerWorkDetail = Schema.Struct({
   goal: Schema.String,
   /** The record's one-line summary when it has one; empty otherwise. */
   tagline: Schema.String,
+  statusState: Schema.optionalKey(Schema.String),
+  statusSummary: Schema.optionalKey(Schema.String),
+  statusAt: Schema.optionalKey(Schema.String),
+  overdue: Schema.optionalKey(Schema.Boolean),
   domain: Schema.NullOr(Schema.String),
   status: Schema.String,
   updated: Schema.NullOr(Schema.String),

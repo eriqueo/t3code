@@ -467,6 +467,8 @@ export const workFromHub = (value: unknown, context: HubReadContext): TrackerWor
     title: text(work.title) || id,
     goal: text(work.goal),
     tagline: text(work.tagline),
+    ...optionalTexts(work, ["statusState", "statusSummary", "statusAt"]),
+    overdue: clock.overdue === true,
     domain: textOrNull(work.domain),
     // The hub stores no status on a record that was never parked or closed.
     status: text(work.status) || "active",
@@ -526,6 +528,7 @@ export const workFromHub = (value: unknown, context: HubReadContext): TrackerWor
       .filter((entry) => text(entry.id) !== "")
       .map((entry) => ({
         id: text(entry.id),
+        ...optionalTexts(entry, ["kind", "ticket", "project", "phase", "served"]),
         repo: text(entry.repo),
         number: count(entry.number),
         branch: textOrNull(entry.branch),

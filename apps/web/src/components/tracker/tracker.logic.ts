@@ -4,10 +4,11 @@ import type {
   TrackerPortfolio,
   TrackerProgress,
   TrackerWatch,
+  TrackerHoldWatch,
   TrackerWorkDetail,
   TrackerWorkSummary,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, type useGT } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 
@@ -116,7 +117,8 @@ export function workStatus(
     return { label: resolve(msg("Parked", { $context: "tracker work status" })), tone: "quiet" };
   }
   if (work.state === "stale") return { label: resolve(msg("Stale")), tone: "quiet" };
-  return { label: resolve(msg("On track")), tone: "ok" };
+  // Portfolio rows have no execution status. Active only describes their lifecycle.
+  return { label: resolve(msg("Active")), tone: "quiet" };
 }
 
 /** A fraction only where phases exist; a task without phases has no percentage to show. */
@@ -146,11 +148,51 @@ export function currentPhase(phases: ReadonlyArray<TrackerPhase>): TrackerPhase 
   );
 }
 
+/** Tracker compares local calendar days because briefs have no time of day. */
+export function projectUpdate(
+  work: Pick<TrackerWorkDetail, "statusSummary" | "statusAt" | "briefs">,
+) {
+  const brief = work.briefs[0];
+  const date = work.statusAt?.slice(0, 10);
+  if (work.statusSummary?.trim() && (!brief?.date || (date && date >= brief.date))) {
+    return { text: work.statusSummary, date };
+  }
+  return { text: brief?.title, date: brief?.date };
+}
+
+export function projectStatus(
+  work: TrackerWorkDetail,
+  resolve: MessageResolver = m,
+): ReturnType<typeof workStatus> {
+  const phase = currentPhase(work.phases);
+  const waitingOnYou = work.waitingOnYou || work.cards.some((card) => card.status === "open");
+  if (waitingOnYou || work.status === "parked")
+    return workStatus({ ...work, waitingOnYou, overdue: false, state: "" }, resolve);
+  if (work.status === "complete") return { label: resolve(msg("Completed")), tone: "ok" };
+  if (work.status !== "active") return { label: work.status, tone: "quiet" };
+  if (work.statusState === "blocked") return { label: resolve(msg("Blocked")), tone: "problem" };
+  if (work.statusState === "hold") return { label: resolve(msg("On hold")), tone: "attention" };
+  if (work.overdue) return { label: resolve(msg("Overdue")), tone: "problem" };
+  if (isWaiting(work) || phase?.status === "waiting")
+    return { label: resolve(msg("Waiting")), tone: "attention" };
+  if (work.needsReview) return { label: resolve(msg("Stale")), tone: "quiet" };
+  return { label: resolve(msg("In progress")), tone: "quiet" };
+}
+
+type WaitState = Pick<TrackerWorkDetail, "statusState"> &
+  Partial<Pick<TrackerWorkDetail, "watches">>;
+function isWaiting(work: WaitState) {
+  return (
+    ["waiting", "blocked", "hold", "pr-watch"].includes(work.statusState ?? "") ||
+    (work.statusState !== "working" && Boolean(work.watches?.length))
+  );
+}
+
 export type LoopStage = "setup" | "looping" | "review" | "waiting" | "done";
 
 /** High-level lifecycle stage of a work item's autonomous loop. */
 export function deriveLoopStage(
-  work: Pick<TrackerWorkDetail, "phases" | "cards" | "waitingOnYou">,
+  work: Pick<TrackerWorkDetail, "phases" | "cards" | "waitingOnYou"> & WaitState,
 ): LoopStage {
   if (work.phases.length === 0) return "setup";
   const phase = currentPhase(work.phases);
@@ -159,7 +201,7 @@ export function deriveLoopStage(
     return phase.gate === "review" ? "review" : "waiting";
   }
   const hasOpenCard = work.cards.some((card) => card.status === "open");
-  if (hasOpenCard || work.waitingOnYou) return "waiting";
+  if (hasOpenCard || work.waitingOnYou || isWaiting(work)) return "waiting";
   return "looping";
 }
 
@@ -197,7 +239,44 @@ export function trackerActionRefusal(
   );
 }
 
-/** One line for a watch: what it waits for is its title, this is where it stands. */
+function shortRepo(repo: string): string {
+  return repo.includes("/") ? repo.slice(repo.indexOf("/") + 1) : repo;
+}
+
+/** The plain-English line saying what a watch waits for. */
+export function watchWaitingFor(
+  watch: TrackerHoldWatch | TrackerWatch,
+  gt: ReturnType<typeof useGT>,
+): string {
+  const pr =
+    watch.repo && watch.number && watch.number > 0
+      ? `${shortRepo(watch.repo)}#${watch.number}`
+      : watch.id;
+  switch (watch.kind) {
+    case "pr-merged":
+      return gt("{pr} to merge or close", { pr });
+    case "pr-deployed":
+      return watch.served !== undefined
+        ? gt("{pr} to reach {branch} and be served by {served}", {
+            pr,
+            branch: watch.branch ?? "?",
+            served: watch.served,
+          })
+        : gt("{pr} to reach {branch}", { pr, branch: watch.branch ?? "?" });
+    case "ticket-resolved":
+      return gt("Ticket {ticket} to be verified or dropped", { ticket: watch.ticket ?? watch.id });
+    case "project-phase":
+      return gt("{project} to finish phase {phase}", {
+        project: watch.project ?? "?",
+        phase: watch.phase ?? "?",
+      });
+    case "project-closed":
+      return gt("{project} to close", { project: watch.project ?? "?" });
+    default:
+      return watch.id;
+  }
+}
+
 export function watchStateLabel(
   watch: Pick<TrackerWatch, "snoozedUntil" | "delivery">,
   formatTime: (iso: string) => string,

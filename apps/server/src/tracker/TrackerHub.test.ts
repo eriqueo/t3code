@@ -610,6 +610,27 @@ describe("TrackerHub", () => {
     assert.strictEqual(read(null), null);
   });
 
+  it("keeps the project update and non-PR watch targets from the hub", () => {
+    const work = TrackerHub.workFromHub(
+      {
+        project: "infra-audit-sequence",
+        statusState: "waiting",
+        statusSummary: "Infra is preparing the trials.",
+        watches: [
+          { id: "ticket-infra-412", kind: "ticket-resolved", ticket: "infra-412" },
+          { id: "phase", kind: "project-phase", project: "audit", phase: "P2" },
+        ],
+      },
+      context,
+    );
+    assert.equal(work?.statusState, "waiting");
+    assert.equal(work?.statusSummary, "Infra is preparing the trials.");
+    assert.equal(work?.watches[0]?.kind, "ticket-resolved");
+    assert.equal(work?.watches[0]?.ticket, "infra-412");
+    assert.equal(work?.watches[1]?.project, "audit");
+    assert.equal(work?.watches[1]?.phase, "P2");
+  });
+
   it("carries the record's watches, with a snooze only while it holds", () => {
     // Shape of the hub's project view `watches` (tracker cd20697).
     const watch = (id: string, extra: Record<string, unknown>) => ({

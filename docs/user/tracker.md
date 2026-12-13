@@ -17,6 +17,11 @@ Decisions are answered on the hub; the links there open it.
 
 ## See a conversation's work
 
+Open the project name above a linked chat to see its purpose and current update.
+The right panel shows what needs your decision, progress and the roadmap. When the
+project has a plan, its link appears above the roadmap. Open **Files** for supporting
+documents or **Details** for the project ID, folder and conversation controls.
+
 In a conversation, the tracker toggle in the title bar opens the linked work beside the chat.
 An unlinked conversation lists active work instead. Pick one, then press **Link This
 Conversation**. The linked conversation owns the work, and there is one. Your Link moves

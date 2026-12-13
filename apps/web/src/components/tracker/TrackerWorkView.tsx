@@ -14,6 +14,7 @@ import { ThreadId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ArchiveIcon,
+  CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   MapIcon,
@@ -40,7 +41,6 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { TrackerDecisions } from "./TrackerDecisions";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useTrackerAgentStart, useTrackerModelChoice } from "./useTrackerAgentStart";
 import {
   currentPhase,
@@ -54,7 +54,10 @@ import {
   trackerSummary,
   resumableThreadId,
   watchStateLabel,
-  workStatus,
+  projectStatus,
+  projectUpdate,
+  doneDecidingText,
+  watchWaitingFor,
   type LoopStage,
   type TrackerTone,
 } from "./tracker.logic";
@@ -136,12 +139,10 @@ const watchTime = (iso: string) =>
     minute: "2-digit",
   });
 
-/**
- * What the agent waits on outside the hub (tracker watches). The hub host checks each
- * one and wakes this record's conversation, ending its T3 snooze; Eric can drop a watch.
- * To quiet the conversation meanwhile he snoozes the thread itself, so there is no
- * second snooze here.
- */
+function isPullRequest(watch: TrackerWatch) {
+  return Boolean(watch.repo && watch.number > 0 && (!watch.kind || watch.kind.startsWith("pr-")));
+}
+
 function TrackerWatches(props: { environmentId: EnvironmentId; work: TrackerWorkDetail }) {
   const update = useAtomCommand(serverEnvironment.trackerUpdateWatch, { reportFailure: false });
   const gt = useGT();
@@ -151,7 +152,9 @@ function TrackerWatches(props: { environmentId: EnvironmentId; work: TrackerWork
   const cancel = async (watch: TrackerWatch) => {
     const approved = await requestConfirmDialog(
       gt("Stop waiting for {pullRequest}? The agent will not be woken.", {
-        pullRequest: `${watch.repo}#${watch.number}`,
+        pullRequest: isPullRequest(watch)
+          ? `${watch.repo}#${watch.number}`
+          : (watch.ticket ?? watch.project ?? watch.id),
       }),
       { variant: "destructive" },
     );
@@ -175,49 +178,67 @@ function TrackerWatches(props: { environmentId: EnvironmentId; work: TrackerWork
     <ul className="flex flex-col gap-3">
       {props.work.watches.map((watch) => (
         <li key={watch.id} className="flex flex-col gap-1.5" data-tracker-watch={watch.id}>
-          <p className="text-sm">
-            {watch.branch
-              ? gt("{pullRequest} to reach {branch}", {
-                  pullRequest: `${watch.repo}#${watch.number}`,
-                  branch: watch.branch,
-                })
-              : gt("{pullRequest} to merge", { pullRequest: `${watch.repo}#${watch.number}` })}
-            <span className="block text-muted-foreground text-xs">
-              {watchStateLabel(watch, watchTime, resolve)}
-              {watch.note ? ` · ${watch.note}` : ""}
-            </span>
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              variant="destructive-outline"
-              disabled={pending !== null}
-              onClick={() => void cancel(watch)}
-            >
-              <T>Cancel</T>
-            </Button>
-          </div>
+          <details open={isPullRequest(watch) || watch.delivery === "failed"}>
+            <summary className="cursor-pointer text-sm">
+              {!isPullRequest(watch) || watch.served
+                ? watchWaitingFor(watch, gt)
+                : watch.branch
+                  ? gt("{pullRequest} to reach {branch}", {
+                      pullRequest: `${watch.repo}#${watch.number}`,
+                      branch: watch.branch,
+                    })
+                  : gt("{pullRequest} to merge", { pullRequest: `${watch.repo}#${watch.number}` })}
+              <span className="block text-muted-foreground text-xs">
+                {!isPullRequest(watch) && !watch.delivery && !watch.snoozedUntil
+                  ? gt("Watching")
+                  : watchStateLabel(watch, watchTime, resolve)}
+              </span>
+            </summary>
+            {watch.note ? (
+              <p className="mt-1 break-words text-sm text-muted-foreground">{watch.note}</p>
+            ) : null}
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="destructive-outline"
+                disabled={pending !== null}
+                onClick={() => void cancel(watch)}
+              >
+                <T>Cancel</T>
+              </Button>
+            </div>
+          </details>
         </li>
       ))}
     </ul>
   );
 }
 
-/** One line under the title in the sidebar: the tagline, else the goal cut to fit; hover shows the goal. */
-function TrackerSummaryLine(props: { work: TrackerWorkDetail }) {
-  const line = trackerSummary(props.work);
-  if (line === "") return null;
+function ProjectFiles({ work }: { work: TrackerWorkDetail }) {
+  const gt = useGT();
+  const files = work.docs.filter((doc) => doc.path !== "plan.md");
+  if (!files.length) return null;
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={<p className="truncate text-muted-foreground text-sm" data-tracker-summary />}
-      >
-        {line}
-      </TooltipTrigger>
-      <TooltipPopup side="bottom" className="max-w-80">
-        {props.work.goal || line}
-      </TooltipPopup>
-    </Tooltip>
+    <details className="border-t border-border pt-2">
+      <summary className="cursor-pointer text-sm font-medium">
+        {gt("Files")} <span className="text-muted-foreground">({files.length})</span>
+      </summary>
+      <ul className="mt-2 flex flex-col gap-1">
+        {files.map((doc) => (
+          <li key={doc.path}>
+            <a
+              href={trackerDocUrl(TRACKER_PUBLIC_URL, work.id, doc.path)}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center gap-2 py-1 text-sm hover:underline"
+            >
+              <FileTextIcon className="size-4 shrink-0" />
+              <span className="min-w-0 break-words">{doc.label}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
@@ -448,15 +469,9 @@ export function TrackerWorkView(props: {
   const { work } = props;
   const gt = useGT();
   const resolve = useMessages();
-  const status = workStatus(
-    {
-      waitingOnYou: work.waitingOnYou,
-      overdue: false,
-      status: work.status,
-      state: "",
-    },
-    resolve,
-  );
+  const status = projectStatus(work, resolve);
+  const update = projectUpdate(work);
+  const plan = work.docs.find((doc) => doc.path === "plan.md");
   const navigate = useNavigate();
   const phase = currentPhase(work.phases);
   const loopStage = deriveLoopStage(work);
@@ -484,20 +499,39 @@ export function TrackerWorkView(props: {
         <h2 className={cn("font-serif", props.density === "page" ? "text-2xl" : "text-lg")}>
           {work.title}
         </h2>
-        {/* The id agents, ws and the folder use, so the record can be matched to what they say. */}
-        <p className="flex min-w-0 flex-wrap gap-x-2 font-mono text-muted-foreground text-xs">
-          <span>{work.id}</span>
-          {work.folder ? (
-            <span className="min-w-0 break-all">{trackerFolderForDisplay(work.folder)}</span>
-          ) : null}
-        </p>
-        {props.density === "page" ? (
-          work.goal ? (
-            <p className="text-muted-foreground text-sm">{work.goal}</p>
-          ) : null
-        ) : (
-          <TrackerSummaryLine work={work} />
-        )}
+        {trackerSummary(work) ? (
+          <p data-tracker-summary className="text-sm leading-relaxed break-words">
+            {trackerSummary(work)}
+          </p>
+        ) : null}
+        {update.text ? (
+          <div className="grid gap-1 border-l-2 border-border pl-3 text-sm">
+            <div className="flex flex-wrap items-baseline gap-2 font-medium">
+              {gt("Status")}
+              <span className="text-xs text-muted-foreground">{update.date}</span>
+            </div>
+            <p className="break-words">{update.text}</p>
+          </div>
+        ) : null}
+        {work.waitingOnYou && phase?.wait ? (
+          <p className="text-sm text-warning-foreground">{phase.wait}</p>
+        ) : null}
+        {work.handoff.waiting && props.density === "panel" ? (
+          <button
+            type="button"
+            className="text-sm text-left underline-offset-4 hover:underline"
+            onClick={openDecisions}
+          >
+            {doneDecidingText(work, resolve)}
+          </button>
+        ) : null}
+        {!work.waitingOnYou &&
+        !work.handoff.waiting &&
+        openCards.length === 0 &&
+        decidedCards.length === 0 &&
+        work.status === "active" ? (
+          <p className="text-sm text-muted-foreground">{gt("No decision pending")}</p>
+        ) : null}
         <TrackerProgressBar progress={work.progress} colour={props.domainColour} />
         {work.needsReview ? (
           <TrackerStatusText
@@ -523,42 +557,7 @@ export function TrackerWorkView(props: {
             <RunTrainButton environmentId={props.environmentId} repo={train.repo} />
           </p>
         ))}
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          {props.actions}
-          <Button
-            size="sm"
-            variant="ghost"
-            render={<a href={`${hubPage}/overview`} target="_blank" rel="noreferrer" />}
-          >
-            <ArrowUpRightIcon />
-            <T>Open on Hub</T>
-          </Button>
-        </div>
       </header>
-
-      {work.docs.length > 0 ? (
-        <Section title={gt("Docs")}>
-          <div className="flex flex-wrap gap-2">
-            {work.docs.map((doc) => (
-              <Button
-                key={doc.path}
-                size="sm"
-                variant="outline"
-                render={
-                  <a
-                    href={trackerDocUrl(TRACKER_PUBLIC_URL, work.id, doc.path)}
-                    target="_blank"
-                    rel="noreferrer"
-                  />
-                }
-              >
-                <FileTextIcon />
-                {doc.label}
-              </Button>
-            ))}
-          </div>
-        </Section>
-      ) : null}
 
       {props.density === "page" ? (
         openCards.length > 0 || decidedCards.length > 0 || work.handoff.waiting ? (
@@ -602,138 +601,162 @@ export function TrackerWorkView(props: {
         </Section>
       ) : null}
 
-      <Section
-        title={gt("Loop")}
-        aside={
-          <span
-            className={cn(
-              "inline-flex items-center rounded-full px-2 py-0.5 font-medium text-2xs",
-              LOOP_STAGE_CLASS[loopStage],
-            )}
-          >
-            {loopStageLabel(loopStage, resolve)}
-          </span>
-        }
-      >
-        {work.phases.length === 0 ? (
-          <p className="text-muted-foreground text-sm">
-            <T>
-              No loop steps yet. Status: <Var>{work.status}</Var>.
-            </T>
-          </p>
-        ) : (
-          <ol className="flex flex-col gap-0.5">
-            {work.phases.map((item) => {
-              const isCurrent = item.id === phase?.id;
-              const hasDetails = Boolean(item.check || item.budget || item.detail);
-              const isExpanded =
-                expandedPhases[item.id] ?? (props.density === "page" && isCurrent && hasDetails);
-              return (
-                <li
-                  key={item.id}
-                  aria-current={isCurrent ? "step" : undefined}
-                  className={cn(
-                    "flex flex-col rounded-md px-2 py-1.5 text-sm",
-                    isCurrent ? "bg-accent ring-1 ring-primary ring-inset" : "odd:bg-muted/40",
-                  )}
-                >
-                  <div className="flex min-h-7 items-start gap-2 pt-0.5">
-                    {hasDetails ? (
+      {!work.thread ? <div className="flex flex-wrap gap-2">{props.actions}</div> : null}
+      {plan ? (
+        <a
+          href={trackerDocUrl(TRACKER_PUBLIC_URL, work.id, plan.path)}
+          target="_blank"
+          rel="noreferrer"
+          className="flex items-center gap-2 self-start text-sm font-medium text-primary hover:underline"
+        >
+          <MapIcon className="size-4 shrink-0" />
+          {plan.label}
+          <ArrowUpRightIcon className="size-3.5 shrink-0" />
+        </a>
+      ) : null}
+
+      {work.phases.length > 0 || props.density === "page" ? (
+        <Section
+          title={gt("Roadmap")}
+          aside={
+            <span
+              className={cn(
+                "inline-flex items-center rounded-full px-2 py-0.5 font-medium text-2xs",
+                LOOP_STAGE_CLASS[loopStage],
+              )}
+            >
+              {loopStageLabel(loopStage, resolve)}
+            </span>
+          }
+        >
+          {work.phases.length === 0 ? (
+            <p className="text-muted-foreground text-sm">
+              <T>
+                No loop steps yet. Status: <Var>{work.status}</Var>.
+              </T>
+            </p>
+          ) : (
+            <ol className="flex flex-col gap-0.5">
+              {work.phases.map((item) => {
+                const isCurrent = item.id === phase?.id;
+                const hasDetails = Boolean(item.check || item.budget || item.detail);
+                const isExpanded =
+                  expandedPhases[item.id] ?? (props.density === "page" && isCurrent && hasDetails);
+                return (
+                  <li
+                    key={item.id}
+                    aria-current={isCurrent ? "step" : undefined}
+                    className={cn(
+                      "flex flex-col rounded-md px-2 py-1.5 text-sm",
+                      isCurrent ? "bg-accent ring-1 ring-primary ring-inset" : "odd:bg-muted/40",
+                    )}
+                  >
+                    <div className="flex min-h-7 items-start gap-2 pt-0.5">
+                      {hasDetails ? (
+                        <button
+                          type="button"
+                          onClick={() => togglePhase(item.id)}
+                          aria-expanded={isExpanded}
+                          aria-label={gt("Toggle step details")}
+                          className="-ml-1 mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+                        >
+                          {isExpanded ? (
+                            <ChevronDownIcon className="size-3.5" />
+                          ) : (
+                            <ChevronRightIcon className="size-3.5" />
+                          )}
+                        </button>
+                      ) : (
+                        <span className="size-4 shrink-0" aria-hidden />
+                      )}
+                      <span className="mt-0.5 w-7 shrink-0 font-mono text-muted-foreground text-xs">
+                        {item.status === "done" ? (
+                          <CheckIcon
+                            className="size-4 text-success-foreground"
+                            role="img"
+                            aria-label={phaseStatusLabel(item, resolve)}
+                          />
+                        ) : (
+                          item.id
+                        )}
+                      </span>
                       <button
                         type="button"
-                        onClick={() => togglePhase(item.id)}
-                        aria-expanded={isExpanded}
-                        aria-label={gt("Toggle step details")}
-                        className="-ml-1 mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
-                      >
-                        {isExpanded ? (
-                          <ChevronDownIcon className="size-3.5" />
-                        ) : (
-                          <ChevronRightIcon className="size-3.5" />
+                        disabled={!hasDetails}
+                        onClick={() => hasDetails && togglePhase(item.id)}
+                        className={cn(
+                          // Wraps rather than truncates: the loop is read at a glance.
+                          "min-w-0 flex-1 text-left text-pretty leading-snug",
+                          hasDetails && "cursor-pointer",
+                          item.status === "done" && "text-muted-foreground",
+                          isCurrent && "font-medium",
                         )}
+                      >
+                        {item.title}
                       </button>
-                    ) : (
-                      <span className="size-4 shrink-0" aria-hidden />
-                    )}
-                    <span className="mt-0.5 w-7 shrink-0 font-mono text-muted-foreground text-xs">
-                      {item.id}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={!hasDetails}
-                      onClick={() => hasDetails && togglePhase(item.id)}
-                      className={cn(
-                        // Wraps rather than truncates: the loop is read at a glance.
-                        "min-w-0 flex-1 text-left text-pretty leading-snug",
-                        hasDetails && "cursor-pointer",
-                        item.status === "done" && "text-muted-foreground line-through",
-                        isCurrent && "font-medium",
-                      )}
-                    >
-                      {item.title}
-                    </button>
-                    <div className="mt-0.5 flex shrink-0 items-center gap-1.5">
-                      {item.gate ? (
-                        <span
-                          className={cn(
-                            "rounded px-1.5 py-0.5 font-medium text-3xs uppercase tracking-wide",
-                            item.gate === "review"
-                              ? "bg-warning-surface text-warning"
-                              : "bg-primary/15 text-primary",
-                          )}
-                        >
-                          {item.gate === "review" ? (
-                            <T context="loop step gate">Review</T>
-                          ) : (
-                            <T context="loop step gate">Auto</T>
-                          )}
-                        </span>
-                      ) : null}
-                      {isCurrent ? (
-                        <span className="font-medium text-primary text-xs">
-                          <T context="roadmap: the phase being worked on">Now</T>
-                        </span>
-                      ) : null}
-                    </div>
-                  </div>
-                  {/* Long wait instructions wrap below the title row instead of crushing it. */}
-                  {item.status === "waiting" ? (
-                    <p className="mt-1 ml-11 text-pretty text-warning text-xs leading-snug">
-                      {phaseStatusLabel(item, resolve)}
-                    </p>
-                  ) : null}
-                  {isExpanded && hasDetails ? (
-                    <div className="mt-1.5 ml-11 flex flex-col gap-1 border-border/60 border-l pl-2.5 text-muted-foreground text-xs">
-                      {item.check ? (
-                        <p className="text-pretty">
-                          <span className="font-medium text-foreground">
-                            <T context="loop step check label">Check:</T>{" "}
+                      <div className="mt-0.5 flex shrink-0 items-center gap-1.5">
+                        {item.gate && props.density === "page" ? (
+                          <span
+                            className={cn(
+                              "rounded px-1.5 py-0.5 font-medium text-3xs uppercase tracking-wide",
+                              item.gate === "review"
+                                ? "bg-warning-surface text-warning"
+                                : "bg-primary/15 text-primary",
+                            )}
+                          >
+                            {item.gate === "review" ? (
+                              <T context="loop step gate">Review</T>
+                            ) : (
+                              <T context="loop step gate">Auto</T>
+                            )}
                           </span>
-                          <span className="font-mono">{item.check}</span>
-                        </p>
-                      ) : null}
-                      {item.budget ? (
-                        <p className="text-pretty">
-                          <span className="font-medium text-foreground">
-                            <T context="loop step budget label">Budget:</T>{" "}
+                        ) : null}
+                        {isCurrent ? (
+                          <span className="font-medium text-primary text-xs">
+                            <T context="roadmap: the phase being worked on">Now</T>
                           </span>
-                          {item.budget}
-                        </p>
-                      ) : null}
-                      {item.detail ? <p className="text-pretty">{item.detail}</p> : null}
+                        ) : null}
+                      </div>
                     </div>
-                  ) : null}
-                </li>
-              );
-            })}
-          </ol>
-        )}
-        {phase === null && work.phases.length > 0 ? (
-          <p className="text-muted-foreground text-sm">
-            <T>Every loop step is done.</T>
-          </p>
-        ) : null}
-      </Section>
+                    {/* Long wait instructions wrap below the title row instead of crushing it. */}
+                    {item.status === "waiting" ? (
+                      <p className="mt-1 ml-11 text-pretty text-warning text-xs leading-snug">
+                        {phaseStatusLabel(item, resolve)}
+                      </p>
+                    ) : null}
+                    {isExpanded && hasDetails ? (
+                      <div className="mt-1.5 ml-11 flex flex-col gap-1 border-border/60 border-l pl-2.5 text-muted-foreground text-xs">
+                        {item.check ? (
+                          <p className="text-pretty">
+                            <span className="font-medium text-foreground">
+                              <T context="loop step check label">Check:</T>{" "}
+                            </span>
+                            <span className="font-mono">{item.check}</span>
+                          </p>
+                        ) : null}
+                        {item.budget ? (
+                          <p className="text-pretty">
+                            <span className="font-medium text-foreground">
+                              <T context="loop step budget label">Budget:</T>{" "}
+                            </span>
+                            {item.budget}
+                          </p>
+                        ) : null}
+                        {item.detail ? <p className="text-pretty">{item.detail}</p> : null}
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+          {phase === null && work.phases.length > 0 ? (
+            <p className="text-muted-foreground text-sm">
+              <T>Every loop step is done.</T>
+            </p>
+          ) : null}
+        </Section>
+      ) : null}
 
       {work.watches.length > 0 ? (
         <Section title={gt("Waiting For")}>
@@ -741,7 +764,34 @@ export function TrackerWorkView(props: {
         </Section>
       ) : null}
 
+      <ProjectFiles work={work} />
       {props.agentActions}
+      <details className="border-t border-border pt-2">
+        <summary className="cursor-pointer text-sm font-medium">{gt("Details")}</summary>
+        <div className="mt-2 grid gap-2">
+          {work.tagline && work.goal && work.goal !== work.tagline ? (
+            <p className="text-sm">{work.goal}</p>
+          ) : null}
+          {/* The id agents, ws and the folder use, so the record can be matched to what they say. */}
+          <p className="flex min-w-0 flex-wrap gap-x-2 font-mono text-muted-foreground text-xs">
+            <span>{work.id}</span>
+            {work.folder ? (
+              <span className="min-w-0 break-all">{trackerFolderForDisplay(work.folder)}</span>
+            ) : null}
+          </p>
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            {work.thread ? props.actions : null}
+            <Button
+              size="sm"
+              variant="ghost"
+              render={<a href={`${hubPage}/overview`} target="_blank" rel="noreferrer" />}
+            >
+              <ArrowUpRightIcon />
+              <T>Open on Hub</T>
+            </Button>
+          </div>
+        </div>
+      </details>
 
       {props.density === "page" ? (
         <Section title={gt("Conversation")}>

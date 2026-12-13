@@ -23,7 +23,7 @@ import { scheduleLabel } from "../settings/scheduledTasksSettings.logic";
 import { Badge } from "../ui/badge";
 import { TrackerLink } from "./TrackerLink";
 import { UnifiedProjectTitle } from "./UnifiedProjectTitle";
-import { TRACKER_PUBLIC_URL } from "./tracker.logic";
+import { TRACKER_PUBLIC_URL, watchWaitingFor } from "./tracker.logic";
 
 export type HoldClassId = "trains" | "pr" | "soaks" | "deps";
 type Gt = ReturnType<typeof useGT>;
@@ -65,41 +65,6 @@ function formatAge(seconds: number): string {
 function when(iso: string | undefined): string | null {
   if (iso === undefined) return null;
   return formatMonthDayTime(iso) || iso;
-}
-
-function shortRepo(repo: string): string {
-  return repo.includes("/") ? repo.slice(repo.indexOf("/") + 1) : repo;
-}
-
-/** The plain-English line saying what a watch waits for. */
-function watchWaitingFor(watch: TrackerHoldWatch, gt: Gt): string {
-  const pr =
-    watch.repo !== undefined && watch.number !== undefined
-      ? `${shortRepo(watch.repo)}#${watch.number}`
-      : watch.id;
-  switch (watch.kind) {
-    case "pr-merged":
-      return gt("{pr} to merge or close", { pr });
-    case "pr-deployed":
-      return watch.served !== undefined
-        ? gt("{pr} to reach {branch} and be served by {served}", {
-            pr,
-            branch: watch.branch ?? "?",
-            served: watch.served,
-          })
-        : gt("{pr} to reach {branch}", { pr, branch: watch.branch ?? "?" });
-    case "ticket-resolved":
-      return gt("Ticket {ticket} to be verified or dropped", { ticket: watch.ticket ?? watch.id });
-    case "project-phase":
-      return gt("{project} to finish phase {phase}", {
-        project: watch.project ?? "?",
-        phase: watch.phase ?? "?",
-      });
-    case "project-closed":
-      return gt("{project} to close", { project: watch.project ?? "?" });
-    default:
-      return watch.id;
-  }
 }
 
 function watchState(

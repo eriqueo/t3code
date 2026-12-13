@@ -162,7 +162,7 @@ describe("tracker logic", () => {
     );
     expect(workStatus(work("a", { overdue: true })).label).toBe("Overdue");
     expect(workStatus(work("a", { status: "parked" })).label).toBe("Parked");
-    expect(workStatus(work("a")).label).toBe("On track");
+    expect(workStatus(work("a")).label).toBe("Active");
   });
 
   it("names the first phase that is not done", () => {
@@ -214,6 +214,7 @@ describe("tracker logic", () => {
     expect(
       deriveLoopStage({
         phases: [phase("P1", "waiting", { gate: "review", wait: "Review UI" })],
+        statusState: "waiting",
         cards: [],
         waitingOnYou: true,
       }),
@@ -228,6 +229,7 @@ describe("tracker logic", () => {
     expect(
       deriveLoopStage({
         phases: [phase("P1", "done"), phase("P2", "dropped")],
+        statusState: "waiting",
         cards: [],
         waitingOnYou: false,
       }),

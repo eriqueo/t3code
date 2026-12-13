@@ -1,8 +1,9 @@
-import { EnvironmentId, type TrackerWorkDetail } from "@t3tools/contracts";
+import { ThreadId, EnvironmentId, type TrackerWorkDetail } from "@t3tools/contracts";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import { ChatProjectBrief } from "./ChatProjectBrief";
 import { TrackerWorkView } from "./TrackerWorkView";
 
 vi.mock("~/state/entities", () => ({ useThreadShell: () => null }));
@@ -44,6 +45,11 @@ vi.mock("@effect/atom-react", async (original) => ({
 vi.mock("~/state/tracker", async (original) => ({
   ...(await original<typeof import("~/state/tracker")>()),
   errorText: String,
+  useTrackerThreadProject: () => ({ id: audit.id, folder: null }),
+  useTrackerWork: () => ({
+    value: { ...audit, thread: { threadId: "owner", host: audit.host } },
+    error: null,
+  }),
 }));
 // Cancel asks first; the test answers yes.
 
@@ -171,7 +177,141 @@ it("leaves Update Roadmap and Close Out to a linked conversation's own panel", a
     .not.toBeInTheDocument();
 });
 
-it("names the record's id and its folder under the title", async () => {
+const audit: TrackerWorkDetail = {
+  ...baseWork,
+  title: "Infrastructure audits",
+  tagline: "Keep assignments from getting lost.",
+  goal: "Complete five audits.",
+  statusState: "waiting",
+  statusSummary: "Nine fixes verified. Infra is preparing isolated tests.",
+  progress: { done: 1, total: 5 },
+  phases: [
+    {
+      id: "P2",
+      title: "Compare agent instructions",
+      status: "next",
+      planned: null,
+      done: null,
+      terminal: false,
+      wait: null,
+    },
+  ],
+  docs: [
+    { path: "handoff.md", label: "Handoff" },
+    { path: "plan.md", label: "Five-stage audit plan" },
+    { path: "baseline.md", label: "Versions" },
+  ],
+  watches: [
+    {
+      id: "ticket-infra-412",
+      kind: "ticket-resolved",
+      ticket: "infra-412",
+      repo: "",
+      number: 0,
+      note: "",
+      snoozedUntil: null,
+      delivery: null,
+    },
+  ],
+};
+
+it("orients the linked chat and never shows a previous conversation's brief", async () => {
+  const environmentId = EnvironmentId.make("local");
+  await using screen = await render(
+    <ChatProjectBrief
+      threadRef={{ environmentId, threadId: ThreadId.make("owner") }}
+      panelOpen={false}
+    />,
+  );
+  await expect.element(page.getByText(audit.title)).toBeVisible();
+  await expect.element(page.getByText(audit.statusSummary!)).toBeVisible();
+  await screen.getByText(audit.title).click();
+  await expect.element(page.getByText(audit.tagline)).toBeVisible();
+  await screen.rerender(
+    <ChatProjectBrief
+      threadRef={{ environmentId, threadId: ThreadId.make("other") }}
+      panelOpen={false}
+    />,
+  );
+  expect(screen.container.textContent).not.toContain(audit.title);
+});
+
+it("leads with the project brief and separates the plan from supporting files", async () => {
+  await using screen = await render(
+    <TrackerWorkView
+      environmentId={EnvironmentId.make("local")}
+      work={audit}
+      density="panel"
+      domainColour={null}
+      domainLabel="Infra"
+    />,
+  );
+  await expect.element(page.getByText(audit.statusSummary!)).toBeVisible();
+  await expect.element(page.getByText(audit.tagline)).toBeVisible();
+  await expect.element(page.getByText("No decision pending")).toBeVisible();
+  expect(screen.container.textContent).not.toMatch(/#0|On track|Looping|every 15 minutes/);
+  await expect.element(page.getByRole("link", { name: /Five-stage audit plan/ })).toBeVisible();
+  await expect.element(page.getByText("Versions")).not.toBeVisible();
+  await screen.getByText(/^Files/).click();
+  await expect.element(page.getByText("Versions")).toBeVisible();
+  await expect.element(page.getByText(/Ticket infra-412/)).toBeVisible();
+  await screen.getByText(/Ticket infra-412/).click();
+  await screen.getByRole("button", { name: "Cancel" }).click();
+  expect(confirmDialog.mock.calls.at(-1)?.at(0)).toContain("infra-412");
+});
+
+it("uses a newer result, shows a failed delivery and recognizes an external wait", async () => {
+  const work: TrackerWorkDetail = {
+    ...audit,
+    statusState: "",
+    statusAt: "2026-12-10T22:10:00Z",
+    briefs: [
+      {
+        id: "result",
+        kind: "work",
+        title: "Trials postponed",
+        summary: "",
+        date: "2026-12-12",
+        wrong: [],
+      },
+    ],
+    handoff: { waiting: true, at: null, delivery: "failed", reason: "relay unavailable" },
+  };
+  await using screen = await render(
+    <TrackerWorkView
+      environmentId={EnvironmentId.make("local")}
+      work={work}
+      density="panel"
+      domainColour={null}
+      domainLabel="Infra"
+    />,
+  );
+  expect(screen.container.textContent).toContain("Trials postponed");
+  expect(screen.container.textContent).not.toContain("Nine fixes verified");
+  expect(screen.container.textContent).toContain("relay unavailable");
+  expect(screen.container.textContent).not.toMatch(/No decision pending|In progress|Looping/);
+});
+
+it("keeps a personal wait visible above the roadmap", async () => {
+  const work = {
+    ...audit,
+    waitingOnYou: true,
+    phases: [{ ...audit.phases[0]!, status: "waiting", wait: "Choose a review date" }],
+  };
+  await using screen = await render(
+    <TrackerWorkView
+      environmentId={EnvironmentId.make("local")}
+      work={work}
+      density="panel"
+      domainColour={null}
+      domainLabel="Infra"
+    />,
+  );
+  expect(screen.container.textContent).not.toContain("No decision pending");
+  await expect.element(page.getByText(/Choose a review date/).first()).toBeVisible();
+});
+
+it("keeps the id and folder in project details", async () => {
   await using _screen = await render(
     <TrackerWorkView
       environmentId={EnvironmentId.make("local")}
@@ -181,6 +321,7 @@ it("names the record's id and its folder under the title", async () => {
       domainLabel={null}
     />,
   );
+  await page.getByText("Details", { exact: true }).click();
   await expect.element(page.getByText("work-1", { exact: true })).toBeVisible();
   await expect.element(page.getByText("~/800_agents/projects/work-1")).toBeVisible();
 });
