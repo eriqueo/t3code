@@ -303,7 +303,10 @@ export const ChatHeader = memo(function ChatHeader({
       ref={breadcrumbContainerRef}
       className={cn(
         "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
-        rightPanelOpen ? "pr-10" : "pr-24",
+        // The overlaid controls take one slot with the inline panel, three otherwise.
+        // Tracker adds a toggle and a gap in either layout.
+        rightPanelOpen ? "pr-10 sm:pr-8" : "pr-28 sm:pr-24",
+        "[[data-chat-header]:has([data-tracker-toggle])_&]:mr-[calc(var(--workspace-titlebar-control-size)+0.25rem)]",
       )}
       onContextMenu={handleHeaderContextMenu}
     >
@@ -466,10 +469,19 @@ export const ChatHeader = memo(function ChatHeader({
           <PopoverTrigger
             data-context-renewal=""
             render={
-              <Button
-                size="xs"
-                variant="outline"
-                className="shrink-0 [-webkit-app-region:no-drag]"
+              <Badge
+                render={<button type="button" />}
+                size="control"
+                variant={
+                  contextPercent == null
+                    ? "outline"
+                    : contextPercent >= 75
+                      ? "error"
+                      : contextPercent >= 50
+                        ? "warning"
+                        : "success"
+                }
+                className="[-webkit-app-region:no-drag]"
               />
             }
           >
