@@ -45,7 +45,6 @@ import { activeThreadSortKey, sortSettledThreads } from "@t3tools/client-runtime
 import {
   nextShownOrder,
   threadSearchMatchKey,
-  threadSearchSubject,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
 import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
@@ -217,6 +216,7 @@ import {
   resolveSidebarThreadSection,
   resolveSidebarReorderableThreadKeys,
   searchSidebarThreads,
+  sidebarSearchSubject,
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
   shouldNavigateAfterThreadPark,
@@ -1599,7 +1599,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           threadSearch.matches,
           (match) => {
             const thread = threadByMatchKey.get(threadSearchMatchKey(match));
-            return thread ? threadSearchSubject(thread, trackerTitleFor(thread)) : undefined;
+            return thread ? sidebarSearchSubject(thread, trackerTitleFor(thread)) : undefined;
           },
           foldSearchQuery(threadSearchQuery),
           // oxlint-disable-next-line react/purity -- Recency ranking samples the clock when the search matches change; the compiler recomputes it only then.

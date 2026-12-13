@@ -493,16 +493,26 @@ describe("searchSidebarThreads", () => {
 
   it("finds a tracked row by its sidebar title and internal ID", () => {
     const tv = searchThread("tv", "fix-infra-361-tv-selfcheck", "2026-10-20T00:00:00.000Z");
+    const other = searchThread(
+      "other",
+      "Notes on how to restore the nightly TV playback check",
+      "2026-10-22T00:00:00.000Z",
+    );
+    const label = (thread: typeof tv) =>
+      thread === tv ? "Restore the nightly TV playback check" : undefined;
+    expect(
+      searchSidebarThreads(
+        [other, tv],
+        "Restore the nightly TV playback check",
+        contentKeys(),
+        now,
+        label,
+      ).titleMatches[0],
+    ).toBe(tv);
     for (const query of ["TV playback", "infra-361"]) {
-      expect(
-        searchSidebarThreads(
-          [tv],
-          query,
-          contentKeys(),
-          now,
-          () => "Restore the nightly TV playback check",
-        ).titleMatches,
-      ).toEqual([tv]);
+      expect(searchSidebarThreads([tv], query, contentKeys(), now, label).titleMatches).toEqual([
+        tv,
+      ]);
     }
   });
 

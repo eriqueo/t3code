@@ -1385,6 +1385,12 @@ export { sortPinnedThreadsByOrderKey as sortPinnedThreadsForSidebar } from "@t3t
 
 const EMPTY_CONTENT_MATCH_KEYS: ReadonlySet<string> = new Set<string>();
 
+/** Rank the visible name as the title, keeping the stored ID searchable as context. */
+export function sidebarSearchSubject(thread: ThreadSearchShell, displayTitle?: string) {
+  const subject = threadSearchSubject(thread, null);
+  return displayTitle ? { ...subject, title: displayTitle, projectTitle: thread.title } : subject;
+}
+
 /**
  * Sidebar search results: title, branch, and pull request matches ranked as
  * the command palette ranks them, then threads listed only because their
@@ -1405,7 +1411,7 @@ export function searchSidebarThreads<
   const normalizedQuery = foldSearchQuery(query);
   if (normalizedQuery.length === 0) return { titleMatches: [], contentMatches: [] };
   const titleMatches = rankSearchItems(threads, (thread, options) =>
-    scoreThreadSearch(normalizedQuery, threadSearchSubject(thread, projectTitle?.(thread)), now, {
+    scoreThreadSearch(normalizedQuery, sidebarSearchSubject(thread, projectTitle?.(thread)), now, {
       ...options,
       picks: false,
     }),
