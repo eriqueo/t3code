@@ -1555,10 +1555,11 @@ function ThreadRouteContent(
     try {
       await composer.onSendCommand(CONTEXT_RENEWAL_PROMPT);
     } catch (error) {
-      Dialog.alert(gt`Could not renew context`, errorDisplayMessage(error, m) ?? gt`Try again.`);
-    } finally {
       renewalBusy.current = false;
+      Dialog.alert(gt`Could not renew context`, errorDisplayMessage(error, m) ?? gt`Try again.`);
+      return;
     }
+    renewalBusy.current = false;
   };
   return (
     <>
