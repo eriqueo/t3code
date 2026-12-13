@@ -8616,7 +8616,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       goalCommand === null &&
       projection.thread.archivedAt === null &&
       projection.thread.deletedAt === null &&
-      latestExecutedRun(projection.runs)?.status === "completed" &&
+      ["completed", "failed", "interrupted"].includes(
+        latestExecutedRun(projection.runs)?.status ?? "",
+      ) &&
       !projection.runs.some((run) => isActiveRun(run) || run.status === "queued") &&
       !projection.runtimeRequests.some((r) => r.status === "pending") &&
       !projection.providerThreads.some(
@@ -8652,8 +8654,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (item.type === "user_message" && !item.scheduledTaskId && !item.systemWake)),
           )
         : [];
+    // Probe before committing to a fresh session. A busy or unavailable runtime
+    // defers automatic renewal without rejecting the user's ordinary send.
+    let busy = false;
+    if (renewalItems.length > 0) {
+      const source = dispatchProviderThread(projection, command, true);
+      for (const session of sessionsReleasedByFreshContext(projection, source)) {
+        if (yield* sessionHasBackgroundWork(session, projection.providerThreads)) {
+          busy = true;
+          break;
+        }
+      }
+    }
     const renewal =
-      prior && renewalItems.length > 0
+      prior && !busy && renewalItems.length > 0
         ? {
             from: recent.at(-1)!.ordinal,
             to: recent[0]!.ordinal,
@@ -8665,7 +8679,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
-        cause: "Renewal needs a completed conversation with no pending work, goals or approvals.",
+        cause: "Renewal needs an idle conversation with no pending work, goals or approvals.",
       });
     const freshContext = command.freshContext === true || renewal !== undefined;
 

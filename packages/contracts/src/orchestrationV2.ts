@@ -311,6 +311,16 @@ export const OrchestrationV2ContextTransferResolution = Schema.Union([
 export type OrchestrationV2ContextTransferResolution =
   typeof OrchestrationV2ContextTransferResolution.Type;
 
+export function renewalCapacity(
+  usage?: {
+    readonly maxTokens?: number | null | undefined;
+    readonly autoCompactThreshold?: number | null | undefined;
+  } | null,
+): number | null {
+  const capacity = Math.min(usage?.maxTokens || Infinity, usage?.autoCompactThreshold || Infinity);
+  return Number.isFinite(capacity) ? capacity : null;
+}
+
 export const CONTEXT_RENEWAL_PROMPT =
   "Use the handoff skill for context renewal. Reconcile the current goal, decisions, stops, open work and next authorized step with Tracker if linked. Report a short handoff. Do not start work or open another conversation.";
 

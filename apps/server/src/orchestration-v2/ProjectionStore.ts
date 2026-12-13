@@ -12387,10 +12387,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
            WHERE i.run_id=r.run_id AND i.type='compaction' AND i.status='completed') AS compactions
         FROM orchestration_v2_projection_runs r
         LEFT JOIN orchestration_v2_projection_turn_item_counts c ON c.thread_id=r.thread_id AND c.run_key=r.run_id
-        WHERE r.thread_id=${threadId} AND r.ordinal>=${boundary} AND r.status='completed'
+        WHERE r.thread_id=${threadId} AND r.ordinal>=${boundary} AND r.status IN ('completed','failed','interrupted')
           AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items u
               WHERE u.run_id=r.run_id AND u.type='user_message'
-              AND (json_extract(u.payload_json,'$.scheduledTaskId') IS NOT NULL OR json_extract(u.payload_json,'$.systemWake')=1))
+              AND json_extract(r.payload_json,'$.freshContext')=1 AND json_extract(u.payload_json,'$.scheduledTaskId') IS NOT NULL)
         ORDER BY r.ordinal DESC LIMIT 60
       `.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
 

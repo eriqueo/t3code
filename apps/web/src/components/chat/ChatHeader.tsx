@@ -1,7 +1,11 @@
-import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+import {
+  renewalPercent,
+  type ContextWindowSnapshot,
+} from "@t3tools/client-runtime/state/context-window";
 import { Popover, PopoverTrigger, PopoverPopup, PopoverTitle, PopoverClose } from "../ui/popover";
 import { Button } from "../ui/button";
 import {
+  renewalCapacity,
   AuthOrchestrationOperateScope,
   type EnvironmentId,
   type ScopedThreadRef,
@@ -102,6 +106,8 @@ export const ChatHeader = memo(function ChatHeader({
   onFindInThread,
 }: ChatHeaderProps) {
   const gt = useGT();
+  const contextPercent = renewalPercent(contextWindow);
+  const capacity = renewalCapacity(contextWindow);
   const projects = useProjects();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const activeProjectName = activeProject
@@ -468,8 +474,8 @@ export const ChatHeader = memo(function ChatHeader({
             }
           >
             <T>Context</T>{" "}
-            {contextWindow?.usedPercentage != null
-              ? Math.round(contextWindow.usedPercentage) + "%"
+            {contextPercent != null
+              ? contextPercent + "%"
               : contextWindow?.usedTokens != null
                 ? contextWindow.usedTokens.toLocaleString()
                 : "?"}
@@ -487,7 +493,7 @@ export const ChatHeader = memo(function ChatHeader({
                     <Var>{contextWindow.usedTokens.toLocaleString()}</Var> tokens used
                   </T>
                 )}
-                {contextWindow?.maxTokens ? " / " + contextWindow.maxTokens.toLocaleString() : null}
+                {capacity ? " / " + capacity.toLocaleString() : null}
               </p>
               <p className="text-muted-foreground">
                 <T>

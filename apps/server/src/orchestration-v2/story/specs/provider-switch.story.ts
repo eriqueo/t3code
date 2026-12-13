@@ -105,6 +105,19 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       }),
     );
   });
+  it.effect("allows manual recovery after a failed turn without replaying it", () => {
+    const t1 = Thread.ref("failed-renewal");
+    return story(
+      Story.runningTurn(t1, "first task"),
+      Story.emit(Provider.turnFailed(t1, { message: "context full" })),
+      Story.when(Thread.send(t1, CONTEXT_RENEWAL_PROMPT)),
+      Story.turnStarts(t1, /first task[\s\S]*Use the handoff skill for context renewal/, {
+        provider: codex,
+      }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["failed", "completed"]),
+    );
+  });
   it.effect("renews an idle session with bounded history and the handoff skill", () => {
     const t1 = Thread.ref("context-renewal");
     return story(

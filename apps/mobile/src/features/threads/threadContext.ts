@@ -1,6 +1,7 @@
 import {
   deriveLatestContextWindowSnapshot,
   keptProviderTurns,
+  renewalPercent,
   latestProviderTurnTokenUsage,
 } from "@t3tools/client-runtime/state/context-window";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
@@ -11,12 +12,9 @@ export function threadContextPercent(detail: ThreadStructure | null): number | n
   const provider = detail.providerThreads.find((candidate) => candidate.id === id);
   if (!provider) return null;
   const usage = latestProviderTurnTokenUsage(keptProviderTurns(detail), detail, provider);
-  const percent = deriveLatestContextWindowSnapshot(
-    detail.visibleTurnItems,
-    usage,
-    provider,
-  )?.usedPercentage;
-  return percent != null && Number.isFinite(percent) ? Math.round(percent) : null;
+  return renewalPercent(
+    deriveLatestContextWindowSnapshot(detail.visibleTurnItems, usage, provider),
+  );
 }
 
 export function contextRenewalReady(input: {

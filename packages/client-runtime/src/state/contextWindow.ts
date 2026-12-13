@@ -1,3 +1,4 @@
+import { renewalCapacity } from "@t3tools/contracts";
 import {
   resolveIdleCompaction,
   type ModelSelection,
@@ -387,3 +388,10 @@ export function compactBeforeSendTokens(input: {
 }
 
 export { CONTEXT_RENEWAL_PROMPT } from "@t3tools/contracts";
+
+export function renewalPercent(snapshot?: ContextWindowSnapshot | null): number | null {
+  const capacity = renewalCapacity(snapshot);
+  return snapshot && capacity
+    ? Math.min(100, Math.floor((100 * snapshot.usedTokens) / capacity))
+    : null;
+}

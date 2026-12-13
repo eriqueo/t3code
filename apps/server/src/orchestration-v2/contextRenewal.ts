@@ -1,4 +1,4 @@
-import type { OrchestrationV2ProviderTurnTokenUsage } from "@t3tools/contracts";
+import { renewalCapacity, type OrchestrationV2ProviderTurnTokenUsage } from "@t3tools/contracts";
 
 export function renewalDue(
   runs: ReadonlyArray<{ itemCount: number; compactions: number }>,
@@ -10,7 +10,7 @@ export function renewalDue(
     | null
     | undefined,
 ) {
-  const limit = Math.min(usage?.maxTokens || Infinity, usage?.autoCompactThreshold || Infinity);
+  const limit = renewalCapacity(usage) ?? Infinity;
   return (
     (usage != null && usage.usedTokens >= limit * 0.75) ||
     runs.length >= 60 ||
