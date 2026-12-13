@@ -733,8 +733,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   const vcsProcess = yield* VcsProcess.VcsProcess;
   const random = yield* SecureRandom.SecureRandom;
   const hostPlatform = yield* HostProcess.Platform;
-  // Returns stdout, or null when there is no work tree. A non-repository exits 128 like a broken
-  // one, so only Git's message (pinned to the C locale) or a missing cwd tells them apart.
+  // A non-repository exits 128 like a broken one, so check Git's message (pinned to the C
+  // locale) and whether cwd still exists before treating a probe failure as an absent repository.
   const probeWorkTree = Effect.fn("GitVcsDriver.probeWorkTree")(function* (
     operation: string,
     cwd: string,
@@ -749,10 +749,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     }).pipe(Effect.catchIf(isMissingExecutable, () => Effect.succeed(null)));
     if (result === null) return null;
     if (result.exitCode === 0) return result.stdout;
-    // Git before 2.38 answers "false" for a bare repo, then fails on --show-toplevel.
+    // Outside a checkout Git can answer "false" before failing on --show-toplevel.
+    if (result.stdout.startsWith("false")) return result.stdout;
     // Match line prefixes only: a path inside a diagnostic may contain the same words.
     if (
-      result.stdout.startsWith("false") ||
       hasStderrLine(result.stderr, [
         "fatal: not a git repository",
         "fatal: cannot use bare repository",
@@ -812,7 +812,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   const detectRepository: VcsDriver.VcsDriver["Service"]["detectRepository"] = Effect.fn(
     "detectRepository",
   )(function* (cwd) {
-    // One spawn answers all three; outside a work tree it exits non-zero or prints "false".
+    // Keep detection to one spawn for ordinary checkouts.
     const stdout = yield* probeWorkTree(
       "GitVcsDriver.detectRepository",
       cwd,
@@ -820,6 +820,25 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       16_384,
     );
     if (stdout === null) return null;
+    if (stdout.trim() === "false") {
+      const bare = yield* probeWorkTree(
+        "GitVcsDriver.detectRepository",
+        cwd,
+        ["rev-parse", "--is-bare-repository", "--git-common-dir"],
+        16_384,
+      );
+      // Git already opens a bare .git directory from its parent with safe.bareRepository=explicit.
+      // Require that layout so older Git cannot make an implicitly discovered bare repo eligible.
+      if (bare !== "true\n.git\n") return null;
+      return {
+        kind: "git" as const,
+        rootPath: yield* fileSystem
+          .realPath(cwd)
+          .pipe(Effect.orElseSucceed(() => path.resolve(cwd))),
+        metadataPath: ".git",
+        freshness: yield* nowFreshness(),
+      };
+    }
     const lines = stdout.replace(/\n$/, "").split("\n");
     if (lines[0]?.trim() !== "true") return null;
     // A newline inside a path breaks the line framing; ask for each path on its own.
