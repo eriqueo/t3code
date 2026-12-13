@@ -37,11 +37,14 @@ export function ChatProjectBrief(props: { threadRef: ScopedThreadRef; panelOpen:
     work.cards.find((card) => card.status === "open")?.title ??
     (work.waitingOnYou ? phase?.wait : null);
   const update = work.handoff.waiting ? doneDecidingText(work, resolve) : projectUpdate(work).text;
-  const focus =
-    ask || (props.panelOpen ? phase?.title : update) || phase?.title || trackerSummary(work);
-  const more = [trackerSummary(work), update, phase?.title].filter(
-    (line, index, lines) => line && line !== focus && lines.indexOf(line) === index,
-  );
+  const focus = ask || update || phase?.title || trackerSummary(work);
+  const more = [
+    trackerSummary(work),
+    work.goal,
+    update,
+    phase?.title,
+    work.briefs.find((brief) => brief.fixed?.length)?.fixed?.[0]?.detail,
+  ].filter((line, index, lines) => line && line !== focus && lines.indexOf(line) === index);
   const heading = (
     <>
       <span className="font-medium">{work.title}</span>

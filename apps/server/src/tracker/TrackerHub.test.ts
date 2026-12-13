@@ -610,6 +610,38 @@ describe("TrackerHub", () => {
     assert.strictEqual(read(null), null);
   });
 
+  it.effect(
+    "shows the actual ticket owner and reported fixes even when another watch has no ticket data",
+    () => {
+      const fixed = [{ title: "Safe retries", detail: "Principle 14, infra-400" }];
+      const hub = hubWith({
+        "GET /api/projects/t3-tracker": () =>
+          Response.json({
+            ...project(null),
+            briefs: [{ id: "one", fixed }],
+            watches: ["infra-412", "infra-999"].map((ticket) => ({
+              id: "ticket-" + ticket,
+              kind: "ticket-resolved",
+              ticket,
+            })),
+          }),
+        "GET /api/v1/tickets/infra-412": () =>
+          Response.json({
+            ticket: { id: "infra-412", title: "Isolate tests", owner: "infra-orchestrator" },
+          }),
+        "GET /api/v1/tickets/infra-999": () => Response.json({}, { status: 404 }),
+      });
+      return Effect.gen(function* () {
+        const tracker = yield* TrackerHub.TrackerHub;
+        const current = yield* tracker.work({ workId: "t3-tracker" });
+        assert.deepStrictEqual(current.briefs[0]?.fixed, fixed);
+        assert.equal(current.watches[0]?.ticketTitle, "Isolate tests");
+        assert.equal(current.watches[0]?.ticketOwner, "infra-orchestrator");
+        assert.equal(current.watches[1]?.ticketTitle, undefined);
+      }).pipe(Effect.provide(hub.layer));
+    },
+  );
+
   it("keeps the project update and non-PR watch targets from the hub", () => {
     const work = TrackerHub.workFromHub(
       {

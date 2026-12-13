@@ -17,7 +17,12 @@ Decisions are answered on the hub; the links there open it.
 
 ## See a conversation's work
 
-Open the project name above a linked chat to see its purpose and current update.
+Open the project name above a linked chat to see the problem, expected outcome and current update.
+Use the tagline for the problem people experience and the goal for the result they should see.
+The panel shows the three most recent changes recorded in briefs under `fixed`. Give each
+a short `title` describing the improvement. In `detail`, explain the previous failure, the
+new behavior and any relevant engineering principle or ticket. Ticket watches show the
+ticket title and assigned owner when available. Agent instructions stay under Technical details.
 The right panel shows what needs your decision, progress and the roadmap. When the
 project has a plan, its link appears above the roadmap. Open **Files** for supporting
 documents or **Details** for the project ID, folder and conversation controls.

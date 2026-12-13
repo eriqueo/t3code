@@ -182,6 +182,22 @@ const audit: TrackerWorkDetail = {
   title: "Infrastructure audits",
   tagline: "Keep assignments from getting lost.",
   goal: "Complete five audits.",
+  briefs: [
+    {
+      id: "repair",
+      kind: "work",
+      title: "Audit review",
+      date: null,
+      summary: "",
+      wrong: [],
+      fixed: [
+        {
+          title: "Retries are safe",
+          detail: "Retrying cannot duplicate a job. Principle 14, infra-400.",
+        },
+      ],
+    },
+  ],
   statusState: "waiting",
   statusSummary: "Nine fixes verified. Infra is preparing isolated tests.",
   progress: { done: 1, total: 5 },
@@ -206,6 +222,8 @@ const audit: TrackerWorkDetail = {
       id: "ticket-infra-412",
       kind: "ticket-resolved",
       ticket: "infra-412",
+      ticketTitle: "Agents need a test without access to local files",
+      ticketOwner: "infra-orchestrator",
       repo: "",
       number: 0,
       note: "",
@@ -254,8 +272,11 @@ it("leads with the project brief and separates the plan from supporting files", 
   await expect.element(page.getByText("Versions")).not.toBeVisible();
   await screen.getByText(/^Files/).click();
   await expect.element(page.getByText("Versions")).toBeVisible();
-  await expect.element(page.getByText(/Ticket infra-412/)).toBeVisible();
-  await screen.getByText(/Ticket infra-412/).click();
+  await expect.element(page.getByText(audit.goal)).toBeVisible();
+  expect(screen.container.textContent).not.toContain("Now");
+  await expect.element(page.getByText(/Principle 14, infra-400/)).toBeVisible();
+  await expect.element(page.getByText(/infra-orchestrator/)).toBeVisible();
+  await screen.getByText(/Agents need a test/).click();
   await screen.getByRole("button", { name: "Cancel" }).click();
   expect(confirmDialog.mock.calls.at(-1)?.at(0)).toContain("infra-412");
 });
@@ -399,6 +420,8 @@ it("lists what the agent waits for and cancels a watch, with no second snooze", 
   // A deploy watch waits for the merge to reach its branch, not for the merge.
   await expect.element(page.getByText(/^Acme\/widgets#8 to reach prod/)).toBeVisible();
   await expect.element(page.getByText(/Watching · checked every 15 minutes/)).toBeVisible();
+  await expect.element(page.getByText(/then run the live test/)).not.toBeVisible();
+  await page.getByText("Technical details").click();
   await expect.element(page.getByText(/then run the live test/)).toBeVisible();
   // Eric snoozes the conversation itself; the watch offers only Cancel.
   await expect.element(page.getByRole("button", { name: /Snooze/ })).not.toBeInTheDocument();

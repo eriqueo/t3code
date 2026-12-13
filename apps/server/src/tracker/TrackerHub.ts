@@ -48,6 +48,7 @@ import {
   trackerCardFromHub,
   trackerWaitBatch,
 } from "@t3tools/shared/trackerHubProtocol";
+import * as Cache from "effect/Cache";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -506,6 +507,10 @@ export const workFromHub = (value: unknown, context: HubReadContext): TrackerWor
         summary: text(brief.summary),
         // Older briefs carry a full timestamp; the day is what the views show.
         date: textOrNull(brief.date)?.slice(0, 10) ?? null,
+        fixed: list(brief.fixed)
+          .map(record)
+          .map((item) => ({ title: text(item.title).trim(), detail: text(item.detail).trim() }))
+          .filter((item) => item.title && item.detail),
         wrong: list(brief.wrong).map((entry) => text(entry) || text(record(entry).title)),
       })),
     docs: list(work.docs)
@@ -1343,6 +1348,24 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
     fetchedAt: DateTime.formatIso(now),
   }));
 
+  // The project view identifies the watch recipient. Only the ticket identifies the fixer.
+  // Share lookups across the two-second chat and panel refreshes.
+  const watchedTickets = yield* Cache.makeWith(
+    (id: string) =>
+      json(`/api/v1/tickets/${encodeURIComponent(id)}`).pipe(
+        Effect.map((reply) => {
+          const ticket = record(record(reply).ticket);
+          if (text(ticket.id) !== id || !text(ticket.title).trim()) return null;
+          return {
+            ticketTitle: text(ticket.title).trim(),
+            ...(text(ticket.owner).trim() ? { ticketOwner: text(ticket.owner).trim() } : {}),
+          };
+        }),
+        Effect.option,
+      ),
+    { capacity: 128, timeToLive: () => "20 seconds" },
+  );
+
   const work = Effect.fn("TrackerHub.work")(function* ({ workId }: TrackerGetWorkInput) {
     const body = yield* json(`/api/projects/${encodeURIComponent(workId)}`);
     const detail = workFromHub(body, yield* context);
@@ -1352,7 +1375,29 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
         detail: `The tracker hub answered ${workId} with something that is not a record.`,
       });
     }
-    return detail;
+    if (!detail.watches.length) return detail;
+    const watches = yield* Effect.forEach(
+      detail.watches,
+      (watch) => {
+        const id = watch.ticket ?? watch.id.match(/^ticket-([a-z0-9-]+-\d+)$/)?.[1];
+        if (!id || (watch.kind && watch.kind !== "ticket-resolved")) return Effect.succeed(watch);
+        return Cache.get(watchedTickets, id).pipe(
+          Effect.map((result) => ({
+            ...watch,
+            kind: "ticket-resolved",
+            ticket: id,
+            ...(result._tag === "Some" ? result.value : null),
+          })),
+        );
+      },
+      { concurrency: 4 },
+    ).pipe(
+      Effect.timeoutOrElse({
+        duration: "700 millis",
+        orElse: () => Effect.succeed(detail.watches),
+      }),
+    );
+    return { ...detail, watches };
   });
 
   const domainPulse = Effect.fn("TrackerHub.domainPulse")(function* ({

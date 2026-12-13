@@ -180,14 +180,26 @@ function TrackerWatches(props: { environmentId: EnvironmentId; work: TrackerWork
         <li key={watch.id} className="flex flex-col gap-1.5" data-tracker-watch={watch.id}>
           <details open={isPullRequest(watch) || watch.delivery === "failed"}>
             <summary className="cursor-pointer text-sm">
-              {!isPullRequest(watch) || watch.served
-                ? watchWaitingFor(watch, gt)
-                : watch.branch
-                  ? gt("{pullRequest} to reach {branch}", {
-                      pullRequest: `${watch.repo}#${watch.number}`,
-                      branch: watch.branch,
-                    })
-                  : gt("{pullRequest} to merge", { pullRequest: `${watch.repo}#${watch.number}` })}
+              {watch.ticketTitle ? (
+                <>
+                  {watch.ticketTitle}
+                  <span className="block text-xs">
+                    {watch.ticketOwner
+                      ? gt("Assigned to {owner}", { owner: watch.ticketOwner })
+                      : null}{" "}
+                    {watch.ticket}
+                  </span>
+                </>
+              ) : !isPullRequest(watch) || watch.served ? (
+                watchWaitingFor(watch, gt)
+              ) : watch.branch ? (
+                gt("{pullRequest} to reach {branch}", {
+                  pullRequest: `${watch.repo}#${watch.number}`,
+                  branch: watch.branch,
+                })
+              ) : (
+                gt("{pullRequest} to merge", { pullRequest: `${watch.repo}#${watch.number}` })
+              )}
               <span className="block text-muted-foreground text-xs">
                 {!isPullRequest(watch) && !watch.delivery && !watch.snoozedUntil
                   ? gt("Watching")
@@ -195,7 +207,12 @@ function TrackerWatches(props: { environmentId: EnvironmentId; work: TrackerWork
               </span>
             </summary>
             {watch.note ? (
-              <p className="mt-1 break-words text-sm text-muted-foreground">{watch.note}</p>
+              <details className="mt-1 text-sm text-muted-foreground">
+                <summary className="cursor-pointer">
+                  <T>Technical details</T>
+                </summary>
+                <p className="break-words">{watch.note}</p>
+              </details>
             ) : null}
             <div className="mt-2 flex flex-wrap gap-2">
               <Button
@@ -471,6 +488,13 @@ export function TrackerWorkView(props: {
   const resolve = useMessages();
   const status = projectStatus(work, resolve);
   const update = projectUpdate(work);
+  const fixes = Array.from(
+    new Map(
+      work.briefs.flatMap((brief) =>
+        (brief.fixed ?? []).map((fix) => [JSON.stringify([fix.title, fix.detail]), fix] as const),
+      ),
+    ),
+  ).slice(0, 3);
   const plan = work.docs.find((doc) => doc.path === "plan.md");
   const navigate = useNavigate();
   const phase = currentPhase(work.phases);
@@ -503,6 +527,12 @@ export function TrackerWorkView(props: {
           <p data-tracker-summary className="text-sm leading-relaxed break-words">
             {trackerSummary(work)}
           </p>
+        ) : null}
+        {work.tagline.trim() && work.goal.trim() && work.goal.trim() !== work.tagline.trim() ? (
+          <div className="text-sm leading-relaxed break-words" data-tracker-outcome>
+            <h3 className="font-medium">{gt("Expected outcome")}</h3>
+            <p>{work.goal}</p>
+          </div>
         ) : null}
         {update.text ? (
           <div className="grid gap-1 border-l-2 border-border pl-3 text-sm">
@@ -615,6 +645,21 @@ export function TrackerWorkView(props: {
         </a>
       ) : null}
 
+      {fixes.length ? (
+        <Section title={gt("What changed")}>
+          {fixes.map(([key, fix]) => (
+            <details
+              key={key}
+              name={"fixes-" + props.density + "-" + work.id}
+              open={key === fixes[0]?.[0]}
+              className="text-sm break-words py-1"
+            >
+              <summary className="cursor-pointer font-medium">{fix.title}</summary>
+              <p className="mt-1 leading-relaxed">{fix.detail}</p>
+            </details>
+          ))}
+        </Section>
+      ) : null}
       {work.phases.length > 0 || props.density === "page" ? (
         <Section
           title={gt("Roadmap")}
@@ -711,7 +756,7 @@ export function TrackerWorkView(props: {
                             )}
                           </span>
                         ) : null}
-                        {isCurrent ? (
+                        {isCurrent && loopStage === "looping" ? (
                           <span className="font-medium text-primary text-xs">
                             <T context="roadmap: the phase being worked on">Now</T>
                           </span>
@@ -769,9 +814,6 @@ export function TrackerWorkView(props: {
       <details className="border-t border-border pt-2">
         <summary className="cursor-pointer text-sm font-medium">{gt("Details")}</summary>
         <div className="mt-2 grid gap-2">
-          {work.tagline && work.goal && work.goal !== work.tagline ? (
-            <p className="text-sm">{work.goal}</p>
-          ) : null}
           {/* The id agents, ws and the folder use, so the record can be matched to what they say. */}
           <p className="flex min-w-0 flex-wrap gap-x-2 font-mono text-muted-foreground text-xs">
             <span>{work.id}</span>

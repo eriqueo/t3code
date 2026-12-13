@@ -194,6 +194,9 @@ export const TrackerBrief = Schema.Struct({
   summary: Schema.String,
   date: Schema.NullOr(Schema.String),
   wrong: Schema.Array(Schema.String),
+  fixed: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ title: Schema.String, detail: Schema.String })),
+  ),
 });
 export type TrackerBrief = typeof TrackerBrief.Type;
 
@@ -225,6 +228,8 @@ export type TrackerTrainWait = typeof TrackerTrainWait.Type;
 
 /** A dependency that wakes the agent. Older T3 servers only supplied PR fields. */
 export const TrackerWatch = Schema.Struct({
+  ticketTitle: Schema.optionalKey(Schema.String),
+  ticketOwner: Schema.optionalKey(Schema.String),
   id: Schema.String,
   kind: Schema.optionalKey(Schema.String),
   ticket: Schema.optionalKey(Schema.String),
