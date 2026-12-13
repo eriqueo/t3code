@@ -108,10 +108,10 @@ export class TrackerHub extends Context.Service<
       readonly threadId: string;
     }) => Effect.Effect<ReadonlyArray<string>, TrackerHubError>;
     /**
-     * The thread that now takes `threadId`'s place as a live record's background thread, or null
-     * when `threadId` was never replaced. Fails when the hub cannot say.
+     * The live Tracker thread that replaced `threadId`, or null when there is no replacement.
+     * Fails when the hub cannot establish a destination for a retired thread.
      */
-    readonly backgroundSuccessor: (input: {
+    readonly scheduledTaskSuccessor: (input: {
       readonly threadId: string;
     }) => Effect.Effect<string | null, TrackerHubError>;
     /** Fails when the hub cannot say; an unreachable hub never reads as "owns nothing". */
@@ -1214,25 +1214,28 @@ export const threadDomainsFromHub = (
 };
 
 /**
- * The current thread of the live record that replaced `threadId` on `host`, or null. The hub
- * lists retired foreground and background threads in the corresponding current thread's `earlier`.
+ * A replacement on this host, null if unrelated to a renewal, or undefined if Tracker
+ * identifies the thread as retired but cannot name a single live destination.
  */
-export const backgroundSuccessorFromHub = (
+export const scheduledTaskSuccessorFromHub = (
   portfolio: unknown,
   host: string,
   threadId: string,
-): string | null => {
+): string | null | undefined => {
   const successors = new Set<string>();
+  let retired = false;
   for (const work of Object.values(record(record(portfolio).projects)).map(record)) {
-    if (TERMINAL_STATUSES.has(text(work.status))) continue;
+    const live = !TERMINAL_STATUSES.has(text(work.status));
     for (const current of [record(work.thread), record(work.backgroundThread)]) {
       const currentId = text(current.threadId);
       if (currentId === "" || text(current.host) !== host) continue;
-      if (currentId === threadId) return null;
-      if (list(current.earlier).includes(threadId)) successors.add(currentId);
+      if (live && currentId === threadId) return null;
+      if (!list(current.earlier).includes(threadId)) continue;
+      retired = true;
+      if (live) successors.add(currentId);
     }
   }
-  return successors.size === 1 ? ([...successors][0] ?? null) : null;
+  return retired ? (successors.size === 1 ? [...successors][0] : undefined) : null;
 };
 
 /**
@@ -1580,7 +1583,9 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
       }
       return threadDomainsFromHub(portfolio, host, threadId);
     }),
-    backgroundSuccessor: Effect.fn("TrackerHub.backgroundSuccessor")(function* ({ threadId }) {
+    scheduledTaskSuccessor: Effect.fn("TrackerHub.scheduledTaskSuccessor")(function* ({
+      threadId,
+    }) {
       const portfolio = record(yield* json("/api/portfolio"));
       if (typeof portfolio.projects !== "object" || portfolio.projects === null) {
         return yield* new TrackerHubError({
@@ -1588,7 +1593,14 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
           detail: "The tracker hub's portfolio lists no records, so no thread replaced this one.",
         });
       }
-      return backgroundSuccessorFromHub(portfolio, host, threadId);
+      const successor = scheduledTaskSuccessorFromHub(portfolio, host, threadId);
+      if (successor === undefined) {
+        return yield* new TrackerHubError({
+          reason: "invalidResponse",
+          detail: "Tracker could not identify a single live successor for this retired thread.",
+        });
+      }
+      return successor;
     }),
     threadOwner: Effect.fn("TrackerHub.threadOwner")(function* ({ threadId }) {
       const portfolio = record(yield* json("/api/portfolio"));
@@ -1966,9 +1978,11 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
   });
 });
 
-const hubUrlConfig = Config.String("T3CODE_TRACKER_HUB_URL").pipe(
+export const explicitHubUrlConfig = Config.String("T3CODE_TRACKER_HUB_URL").pipe(
   // The harness tools on the same host already read TRACKER_URL.
   Config.orElse(() => Config.String("TRACKER_URL")),
+);
+const hubUrlConfig = explicitHubUrlConfig.pipe(
   Config.withDefault(DEFAULT_HUB_URL),
   Config.map((url) => url.replace(/\/+$/, "")),
 );

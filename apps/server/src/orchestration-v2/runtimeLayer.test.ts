@@ -559,16 +559,37 @@ const layerProjectDeletionTest = Layer.mergeAll(
 );
 
 it.effect.each([
-  { from: "prior-foreground", to: "current-foreground", archive: true },
-  { from: "prior-foreground", to: "current-foreground", archive: false },
-  { from: "tracker-bg-prior", to: "tracker-bg-current", archive: true },
-  { from: "unrelated", to: "unrelated", archive: true },
+  { from: "prior-foreground", to: "current-foreground", archive: true, hub: "healthy" },
+  { from: "prior-foreground", to: "current-foreground", archive: false, hub: "healthy" },
+  { from: "tracker-bg-prior", to: "tracker-bg-current", archive: true, hub: "healthy" },
+  { from: "unrelated", to: "unrelated", archive: true, hub: "healthy" },
+  { from: "prior-foreground", to: null, archive: true, hub: "unreachable" },
+  { from: "prior-foreground", to: null, archive: true, hub: "unreachable-gated" },
+  { from: "prior-foreground", to: null, archive: false, hub: "archive-during-lookup" },
+  { from: "prior-foreground", to: null, archive: true, hub: "ambiguous" },
+  { from: "unrelated", to: "unrelated", archive: true, hub: "standalone" },
+  { from: "prior-foreground", to: "current-foreground", archive: true, hub: "managed" },
 ])(
-  "routes one scheduled dispatch from $from to $to (archive: $archive)",
-  ({ from, to, archive }) => {
+  "routes one scheduled dispatch from $from to $to (archive: $archive, hub: $hub)",
+  ({ from, to, archive, hub }) => {
     const host = "scheduler-test-host";
+    const gated = hub === "unreachable-gated";
+    let requests = 0;
+    let archiveDuringLookup: (() => Promise<Response>) | undefined;
     const fetch: typeof globalThis.fetch = async (url) => {
-      assert.equal(String(url), "http://tracker.test/api/portfolio");
+      requests++;
+      assert.equal(
+        String(url),
+        hub === "managed"
+          ? "http://hwc-work:8765/api/portfolio"
+          : "http://tracker.test/api/portfolio",
+      );
+      if (hub === "unreachable" || gated) return new Response(null, { status: 503 });
+      if (hub === "archive-during-lookup") {
+        if (requests > 1) return new Response(null, { status: 503 });
+        assert.isDefined(archiveDuringLookup);
+        return archiveDuringLookup();
+      }
       return Response.json({
         projects: {
           lane: {
@@ -580,13 +601,27 @@ it.effect.each([
               earlier: ["tracker-bg-prior"],
             },
           },
+          ...(hub === "ambiguous"
+            ? {
+                competing: {
+                  status: "active",
+                  thread: { host, threadId: "competing", earlier: ["prior-foreground"] },
+                },
+              }
+            : {}),
         },
       });
     };
     const successor = ScheduledTaskSuccessor.layer.pipe(
       Layer.provide(
         ConfigProvider.layer(
-          ConfigProvider.fromUnknown({ T3CODE_TRACKER_HUB_URL: "http://tracker.test" }),
+          ConfigProvider.fromUnknown(
+            hub === "standalone"
+              ? {}
+              : hub === "managed"
+                ? { T3CODE_RELEASE_DRIVER: "/fixture/tracker-aware-release.py" }
+                : { T3CODE_TRACKER_HUB_URL: "http://tracker.test" },
+          ),
         ),
       ),
       Layer.provide(Layer.succeed(HostProcess.Hostname, host)),
@@ -604,7 +639,7 @@ it.effect.each([
       const config = yield* ServerConfig.ServerConfig;
       const projectId = ProjectId.make("successor-project");
       const predecessor = ThreadId.make(from);
-      const destination = ThreadId.make(to);
+      const destination = to === null ? null : ThreadId.make(to);
       const taskId = ScheduledTaskId.make("successor-once");
       yield* projects.create({
         commandId: CommandId.make("create-successor-project"),
@@ -612,7 +647,7 @@ it.effect.each([
         title: "Synthetic project",
         workspaceRoot: config.stateDir,
       });
-      for (const threadId of new Set([predecessor, destination])) {
+      for (const threadId of new Set([predecessor, destination ?? predecessor])) {
         yield* orchestrator.dispatch({
           type: "thread.create",
           commandId: CommandId.make(`create-${threadId}`),
@@ -628,53 +663,83 @@ it.effect.each([
           creationSource: "web",
         });
       }
-      yield* tasks.upsert({
-        id: taskId,
-        title: "One scheduled check",
-        prompt: "Check the rollout",
-        enabled: true,
-        schedule: { type: "once", runAt: "2026-11-01T07:01:00.000Z" },
-        projectId,
-        threadId: predecessor,
-        workspaceStrategy: { type: "root" },
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-      });
-      if (archive) {
-        yield* orchestrator.dispatch({
-          type: "thread.archive",
-          commandId: CommandId.make(`archive-${predecessor}`),
+      yield* tasks.upsert(
+        {
+          id: taskId,
+          title: "One scheduled check",
+          prompt: "Check the rollout",
+          enabled: true,
+          schedule: { type: "once", runAt: "2026-11-01T07:01:00.000Z" },
+          projectId,
           threadId: predecessor,
-        });
-      }
-      const archivedAt = (yield* orchestrator.getThreadShell(predecessor))?.archivedAt;
+          workspaceStrategy: { type: "root" },
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          ...(gated ? { gateScript: "exit 43" } : {}),
+        },
+        { canEditGate: gated },
+      );
+      const archivePredecessor = orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make(`archive-${predecessor}`),
+        threadId: predecessor,
+      });
+      if (archive) yield* archivePredecessor;
+      let archivedAt = (yield* orchestrator.getThreadShell(predecessor))?.archivedAt;
       if (archive) assert.exists(archivedAt);
+      const archiveOnLookup =
+        hub === "archive-during-lookup"
+          ? yield* Effect.gen(function* () {
+              const respond = yield* Effect.callback<(response: Response) => void>((resume) => {
+                archiveDuringLookup = () =>
+                  new Promise((resolve) => resume(Effect.succeed(resolve)));
+              });
+              yield* archivePredecessor;
+              archivedAt = (yield* orchestrator.getThreadShell(predecessor))?.archivedAt;
+              assert.exists(archivedAt);
+              respond(Response.json({ projects: {} }));
+            }).pipe(Effect.forkChild({ startImmediately: true }))
+          : null;
       const recorded = yield* tasks.subscribeList().pipe(
         Stream.map(({ tasks }) => tasks.find((task) => task.id === taskId)),
-        Stream.filter((task) => task !== undefined && task.runCount > 0),
+        Stream.filter(
+          (task) => task !== undefined && (task.runCount > 0 || task.lastRunStatus === "failed"),
+        ),
         Stream.runHead,
         Effect.forkChild,
       );
       yield* TestClock.adjust("2 minutes");
       const receipt = Option.getOrThrow(yield* Fiber.join(recorded));
-      assert.equal(receipt?.lastRunStatus, "succeeded", receipt?.lastRunError ?? undefined);
-      assert.equal(receipt?.threadId, destination);
-      assert.equal(receipt?.runCount, 1);
+      assert.equal(
+        receipt?.lastRunStatus,
+        destination === null ? "failed" : "succeeded",
+        receipt?.lastRunError ?? undefined,
+      );
+      assert.equal(receipt?.threadId, destination ?? predecessor);
+      assert.equal(receipt?.runCount, gated ? 0 : 1);
+      if (destination === null) {
+        assert.match(receipt?.lastRunError ?? "", /Tracker could not verify/);
+      }
+      if (hub === "standalone") assert.equal(requests, 0);
+      if (archiveOnLookup !== null) {
+        yield* Fiber.join(archiveOnLookup);
+        assert.equal(requests, 2);
+      }
       assert.isNull(receipt?.nextRunAt);
       assert.deepEqual(
         yield* sql<{ aggregate_id: string; status: string }>`
         SELECT aggregate_id, status FROM orchestration_command_receipts
         WHERE command_id LIKE ${`scheduled-task:${taskId}:%`} AND command_type = 'message.dispatch'
       `,
-        [{ aggregate_id: destination, status: "accepted" }],
+        destination === null ? [] : [{ aggregate_id: destination, status: "accepted" }],
       );
-      const projection = yield* orchestrator.getThreadProjection(destination);
+      const projection = yield* orchestrator.getThreadProjection(destination ?? predecessor);
       assert.deepEqual(
         projection.messages.map((message) => message.scheduledTaskId),
-        [taskId],
+        destination === null ? [] : [taskId],
       );
-      assert.equal(projection.runs.length, 1);
+      assert.equal(projection.runs.length, destination === null ? 0 : 1);
       assert.deepEqual(
         (yield* orchestrator.getThreadShell(predecessor))?.archivedAt,
         predecessor === destination ? null : archivedAt,

@@ -2205,10 +2205,10 @@ describe("native ticket reads (infra-269)", () => {
       thread: { host: "work", threadId: "new", earlier: ["old"] },
     };
     const lookup = (extra: unknown) =>
-      TrackerHub.backgroundSuccessorFromHub({ projects: { active, extra } }, "work", "old");
+      TrackerHub.scheduledTaskSuccessorFromHub({ projects: { active, extra } }, "work", "old");
     assert.strictEqual(lookup(null), "new");
     assert.strictEqual(lookup({ thread: { host: "work", threadId: "old" } }), null);
-    assert.strictEqual(lookup({ thread: { ...active.thread, threadId: "other" } }), null);
+    assert.strictEqual(lookup({ thread: { ...active.thread, threadId: "other" } }), undefined);
   });
 
   it("names the live background thread that replaced an earlier one, and only that", () => {
@@ -2231,19 +2231,23 @@ describe("native ticket reads (infra-269)", () => {
     };
     for (const old of ["bg-first", "bg-second"]) {
       assert.strictEqual(
-        TrackerHub.backgroundSuccessorFromHub(folio, "hwc-work", old),
+        TrackerHub.scheduledTaskSuccessorFromHub(folio, "hwc-work", old),
         "bg-current",
       );
     }
-    // The current thread, unrelated threads, finished records and other hosts have none.
+    // A known retired thread from a finished record has no live destination.
+    assert.strictEqual(
+      TrackerHub.scheduledTaskSuccessorFromHub(folio, "hwc-work", "bg-dead"),
+      undefined,
+    );
+    // The current thread, unrelated threads, and other hosts need no redirect.
     for (const [host, threadId] of [
       ["hwc-work", "bg-current"],
       ["hwc-work", "thread:unrelated"],
-      ["hwc-work", "bg-dead"],
       ["hwc-work", "bg-plain"],
       ["hwc-home", "bg-first"],
     ] as const) {
-      assert.strictEqual(TrackerHub.backgroundSuccessorFromHub(folio, host, threadId), null);
+      assert.strictEqual(TrackerHub.scheduledTaskSuccessorFromHub(folio, host, threadId), null);
     }
   });
 

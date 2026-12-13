@@ -159,10 +159,10 @@ export class ScheduledTaskWebhookOrigin extends Context.Reference<Effect.Effect<
 
 /**
  * The thread that replaced a bound thread, or null when none did. A task follows its binding
- * through a Tracker foreground renewal or background rollover.
+ * through a Tracker foreground renewal or background rollover. Failure leaves the destination unknown.
  */
 export class ScheduledTaskThreadSuccessor extends Context.Reference<
-  (threadId: ThreadId) => Effect.Effect<ThreadId | null>
+  (threadId: ThreadId) => Effect.Effect<ThreadId | null, ScheduledTaskError>
 >("t3/scheduledTasks/ScheduledTaskThreadSuccessor", {
   defaultValue: () => () => Effect.succeed(null),
 }) {}
@@ -1265,14 +1265,40 @@ export const layer = Layer.effect(
         const resolveDestination =
           bound === null
             ? Effect.succeed(null)
-            : threadSuccessor(bound).pipe(Effect.map((successor) => successor ?? bound));
+            : threadSuccessor(bound).pipe(
+                Effect.map((successor) => successor ?? bound),
+                Effect.catch((error) =>
+                  threadManagement.getThreadShell(bound).pipe(
+                    Effect.orElseSucceed(() => null),
+                    Effect.flatMap((shell) =>
+                      shell !== null && shell.archivedAt === null && shell.deletedAt === null
+                        ? Effect.succeed(bound)
+                        : Effect.fail(error),
+                    ),
+                  ),
+                ),
+              );
         // A thread that stays busy would otherwise collect one copy of the
         // prompt per interval. A failed read falls through to the normal send.
         const checksQueuedRun =
           trigger === "scheduled" && active.schedule.type !== "once" && bound !== null;
         const gateScript = trigger === "scheduled" ? active.gateScript : undefined;
         const checksBeforeRun = checksQueuedRun || gateScript !== undefined;
-        const checkedDestination = checksBeforeRun ? yield* resolveDestination : null;
+        const lookup = yield* Effect.result(
+          checksBeforeRun ? resolveDestination : Effect.succeed(null),
+        );
+        if (Result.isFailure(lookup)) {
+          if ((yield* findTask(active.id))?.updatedAt === active.updatedAt) {
+            yield* rescheduleMissedRun(
+              active,
+              yield* localNow,
+              "could not verify the thread's destination",
+              lookup.failure.message,
+            );
+          }
+          return { task: active, threadId: null, dispatchFailed: false };
+        }
+        const checkedDestination = lookup.success;
         if (checksQueuedRun && checkedDestination !== null) {
           const occurrence = yield* unfinishedOccurrence(
             active.id,
@@ -1340,9 +1366,6 @@ export const layer = Layer.effect(
 
         yield* notifyChanged;
 
-        // Keep the network lookup outside the gap between loading a task and marking it running.
-        // Queue and gate checks need the destination sooner and revalidate the task after waiting.
-        const destination = checksBeforeRun ? checkedDestination : yield* resolveDestination;
         const fireKey =
           webhook === undefined
             ? directRunFireKey(active.id, startedAt, trigger)
@@ -1362,7 +1385,7 @@ export const layer = Layer.effect(
           retries: number,
         ): Effect.Effect<
           ThreadId,
-          Effect.Error<ReturnType<typeof threadManagement.sendToThread>>
+          Effect.Error<ReturnType<typeof threadManagement.sendToThread>> | ScheduledTaskError
         > =>
           threadManagement
             .sendToThread({
@@ -1416,45 +1439,45 @@ export const layer = Layer.effect(
             );
 
         // Capture defects and interrupts too so dispatch failures still reach markCompleted.
-        const result =
-          bound === null || destination === null
-            ? yield* Effect.exit(
-                resolveWorkspaceStrategy(active.projectId, active.workspaceStrategy).pipe(
-                  Effect.flatMap((workspaceStrategy) =>
-                    threadLaunch.launch({
-                      commandId,
-                      projectId: active.projectId,
-                      title: active.title,
-                      titleRenamed: true,
-                      modelSelection: active.modelSelection,
-                      runtimeMode: active.runtimeMode,
-                      interactionMode: active.interactionMode,
-                      workspaceStrategy,
-                      initialMessage: {
-                        messageId,
-                        scheduledTaskId: active.id,
-                        text: prompt,
-                        attachments: [],
-                      },
-                      createdBy: active.createdBy,
-                      creationSource: active.creationSource,
-                    }),
-                  ),
-                  Effect.map((launched) => launched.threadId),
-                  Effect.tap((threadId) =>
-                    threadMode === "new_thread" ? Effect.void : bindThread(active, threadId),
-                  ),
-                ),
-              )
-            : yield* Effect.exit(
-                // The stored selection only seeds fresh threads. A bound run
-                // follows the thread's current provider, so it passes none.
-                Effect.gen(function* () {
-                  const landed = yield* sendBound(destination, active.projectId, 2);
-                  if (landed !== bound) yield* followThread(active, bound, landed);
-                  return landed;
+        // Keep network lookup outside the gap between loading a task and marking it running.
+        // Queue and gate checks resolve sooner and revalidate the saved task after waiting.
+        const result = yield* Effect.exit(
+          Effect.gen(function* () {
+            const destination = checksBeforeRun ? checkedDestination : yield* resolveDestination;
+            if (bound !== null && destination !== null) {
+              // A bound run follows the thread's current provider.
+              const landed = yield* sendBound(destination, active.projectId, 2);
+              if (landed !== bound) yield* followThread(active, bound, landed);
+              return landed;
+            }
+            return yield* resolveWorkspaceStrategy(active.projectId, active.workspaceStrategy).pipe(
+              Effect.flatMap((workspaceStrategy) =>
+                threadLaunch.launch({
+                  commandId,
+                  projectId: active.projectId,
+                  title: active.title,
+                  titleRenamed: true,
+                  modelSelection: active.modelSelection,
+                  runtimeMode: active.runtimeMode,
+                  interactionMode: active.interactionMode,
+                  workspaceStrategy,
+                  initialMessage: {
+                    messageId,
+                    scheduledTaskId: active.id,
+                    text: prompt,
+                    attachments: [],
+                  },
+                  createdBy: active.createdBy,
+                  creationSource: active.creationSource,
                 }),
-              );
+              ),
+              Effect.map((launched) => launched.threadId),
+              Effect.tap((threadId) =>
+                threadMode === "new_thread" ? Effect.void : bindThread(active, threadId),
+              ),
+            );
+          }),
+        );
 
         const runSucceeded = result._tag === "Success";
         if (webhook !== undefined && runSucceeded) yield* Ref.set(webhook.dispatched, true);
