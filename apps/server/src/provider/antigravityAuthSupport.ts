@@ -199,7 +199,7 @@ function quoteBrowserArgument(value: string): string {
 }
 
 /** The inherited environment without variables that change agy's account, profile or browser. */
-export function withoutAntigravityEnvironment(baseEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+function withoutAntigravityEnvironment(baseEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const environment: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(baseEnv)) {
     // Windows treats environment keys as case-insensitive. Remove aliases too.

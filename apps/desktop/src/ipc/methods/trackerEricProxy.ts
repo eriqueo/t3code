@@ -60,7 +60,7 @@ export const fetchTrackerEricProxy = DesktopIpc.makeIpcMethod({
         const headers = new Headers({ Accept: "application/json" });
         if (method === "POST") headers.set("Origin", origin);
         if (body !== undefined) headers.set("Content-Type", "application/json");
-        // @effect-diagnostics-next-line globalFetchInEffect:off - Node fetch supports explicit Origin and rejects redirects.
+        // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- Node fetch supports explicit Origin and rejects redirects.
         const response = await fetch(url, {
           method,
           headers,

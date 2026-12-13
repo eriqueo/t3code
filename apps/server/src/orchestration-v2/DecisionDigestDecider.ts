@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto digest is effectful; the decider stays a pure function.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto digest is effectful; the decider stays a pure function.
 import * as NodeCrypto from "node:crypto";
 
 import {

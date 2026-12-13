@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - this filesystem adapter needs lstat, O_NOFOLLOW and descriptor identity checks around bounded reads.
+// oxlint-disable effecttsgo/node-builtin-import -- this filesystem adapter needs lstat, O_NOFOLLOW and descriptor identity checks around bounded reads.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

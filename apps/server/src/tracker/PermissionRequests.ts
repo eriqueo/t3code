@@ -3,7 +3,7 @@
  * tokens are never stored on turn items or logged; T3 creates grants as pending
  * and never approves them.
  */
-// @effect-diagnostics-next-line nodeBuiltinImport:off - reads the host's agenix caller key file once per request.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- reads the host's agenix caller key file once per request.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 
@@ -267,7 +267,7 @@ const make = Effect.gen(function* () {
       const hubUrl = trackerBaseUrl();
       const created = yield* Effect.tryPromise({
         try: async () => {
-          // @effect-diagnostics-next-line globalFetchInEffect:off - loopback/tailnet call to Tracker grant API.
+          // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- loopback/tailnet call to Tracker grant API.
           const response = await fetch(`${hubUrl}/api/v1/grants`, {
             method: "POST",
             headers: {

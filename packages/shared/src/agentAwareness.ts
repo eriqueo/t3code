@@ -43,16 +43,6 @@ export const turnItemCanChangeUserWait = (item: { readonly type: string }) =>
   item.type === "permission_request" ||
   item.type === "user_message";
 
-export function requestNeedsAttention(
-  request: OrchestrationV2ThreadShell["pendingRuntimeRequest"],
-): boolean {
-  return (
-    request !== null &&
-    request.kind !== "auth_refresh" &&
-    (request.kind !== "user_input" || request.blocking === true || request.userOnly === true)
-  );
-}
-
 /**
  * What a T3 subagent or side chat waits on the user for, keyed so each wait alerts once. The
  * coordinator answers child questions, but not user-only cards. A wait only the user can end

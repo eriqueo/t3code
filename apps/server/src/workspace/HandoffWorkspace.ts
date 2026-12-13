@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - SHA-256 fingerprints follow the Node filesystem observation adapter.
+// oxlint-disable effecttsgo/node-builtin-import -- SHA-256 fingerprints follow the Node filesystem observation adapter.
 import * as NodeCrypto from "node:crypto";
 import { IsoDateTime, TrimmedNonEmptyString } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";

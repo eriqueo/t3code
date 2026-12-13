@@ -186,12 +186,10 @@ export const makeTestRuns = Effect.gen(function* () {
     // Cancellation kills the scoped child through ProcessRunner. We still do
     // not infer that descendants or external effects stopped.
     return yield* execute.pipe(
-      Effect.onExit((exit) =>
-        exit._tag === "Failure"
-          ? save({ ...receipt, state: "outcome_unknown", reason: "interrupted" }, true).pipe(
-              Effect.ignore({ log: true }),
-            )
-          : Effect.void,
+      Effect.onError(() =>
+        save({ ...receipt, state: "outcome_unknown", reason: "interrupted" }, true).pipe(
+          Effect.ignore({ log: true }),
+        ),
       ),
       Effect.ensuring(Effect.sync(() => executing.delete(input.requestId))),
     );
