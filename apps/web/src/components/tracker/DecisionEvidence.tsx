@@ -1,9 +1,13 @@
+import { TrackerWorkId } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { TRACKER_PUBLIC_URL } from "./tracker.logic";
+
+const isProject = Schema.is(TrackerWorkId);
 
 export function DecisionEvidence({
   context,
@@ -29,12 +33,17 @@ export function DecisionEvidence({
     ["Live", gt`Observed in production`],
     ["Unchecked", gt`Unchecked`],
   ]);
+  const labels = new Map(
+    [...risks.keys(), ...proof.keys(), "Screenshot"].map(
+      (label) => [label.toLowerCase(), label] as const,
+    ),
+  );
   const entries = Array.from(new Set(context.split(/\r?\n/)))
     .map((line) => {
       const split = line.indexOf(":");
-      const name = line.slice(0, split);
+      const name = labels.get(line.slice(0, split).trim().toLowerCase());
       const value = line.slice(split + 1).trim();
-      if (split < 1 || !value) return null;
+      if (split < 1 || !name || !value) return null;
       if (risks.has(name) && /^(high|medium|low)$/i.test(value)) {
         const level = value.toLowerCase();
         return (
@@ -57,8 +66,7 @@ export function DecisionEvidence({
         );
       if (
         name === "Screenshot" &&
-        project &&
-        /^[a-z0-9][a-z0-9_-]*$/i.test(project) &&
+        isProject(project) &&
         /^evidence\/[a-z0-9][a-z0-9_-]*\.(png|jpe?g|webp)$/i.test(value)
       ) {
         return (

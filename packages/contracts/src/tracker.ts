@@ -812,6 +812,7 @@ export const TrackerDomainPulse = Schema.Struct({
   ticketsTruncated: Schema.optionalKey(Schema.Boolean),
   ticketsUnavailable: Schema.optionalKey(Schema.Boolean),
   digest: Schema.Struct({
+    insightsIncomplete: Schema.optionalKey(Schema.Boolean),
     panels: Schema.optionalKey(Schema.Array(TrackerPulsePanel).check(Schema.isMaxLength(6))),
     outcomes: Schema.optionalKey(Schema.Array(TrackerOutcome).check(Schema.isMaxLength(12))),
     groupKey: Schema.String,

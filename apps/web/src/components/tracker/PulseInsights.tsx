@@ -75,10 +75,15 @@ function DomainView({
 
 export function PulseInsights({ pulse }: { pulse: TrackerDomainPulse }) {
   const gt = useGT();
-  const { panels, outcomes } = pulse.digest;
-  if (!panels?.length && !outcomes?.length) return null;
+  const { panels, outcomes, insightsIncomplete } = pulse.digest;
+  if (!panels?.length && !outcomes?.length && !insightsIncomplete) return null;
   return (
     <div className="mt-3 space-y-2">
+      {insightsIncomplete ? (
+        <p className="text-xs text-warning-foreground">
+          <T>Some dashboard or cost data could not be shown.</T>
+        </p>
+      ) : null}
       {panels?.map((panel, i) => (
         <DomainView key={JSON.stringify([pulse.domain, i, panel])} pulse={pulse} panel={panel} />
       ))}

@@ -1843,14 +1843,21 @@ describe("TrackerHub", () => {
       {
         domain: "infra",
         digest: {
-          panels: [panel, { ...panel, source: "html" }],
-          outcomes: [outcome, { ...outcome, usd: -2 }],
+          panels: [{ ...panel, source: "html" }, ...Array.from({ length: 6 }, () => panel)],
+          outcomes: [{ ...outcome, usd: -2 }, ...Array.from({ length: 12 }, () => outcome)],
         },
       },
       context,
     );
-    assert.deepStrictEqual(pulse?.digest.panels, [panel]);
-    assert.deepStrictEqual(pulse?.digest.outcomes, [outcome]);
+    assert.deepStrictEqual(
+      pulse?.digest.panels,
+      Array.from({ length: 6 }, () => panel),
+    );
+    assert.deepStrictEqual(
+      pulse?.digest.outcomes,
+      Array.from({ length: 12 }, () => outcome),
+    );
+    assert.strictEqual(pulse?.digest.insightsIncomplete, true);
   });
 
   it("parses sweepActive and ticketCounts.urgent on domainPulse", () => {

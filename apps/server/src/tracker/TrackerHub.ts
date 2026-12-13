@@ -912,6 +912,25 @@ function sweepOutcomeOf(value: unknown): { sweepOutcome?: TrackerDomainPulseSwee
 const decodePanel = Schema.decodeUnknownOption(TrackerPulsePanel);
 const decodeOutcome = Schema.decodeUnknownOption(TrackerOutcome);
 
+// Bound validation work even for malformed responses. Invalid rows don't consume display slots.
+function insightRows<A>(
+  raw: unknown,
+  limit: number,
+  decode: (row: unknown) => { _tag: "Some"; value: A } | { _tag: "None" },
+) {
+  const rows: A[] = [];
+  const source = list(raw);
+  for (const row of source.slice(0, 64)) {
+    const decoded = decode(row);
+    if (decoded._tag === "Some") rows.push(decoded.value);
+    if (rows.length === limit) break;
+  }
+  return {
+    rows,
+    incomplete: raw !== undefined && (!Array.isArray(raw) || rows.length !== source.length),
+  };
+}
+
 export const domainPulseFromHub = (
   value: unknown,
   context: HubReadContext,
@@ -920,6 +939,8 @@ export const domainPulseFromHub = (
   const domain = text(raw.domain);
   if (domain === "") return null;
   const digestRaw = record(raw.digest);
+  const panels = insightRows(digestRaw.panels, 6, decodePanel);
+  const outcomes = insightRows(digestRaw.outcomes, 12, decodeOutcome);
   const targetRaw = raw.target === null || raw.target === undefined ? null : record(raw.target);
   const target =
     targetRaw !== null && text(targetRaw.host) !== "" && text(targetRaw.threadId) !== ""
@@ -1077,26 +1098,9 @@ export const domainPulseFromHub = (
         };
       }),
     digest: {
-      ...(Array.isArray(digestRaw.panels)
-        ? {
-            panels: list(digestRaw.panels)
-              .slice(0, 6)
-              .flatMap((row) => {
-                const item = decodePanel(row);
-                return item._tag === "Some" ? [item.value] : [];
-              }),
-          }
-        : {}),
-      ...(Array.isArray(digestRaw.outcomes)
-        ? {
-            outcomes: list(digestRaw.outcomes)
-              .slice(0, 12)
-              .flatMap((row) => {
-                const item = decodeOutcome(row);
-                return item._tag === "Some" ? [item.value] : [];
-              }),
-          }
-        : {}),
+      ...(Array.isArray(digestRaw.panels) ? { panels: panels.rows } : {}),
+      ...(Array.isArray(digestRaw.outcomes) ? { outcomes: outcomes.rows } : {}),
+      ...(panels.incomplete || outcomes.incomplete ? { insightsIncomplete: true } : {}),
       groupKey: text(digestRaw.groupKey) || `domain-pulse:${domain}`,
       title: text(digestRaw.title) || `${domain} pulse`,
       decisions: list(digestRaw.decisions)

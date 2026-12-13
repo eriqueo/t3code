@@ -438,6 +438,7 @@ it("answers a decision in T3, naming the card as Eric read it", async () => {
   command.mockClear();
   const work: TrackerWorkDetail = {
     ...baseWork,
+    id: "work.1",
     thread: { host: "hwc-laptop", threadId: "t1", title: "Chat", linkedAt: null },
     cards: [
       {
@@ -447,7 +448,7 @@ it("answers a decision in T3, naming the card as Eric read it", async () => {
         ask: "Release it today?",
         status: "open",
         phase: "P3",
-        context: "Built and checked.",
+        context: "Built and checked.\nBlast Radius: high\nScreenshot: evidence/sidebar.png",
         plan: "It goes to every machine.",
         risk: "",
         recommend: "Approve",
@@ -466,13 +467,20 @@ it("answers a decision in T3, naming the card as Eric read it", async () => {
       domainLabel={null}
     />,
   );
+  await expect.element(screen.getByText("High", { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("link", { name: "Screenshot" }))
+    .toHaveAttribute(
+      "href",
+      "https://projects.hwc.iheartwoodcraft.com/files/work.1/evidence/sidebar.png",
+    );
   await screen.getByRole("textbox", { name: "Comment on Ship the sidebar" }).fill("Go ahead");
   await screen.getByRole("button", { name: "Approve" }).click();
 
   expect(command).toHaveBeenCalledWith({
     environmentId: "local",
     input: {
-      workId: "work-1",
+      workId: "work.1",
       card: {
         id: "c1",
         status: "open",

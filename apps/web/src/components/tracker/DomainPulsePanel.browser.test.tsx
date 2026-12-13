@@ -317,6 +317,7 @@ it("keeps unsafe evidence inert and distinguishes missing tickets from no matche
     ticketsUnavailable: true,
     digest: {
       ...pulse.digest,
+      insightsIncomplete: true,
       decisions: pulse.digest.decisions.map((d) => ({
         ...d,
         context:
@@ -328,6 +329,9 @@ it("keeps unsafe evidence inert and distinguishes missing tickets from no matche
   expect(screen.getByRole("link", { name: "Screenshot" }).query()).toBeNull();
   expect(screen.getByText("Agent report").query()).toBeNull();
   expect(screen.getByRole("button", { name: "Request independent review" }).query()).toBeNull();
+  await expect
+    .element(screen.getByText("Some dashboard or cost data could not be shown."))
+    .toBeVisible();
   await screen.getByText("Pending fixes").click();
   await expect.element(screen.getByText("Tickets unavailable")).toBeVisible();
   expect(screen.getByText("No matching rows").query()).toBeNull();
