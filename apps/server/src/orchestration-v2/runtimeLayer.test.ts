@@ -1,5 +1,6 @@
 import { FetchHttpClient } from "effect/http";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
@@ -53,6 +54,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -104,6 +106,7 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as ScheduledTaskSuccessor from "../tracker/ScheduledTaskSuccessor.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as DeviceHost from "../device/DeviceHost.ts";
@@ -553,6 +556,132 @@ const layerProjectDeletionTest = Layer.mergeAll(
   Layer.provide(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provideMerge(layerPlatformTest),
+);
+
+it.effect.each([
+  { from: "prior-foreground", to: "current-foreground", archive: true },
+  { from: "prior-foreground", to: "current-foreground", archive: false },
+  { from: "tracker-bg-prior", to: "tracker-bg-current", archive: true },
+  { from: "unrelated", to: "unrelated", archive: true },
+])(
+  "routes one scheduled dispatch from $from to $to (archive: $archive)",
+  ({ from, to, archive }) => {
+    const host = "scheduler-test-host";
+    const fetch: typeof globalThis.fetch = async (url) => {
+      assert.equal(String(url), "http://tracker.test/api/portfolio");
+      return Response.json({
+        projects: {
+          lane: {
+            status: "active",
+            thread: { host, threadId: "current-foreground", earlier: ["prior-foreground"] },
+            backgroundThread: {
+              host,
+              threadId: "tracker-bg-current",
+              earlier: ["tracker-bg-prior"],
+            },
+          },
+        },
+      });
+    };
+    const successor = ScheduledTaskSuccessor.layer.pipe(
+      Layer.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromUnknown({ T3CODE_TRACKER_HUB_URL: "http://tracker.test" }),
+        ),
+      ),
+      Layer.provide(Layer.succeed(HostProcess.Hostname, host)),
+      Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetch)),
+    );
+    const layer = layerProjectDeletionTest.pipe(
+      Layer.provide(successor),
+      Layer.provideMerge(SqlitePersistence.layerMemory),
+    );
+    const run = Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projects = yield* ProjectService.ProjectService;
+      const tasks = yield* ScheduledTaskService.ScheduledTaskService;
+      const sql = yield* SqlClient.SqlClient;
+      const config = yield* ServerConfig.ServerConfig;
+      const projectId = ProjectId.make("successor-project");
+      const predecessor = ThreadId.make(from);
+      const destination = ThreadId.make(to);
+      const taskId = ScheduledTaskId.make("successor-once");
+      yield* projects.create({
+        commandId: CommandId.make("create-successor-project"),
+        projectId,
+        title: "Synthetic project",
+        workspaceRoot: config.stateDir,
+      });
+      for (const threadId of new Set([predecessor, destination])) {
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`create-${threadId}`),
+          threadId,
+          projectId,
+          title: threadId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+      }
+      yield* tasks.upsert({
+        id: taskId,
+        title: "One scheduled check",
+        prompt: "Check the rollout",
+        enabled: true,
+        schedule: { type: "once", runAt: "2026-11-01T07:01:00.000Z" },
+        projectId,
+        threadId: predecessor,
+        workspaceStrategy: { type: "root" },
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      if (archive) {
+        yield* orchestrator.dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make(`archive-${predecessor}`),
+          threadId: predecessor,
+        });
+      }
+      const archivedAt = (yield* orchestrator.getThreadShell(predecessor))?.archivedAt;
+      if (archive) assert.exists(archivedAt);
+      const recorded = yield* tasks.subscribeList().pipe(
+        Stream.map(({ tasks }) => tasks.find((task) => task.id === taskId)),
+        Stream.filter((task) => task !== undefined && task.runCount > 0),
+        Stream.runHead,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("2 minutes");
+      const receipt = Option.getOrThrow(yield* Fiber.join(recorded));
+      assert.equal(receipt?.lastRunStatus, "succeeded", receipt?.lastRunError ?? undefined);
+      assert.equal(receipt?.threadId, destination);
+      assert.equal(receipt?.runCount, 1);
+      assert.isNull(receipt?.nextRunAt);
+      assert.deepEqual(
+        yield* sql<{ aggregate_id: string; status: string }>`
+        SELECT aggregate_id, status FROM orchestration_command_receipts
+        WHERE command_id LIKE ${`scheduled-task:${taskId}:%`} AND command_type = 'message.dispatch'
+      `,
+        [{ aggregate_id: destination, status: "accepted" }],
+      );
+      const projection = yield* orchestrator.getThreadProjection(destination);
+      assert.deepEqual(
+        projection.messages.map((message) => message.scheduledTaskId),
+        [taskId],
+      );
+      assert.equal(projection.runs.length, 1);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadShell(predecessor))?.archivedAt,
+        predecessor === destination ? null : archivedAt,
+      );
+    }).pipe(Effect.provide(layer));
+    return TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z")).pipe(Effect.andThen(run));
+  },
 );
 
 it.layer(layerProjectDeletionTest)("project deletion during thread commands", (it) => {

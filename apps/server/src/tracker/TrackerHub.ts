@@ -61,8 +61,6 @@ const HUB_TIMEOUT = "8 seconds";
 const START_POLLS = 30;
 const START_POLL = "1 second";
 const DEFAULT_HUB_URL = "http://hwc-work:8765";
-/** The hub names each background thread it starts this way; other threads are never replaced. */
-export const TRACKER_BACKGROUND_THREAD_PREFIX = "tracker-bg-";
 // Records the hub will not change again; the Tracker shows work that can still move.
 const TERMINAL_STATUSES = TRACKER_TERMINAL_STATUSES;
 
@@ -1216,9 +1214,8 @@ export const threadDomainsFromHub = (
 };
 
 /**
- * The background thread of the live record that replaced `threadId` on `host`, or null. Past a
- * run or item bound the hub starts a new background thread and lists every one it retired in
- * the current thread's `earlier`.
+ * The current thread of the live record that replaced `threadId` on `host`, or null. The hub
+ * lists retired foreground and background threads in the corresponding current thread's `earlier`.
  */
 export const backgroundSuccessorFromHub = (
   portfolio: unknown,

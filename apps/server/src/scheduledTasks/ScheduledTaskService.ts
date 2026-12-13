@@ -158,8 +158,8 @@ export class ScheduledTaskWebhookOrigin extends Context.Reference<Effect.Effect<
 ) {}
 
 /**
- * The thread that replaced a bound thread, or null when none did. Tracker starts a new background
- * thread when one grows too long, so a task bound to the old one follows the new one.
+ * The thread that replaced a bound thread, or null when none did. A task follows its binding
+ * through a Tracker foreground renewal or background rollover.
  */
 export class ScheduledTaskThreadSuccessor extends Context.Reference<
   (threadId: ThreadId) => Effect.Effect<ThreadId | null>
@@ -1261,18 +1261,22 @@ export const layer = Layer.effect(
         ) {
           return { task: active, threadId: null, dispatchFailed: false };
         }
-        // Resolve once before checking the queue and the script. A replaced Tracker
-        // thread may have been archived, or its worktree may no longer exist.
         const bound = active.threadId === null ? null : ThreadId.make(active.threadId);
-        const destination = bound === null ? null : ((yield* threadSuccessor(bound)) ?? bound);
+        const resolveDestination =
+          bound === null
+            ? Effect.succeed(null)
+            : threadSuccessor(bound).pipe(Effect.map((successor) => successor ?? bound));
         // A thread that stays busy would otherwise collect one copy of the
         // prompt per interval. A failed read falls through to the normal send.
         const checksQueuedRun =
-          trigger === "scheduled" && active.schedule.type !== "once" && destination !== null;
-        if (checksQueuedRun && destination !== null) {
+          trigger === "scheduled" && active.schedule.type !== "once" && bound !== null;
+        const gateScript = trigger === "scheduled" ? active.gateScript : undefined;
+        const checksBeforeRun = checksQueuedRun || gateScript !== undefined;
+        const checkedDestination = checksBeforeRun ? yield* resolveDestination : null;
+        if (checksQueuedRun && checkedDestination !== null) {
           const occurrence = yield* unfinishedOccurrence(
             active.id,
-            destination,
+            checkedDestination,
             scheduledTaskThreadMode(active) === "fresh_session",
           ).pipe(Effect.orElseSucceed(() => null));
           if (occurrence !== null) {
@@ -1287,9 +1291,8 @@ export const layer = Layer.effect(
             return { task: active, threadId: null, dispatchFailed: false };
           }
         }
-        // Run now and webhook deliveries are explicit requests, so only timed runs check first.
-        if (trigger === "scheduled" && active.gateScript !== undefined) {
-          const gate = yield* checkGate({ ...active, threadId: destination }, active.gateScript);
+        if (gateScript !== undefined) {
+          const gate = yield* checkGate({ ...active, threadId: checkedDestination }, gateScript);
           if (gate !== "passed") {
             yield* rescheduleMissedRun(
               active,
@@ -1301,10 +1304,7 @@ export const layer = Layer.effect(
           }
         }
         // A pause or edit while the checks above awaited wins; the next poll reads the saved task.
-        if (
-          (checksQueuedRun || (trigger === "scheduled" && active.gateScript !== undefined)) &&
-          (yield* findTask(active.id))?.updatedAt !== active.updatedAt
-        ) {
+        if (checksBeforeRun && (yield* findTask(active.id))?.updatedAt !== active.updatedAt) {
           return { task: active, threadId: null, dispatchFailed: false };
         }
         // Reject queued deliveries after pause, same-id recreation or trigger changes.
@@ -1340,6 +1340,9 @@ export const layer = Layer.effect(
 
         yield* notifyChanged;
 
+        // Keep the network lookup outside the gap between loading a task and marking it running.
+        // Queue and gate checks need the destination sooner and revalidate the task after waiting.
+        const destination = checksBeforeRun ? checkedDestination : yield* resolveDestination;
         const fireKey =
           webhook === undefined
             ? directRunFireKey(active.id, startedAt, trigger)
