@@ -1035,7 +1035,10 @@ function DomainTicketList(props: {
   }
 
   const isRunning = props.investigating || props.sweepActive;
-  const investigateDisabled = isRunning || openTriageCount === 0 || !props.canInvestigate;
+  // The hub reviews blockers in a sweep but never counts them as tickets to assign.
+  const hasBlocker = sorted.some((ticket) => ticket.status === "blocked");
+  const investigateDisabled =
+    isRunning || (openTriageCount === 0 && !hasBlocker) || !props.canInvestigate;
 
   const ticketPills: ReadonlyArray<TogglePillOption> = [
     {
@@ -1080,7 +1083,7 @@ function DomainTicketList(props: {
           </Button>
           {openTriageCount === 0 && sorted.length > 0 ? (
             <span className="text-muted-foreground text-xs">
-              <T>All active tickets assigned</T>
+              {hasBlocker ? <T>No tickets to assign</T> : <T>All active tickets assigned</T>}
             </span>
           ) : null}
         </div>
@@ -1895,7 +1898,11 @@ export function DomainPulsePanel(props: {
       polled.refresh();
       if (state === "queued") {
         setQueuedAtFetch(fetchBefore);
-        const message = gt`Started ticket investigation on ${{ domain: props.domainLabel }} (${plural({ count: openCount }, { one: part`${{ count: openCount }} open ticket`, other: part`${{ count: openCount }} open tickets` })}).`;
+        // The hub queues a sweep with nothing open only to review blockers.
+        const message =
+          openCount === 0
+            ? gt`Started blocker review on ${{ domain: props.domainLabel }}. No tickets to assign.`
+            : gt`Started ticket investigation on ${{ domain: props.domainLabel }} (${plural({ count: openCount }, { one: part`${{ count: openCount }} open ticket`, other: part`${{ count: openCount }} open tickets` })}).`;
         setInvestigateNotice({ text: message, queuedAtFetch: fetchBefore, outcomeAt });
         toastManager.add({
           type: "success",

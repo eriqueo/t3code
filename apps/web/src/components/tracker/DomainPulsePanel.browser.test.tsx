@@ -32,6 +32,7 @@ const state = vi.hoisted(() => ({
     openCount: 2,
   },
   investigateFailure: null as Error | null,
+  permitted: true,
 }));
 
 vi.mock("./trackerEricProxy", async (original) => {
@@ -140,7 +141,7 @@ vi.mock("@tanstack/react-router", async (original) => ({
 
 vi.mock("@effect/atom-react", async (original) => ({
   ...(await original<typeof import("@effect/atom-react")>()),
-  useAtomValue: () => true,
+  useAtomValue: () => state.permitted,
 }));
 
 const environmentId = EnvironmentId.make("environment:test");
@@ -3104,3 +3105,60 @@ it.each(investigateReplies)(
     expect(status()?.textContent).toContain("Codex at weekly quota");
   },
 );
+
+it("starts one blocker review from a queue with nothing to assign (infra-523)", async () => {
+  await page.viewport(1360, 900);
+  state.commands = [];
+  state.investigateResult = { state: "queued", reason: null, openCount: 0 };
+  state.permitted = true;
+  onTestFinished(() => {
+    state.permitted = true;
+  });
+  const emptyQueue: TrackerDomainPulse = {
+    ...samplePulse(),
+    tickets: [],
+    ticketCounts: { total: 0, open: 0, owned: 0, claimed: 0, urgent: 0 },
+  };
+  const blockedOnly: TrackerDomainPulse = {
+    ...emptyQueue,
+    tickets: [{ id: "infra-9", title: "Needs a grant", status: "blocked" }],
+    ticketCounts: { total: 1, open: 0, owned: 0, claimed: 0, urgent: 0 },
+  };
+  state.pulse = emptyQueue;
+  // A fresh element per render: React skips re-rendering an identical element.
+  const panel = () => (
+    <DomainPulsePanel
+      environmentId={environmentId}
+      threadId="t-orch"
+      domainId="infra"
+      domainLabel="Infra"
+      domainColour={null}
+      onSendToConversation={undefined}
+    />
+  );
+  await using screen = await render(panel());
+  await screen.getByRole("tab", { name: /^Tickets/ }).click();
+  const button = screen.getByRole("button", { name: "Investigate tickets" });
+  await expect.element(button).toBeDisabled();
+
+  state.permitted = false;
+  state.pulse = blockedOnly;
+  await screen.rerender(panel());
+  await expect.element(button).toBeDisabled();
+
+  state.permitted = true;
+  state.pulse = { ...blockedOnly, sweepActive: true, sweepState: "running" };
+  await screen.rerender(panel());
+  await expect.element(screen.getByRole("button", { name: "Investigating…" })).toBeDisabled();
+
+  state.pulse = blockedOnly;
+  await screen.rerender(panel());
+  await expect.element(button).toBeEnabled();
+  await expect.element(screen.getByText("No tickets to assign", { exact: true })).toBeVisible();
+  await button.click();
+  await expect
+    .element(screen.getByText("Started blocker review on Infra. No tickets to assign."))
+    .toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Investigating…" })).toBeDisabled();
+  expect(state.commands).toEqual([{ environmentId, input: { domain: "infra" } }]);
+});
