@@ -14,6 +14,7 @@ import {
   type PullRequestState,
   type PullRequestWatchUntil,
   type OrchestrationV2ThreadShell,
+  type RepositoryIdentity,
   type SourceControlFailureReason,
   SourceControlProviderError,
   type ThreadId,
@@ -33,6 +34,7 @@ import * as Schema from "effect/Schema";
 import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
+import * as RepositoryIdentityResolver from "../../../project/RepositoryIdentityResolver.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import { resolveTarget, type ResolvedTarget } from "../../../pullRequest/pullRequestTarget.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
@@ -285,6 +287,10 @@ function projectForPullRequest(
   return projects.find(matches);
 }
 
+/** Where a checkout's pull requests open: its primary repository, never the fork in `origin`. */
+const baseRepository = ({ origin: _origin, ...identity }: RepositoryIdentity) =>
+  ownPullRequestRepositories(identity);
+
 const isPushHooksUnapproved = Schema.is(GitManager.GitPushHooksUnapprovedError);
 const isPullRequestProviderError = Schema.is(PullRequestProviderError);
 const isSourceControlProviderError = Schema.is(SourceControlProviderError);
@@ -437,6 +443,7 @@ const make = Effect.gen(function* () {
   const pullRequests = yield* PullRequestService.PullRequestService;
   const git = yield* GitManager.GitManager;
   const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+  const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
 
@@ -486,19 +493,14 @@ const make = Effect.gen(function* () {
       .addressedProject(thread.projectId)
       .pipe(Effect.mapError((cause) => new Failure({ cause })));
 
-  // A multi-repository project's folder is usually not a repository itself, so the PR opens from
-  // the one repository the thread works in there.
-  const pullRequestCwd = Effect.fn("PullRequestsToolkit.pullRequestCwd")(function* (
-    thread: OrchestrationV2ThreadShell,
-    project: OrchestrationProjectShell,
-  ) {
-    const own = thread.worktreePath ?? project.workspaceRoot;
-    if (project.repositoryIdentity != null) return own;
-    // A repository with no remote also has no identity; its PR must not go to a nested one.
-    const ownIsRepository = yield* fileSystem
-      .exists(path.join(own, ".git"))
-      .pipe(Effect.orElseSucceed(() => false));
-    if (ownIsRepository) return own;
+  // A repository with no remote also has no identity, so the folder is looked at as well.
+  const isOwnRepository = (own: string, project: OrchestrationProjectShell) =>
+    project.repositoryIdentity != null
+      ? Effect.succeed(true)
+      : fileSystem.exists(path.join(own, ".git")).pipe(Effect.orElseSucceed(() => false));
+
+  /** The repositories the thread works in besides its own folder. */
+  const repositoryFolders = Effect.fnUntraced(function* (thread: OrchestrationV2ThreadShell) {
     const { folders } = yield* workspaceFolders
       .forThread({ projectId: thread.projectId, worktreePath: thread.worktreePath })
       .pipe(
@@ -511,14 +513,86 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-    const repositories = folders.filter((folder) => folder.isGitRepository);
+    return folders.filter((folder) => folder.isGitRepository);
+  });
+
+  // A multi-repository project's folder is usually not a repository itself, so the PR opens from
+  // the one repository the thread works in there.
+  const pullRequestCwd = Effect.fn("PullRequestsToolkit.pullRequestCwd")(function* (
+    thread: OrchestrationV2ThreadShell,
+    project: OrchestrationProjectShell,
+  ) {
+    const own = thread.worktreePath ?? project.workspaceRoot;
+    // A PR for a repository without a remote must not go to a nested one.
+    if (yield* isOwnRepository(own, project)) return own;
+    const repositories = yield* repositoryFolders(thread);
     if (repositories.length <= 1) return repositories[0]?.path ?? own;
     return yield* new PullRequestForgeError({
       local: "several-repositories",
       detail: `This project's folder is not a repository and holds several (${repositories
         .map((folder) => folder.name)
-        .join(", ")}), so pull_request_create cannot tell which one to open a PR from.`,
+        .join(
+          ", ",
+        )}), so pull_request_create cannot tell which one to open a PR from. Pass repository as owner/repo to choose one.`,
     });
+  });
+
+  /** The thread's checkouts of a repository named as owner/repo, by what their remotes say now. */
+  const checkoutsOf = Effect.fn("PullRequestsToolkit.checkoutsOf")(function* (
+    thread: OrchestrationV2ThreadShell,
+    project: OrchestrationProjectShell,
+    repository: string,
+    repositoriesOf: (identity: RepositoryIdentity) => ReturnType<typeof ownPullRequestRepositories>,
+  ) {
+    const own = thread.worktreePath ?? project.workspaceRoot;
+    const paths = new Set([
+      ...((yield* isOwnRepository(own, project)) ? [own] : []),
+      ...(yield* repositoryFolders(thread)).map((folder) => folder.path),
+    ]);
+    const matches = yield* Effect.forEach(
+      paths,
+      (cwd) =>
+        repositoryIdentities.resolve(cwd, { refresh: true }).pipe(
+          Effect.map((identity) => {
+            if (identity === null) return [];
+            const wanted = pullRequestSyncKey(
+              { projectId: project.id, repository, number: 1 },
+              identity,
+            );
+            const found = repositoriesOf(identity).find(
+              ({ key }) => key.host === wanted?.host && key.repository === wanted.repository,
+            );
+            return found === undefined ? [] : [{ cwd, ...found.key, identity }];
+          }),
+        ),
+      { concurrency: 4 },
+    );
+    return matches.flat();
+  });
+
+  /** The one checkout a PR for the repository named is pushed from. */
+  const selectedRepository = Effect.fnUntraced(function* (
+    thread: OrchestrationV2ThreadShell,
+    project: OrchestrationProjectShell,
+    repository: string,
+  ) {
+    const matches = yield* checkoutsOf(thread, project, repository, baseRepository);
+    const [match, ...others] = matches;
+    if (match === undefined) {
+      return yield* new PullRequestForgeError({
+        local: "repository-unmatched",
+        detail: `No repository this thread works in opens its PRs in ${repository}. Name the repository the PR opens in (for a fork, the upstream one). Nothing was pushed.`,
+      });
+    }
+    if (others.length > 0) {
+      return yield* new PullRequestForgeError({
+        local: "several-repositories",
+        detail: `Several checkouts open their PRs in ${repository} (${matches
+          .map((found) => found.cwd)
+          .join(", ")}), so pull_request_create cannot tell which to push. Nothing was pushed.`,
+      });
+    }
+    return match;
   });
 
   const dispatchFailure =
@@ -733,7 +807,10 @@ const make = Effect.gen(function* () {
   });
 
   /** The thread's checkout, its project, and the PR the input names (default: the branch's). */
-  const locate = Effect.fn("PullRequestsToolkit.locate")(function* (input: ThreadPullRequestInput) {
+  const locate = Effect.fn("PullRequestsToolkit.locate")(function* (
+    input: ThreadPullRequestInput,
+    options: { readonly searchCheckouts?: boolean } = {},
+  ) {
     const thread = yield* requireThread(PullRequestForgeError, undefined);
     const project = yield* projectOf(thread, PullRequestForgeError);
     if (project === undefined) {
@@ -761,7 +838,24 @@ const make = Effect.gen(function* () {
           ? null
           : { number: branchPullRequest.number, repository: branchPullRequest.repository };
     if (named === null) return yield* new PullRequestBranchHasNoneError();
-    const target = yield* resolveTarget(named, project);
+    // A project folder with no remote cannot place a repository; a checkout of it can.
+    const checkouts =
+      options.searchCheckouts === true &&
+      project.repositoryIdentity == null &&
+      named.repository !== undefined
+        ? yield* checkoutsOf(thread, project, named.repository, ownPullRequestRepositories)
+        : [];
+    const [checkout] = checkouts;
+    if (checkouts.some((other) => other.host !== checkout?.host)) {
+      return yield* new PullRequestForgeError({
+        local: "several-repositories",
+        detail: `Checkouts on several hosts are named ${named.repository}, so which PR is meant is unclear.`,
+      });
+    }
+    const target = yield* resolveTarget(
+      named,
+      checkout === undefined ? project : { ...project, repositoryIdentity: checkout.identity },
+    );
     const ref: PullRequestRef = {
       projectId: project.id,
       host: target.host,
@@ -773,7 +867,8 @@ const make = Effect.gen(function* () {
       const summary = yield* pullRequests.summary(ref).pipe(Effect.mapError(forgeFailure));
       if (summary.headBranch !== thread.branch) return yield* new PullRequestBranchHasNoneError();
     }
-    return { thread, project, target, ref };
+    const cwd = checkout?.cwd ?? thread.worktreePath ?? project.workspaceRoot;
+    return { thread, project, target, ref, cwd };
   });
 
   const identityOf = (target: ResolvedTarget) => ({
@@ -1208,7 +1303,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const cursor =
           input.cursor === undefined ? undefined : yield* readCursors.decode(input.cursor);
-        const { thread, project, target, ref } = yield* locate(input);
+        const { target, ref, cwd } = yield* locate(input, { searchCheckouts: true });
         // A cursor continues the one section it came from, with that read's options.
         const sections: ReadonlyArray<PullRequestReadSection> =
           cursor === undefined
@@ -1225,13 +1320,7 @@ const make = Effect.gen(function* () {
             : input.includeResolved === true;
         return {
           ...identityOf(target),
-          ...(yield* readSections(
-            ref,
-            thread.worktreePath ?? project.workspaceRoot,
-            sections,
-            includeResolved,
-            cursor,
-          )),
+          ...(yield* readSections(ref, cwd, sections, includeResolved, cursor)),
         };
       }),
     ),
@@ -1290,7 +1379,11 @@ const make = Effect.gen(function* () {
         if (project === undefined) {
           return yield* new PullRequestProjectNotFoundError({ repository: "" });
         }
-        const cwd = yield* pullRequestCwd(thread, project);
+        const selected =
+          input.repository === undefined
+            ? undefined
+            : yield* selectedRepository(thread, project, input.repository);
+        const cwd = selected?.cwd ?? (yield* pullRequestCwd(thread, project));
         const create = (
           pushHooks?: Parameters<
             GitManager.GitManager["Service"]["createPullRequest"]
@@ -1299,6 +1392,7 @@ const make = Effect.gen(function* () {
           git
             .createPullRequest({
               cwd,
+              ...(selected === undefined ? {} : { repository: selected }),
               headBranch: input.head,
               projectId: project.id,
               title: input.title,

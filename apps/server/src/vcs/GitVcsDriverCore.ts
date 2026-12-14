@@ -5478,6 +5478,35 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     const hasNoLocalDelta = details.aheadCount === 0 && details.behindCount === 0;
     const destination = yield* resolvePushDestination(cwd, branch, details.hasUpstream);
+    if (options?.pushRepositoryKey !== undefined) {
+      const pushUrls =
+        destination === null
+          ? ""
+          : yield* runGitStdout("GitVcsDriver.pushCurrentBranch.pushUrls", cwd, [
+              "remote",
+              "get-url",
+              "--push",
+              "--all",
+              "--",
+              destination.remoteName,
+            ]);
+      const url = pushUrls.endsWith("\n") ? pushUrls.slice(0, -1) : "";
+      if (
+        !url ||
+        url.includes("\n") ||
+        sourceControlDefinitions.repositoryKeyFromRemote(url) !== options.pushRepositoryKey
+      ) {
+        return yield* new GitCommandError({
+          ...gitCommandContext({
+            operation: "GitVcsDriver.pushCurrentBranch",
+            cwd,
+            args: ["push"],
+          }),
+          detail:
+            "The push remote must have one URL for the selected repository or its fork. Nothing was pushed.",
+        });
+      }
+    }
     if (hasNoLocalDelta && details.hasUpstream) {
       if (!destination?.pushRemote) {
         // A local upstream and a separate push URL both leave the publish destination unchecked.

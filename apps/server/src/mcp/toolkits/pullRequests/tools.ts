@@ -155,6 +155,7 @@ export const PullRequestLocalFailure = Schema.Union([
   Schema.Literals([
     "project-unreadable",
     "several-repositories",
+    "repository-unmatched",
     "unknown-host",
     "push-hooks-declined",
     "push-hooks-unconfirmed",
@@ -171,6 +172,7 @@ export type PullRequestLocalFailure = typeof PullRequestLocalFailure.Type;
 const LOCAL_FAILURE_CODES = {
   "project-unreadable": "PullRequestProjectUnreadable",
   "several-repositories": "PullRequestSeveralRepositories",
+  "repository-unmatched": "PullRequestRepositoryUnmatched",
   "unknown-host": "PullRequestUnknownHost",
   "push-hooks-declined": "PullRequestPushHooksDeclined",
   "push-hooks-unconfirmed": "PullRequestPushHooksUnconfirmed",
@@ -771,18 +773,19 @@ const UpdateNames = Schema.Array(TrimmedNonEmptyString).check(
 );
 
 const CreatePullRequestTool = Tool.make("pull_request_create", {
-  description:
-    "Push this thread's branch, or `head` when you work in another worktree, then open its PR and link it, or return its open PR.",
+  description: "Push this branch or `head`. Open or reuse its PR and link it.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
+    repository: Schema.optional(TrimmedNonEmptyString).annotate({
+      description: "Base owner/repo (upstream for forks).",
+    }),
     head: Schema.optional(TrimmedNonEmptyString),
     title: TrimmedNonEmptyString,
     body: Schema.String,
     base: Schema.optional(TrimmedNonEmptyString),
     draft: Schema.optional(Schema.Boolean),
     private: Schema.optional(Schema.Boolean).annotate({
-      description:
-        "Visible to writers only; the branch never reaches origin. Fails on a host without private PRs.",
+      description: "Writers only. Pushes to a private companion where supported.",
     }),
     labels: Schema.optional(UpdateNames),
   }),

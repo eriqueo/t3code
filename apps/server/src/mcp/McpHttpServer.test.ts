@@ -31,6 +31,7 @@ import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -1486,6 +1487,7 @@ it.effect(
               }),
               Layer.mock(GitManager.GitManager)({}),
               Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
+              Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
               Layer.mock(Orchestrator.OrchestratorV2)({}),
               Layer.mock(ProjectionStore.ProjectionStoreV2)({
                 getThreadShell: (threadId) =>
@@ -1527,13 +1529,25 @@ it.effect(
               ),
             });
             const body = (yield* listed.json) as {
-              readonly result: { readonly tools: ReadonlyArray<{ readonly name: string }> };
+              readonly result: {
+                readonly tools: ReadonlyArray<{
+                  readonly name: string;
+                  readonly inputSchema: {
+                    readonly properties?: Readonly<Record<string, unknown>>;
+                    readonly required?: ReadonlyArray<string>;
+                  };
+                }>;
+              };
             };
-            return body.result.tools.map((tool) => tool.name);
+            return body.result.tools;
           });
 
-        const parentTools = yield* listedTools("parentToken");
-        const childTools = yield* listedTools("childToken");
+        const listedParent = yield* listedTools("parentToken");
+        const create = listedParent.find(({ name }) => name === "pull_request_create");
+        expect(create?.inputSchema.properties?.repository).toMatchObject({ type: "string" });
+        expect(create?.inputSchema.required).not.toContain("repository");
+        const parentTools = listedParent.map(({ name }) => name);
+        const childTools = (yield* listedTools("childToken")).map(({ name }) => name);
         expect(parentTools).toEqual(
           expect.arrayContaining([
             "link_pull_request",
@@ -1553,7 +1567,7 @@ it.effect(
             "ci_rerun",
           ]),
         );
-        const noForgeTools = yield* listedTools("noForgeToken");
+        const noForgeTools = (yield* listedTools("noForgeToken")).map(({ name }) => name);
         expect(noForgeTools).toEqual(
           expect.arrayContaining(["link_pull_request", "watch_pull_request"]),
         );
@@ -1603,6 +1617,7 @@ it.effect("admits an MCP request while the thread's forge lookup has not answere
             }),
             Layer.mock(GitManager.GitManager)({}),
             Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
+            Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
             Layer.mock(Orchestrator.OrchestratorV2)({}),
             Layer.mock(ProjectionStore.ProjectionStoreV2)({
               getThreadShell: () =>

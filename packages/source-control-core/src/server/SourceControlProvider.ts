@@ -28,6 +28,8 @@ export interface SourceControlProviderContext {
   readonly remoteName: string;
   readonly remoteUrl: string;
   readonly requestedHost?: string;
+  /** An explicitly selected repository on requestedHost, independent of checkout defaults. */
+  readonly requestedRepository?: string;
 }
 
 export interface SourceControlRefSelector {

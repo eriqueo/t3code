@@ -633,6 +633,14 @@ export const make = Effect.gen(function* () {
       const envRepository = environment.GH_REPO?.trim();
       const hostHint = input.host ?? contextHost(input.context);
       const defaultHost = (hostHint ?? environment.GH_HOST ?? "github.com").toLowerCase();
+      if (input.context?.requestedRepository !== undefined) {
+        const locator = parseGitHubRepositorySelector(
+          input.context.requestedRepository,
+          input.context.requestedHost ?? defaultHost,
+        );
+        if (locator !== null) return locator;
+        return yield* failure("The selected repository is not a GitHub repository.");
+      }
       if (envRepository) {
         const locator = parseGitHubRepositorySelector(envRepository, defaultHost);
         if (locator !== null) return locator;
@@ -705,7 +713,7 @@ export const make = Effect.gen(function* () {
   }) {
     const base = yield* resolveRepository(input);
     const locator =
-      input.repository === undefined
+      input.repository === undefined || input.context?.requestedRepository !== undefined
         ? base
         : parseGitHubRepositorySelector(input.repository, base.host);
     if (locator === null) return yield* failure(`${input.repository} is not a GitHub repository.`);

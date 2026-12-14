@@ -38,6 +38,7 @@ import {
   v2PullRequestThread,
 } from "../../../orchestration-v2/testkit/pullRequestFixtures.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
+import * as RepositoryIdentityResolver from "../../../project/RepositoryIdentityResolver.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
@@ -162,6 +163,8 @@ interface HarnessOptions {
   readonly pullRequests?: Partial<PullRequestService.PullRequestService["Service"]>;
   readonly git?: Partial<GitManager.GitManager["Service"]>;
   readonly managedPolicy?: Parameters<typeof ServerSettings.layerTest>[1];
+  /** What each checkout's remotes resolve to, by its path. */
+  readonly checkouts?: Readonly<Record<string, OrchestrationProjectShell["repositoryIdentity"]>>;
 }
 
 const NO_GUIDE: PullRequestReviewGuideResult = { guide: null, run: null, currentHeadSha: "head-1" };
@@ -234,6 +237,9 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
           })),
           extraRoots: [],
         }),
+    }),
+    Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+      resolve: (cwd) => Effect.succeed(options.checkouts?.[cwd] ?? null),
     }),
     Layer.succeed(SecureRandom.SecureRandom, testCrypto),
     NodeServices.layer,
@@ -1162,6 +1168,129 @@ describe("source control tools", () => {
       expect(error.message).toContain("(site, api)");
     }),
   );
+
+  describe("a project folder holding several repositories, each a fork", () => {
+    // As `git remote` reads a fork checkout: `upstream` takes the pull requests, `origin` is pushed.
+    const forkCheckout = (name: string): OrchestrationProjectShell["repositoryIdentity"] => ({
+      canonicalKey: `github.com/contractorcto/${name}`,
+      locator: {
+        source: "git-remote",
+        remoteName: "upstream",
+        remoteUrl: `https://github.com/ContractorCTO/${name}.git`,
+      },
+      provider: SourceControlProviderKind.make("github"),
+      displayName: `ContractorCTO/${name}`,
+      owner: "ContractorCTO",
+      name,
+      origin: {
+        canonicalKey: `github.com/eriqueo/${name}`,
+        remoteUrl: `https://github.com/eriqueo/${name}.git`,
+      },
+    });
+    const several = (folders: ReadonlyArray<string>) => ({
+      ...makeProject(null),
+      trackedFolders: folders.map((name) => ({
+        path: `/workspace/project/${name}`,
+        name,
+        discovered: true,
+      })),
+    });
+    const checkouts = {
+      "/workspace/project/datax": forkCheckout("datax"),
+      "/workspace/project/dx-mcp": forkCheckout("dx-mcp"),
+    };
+
+    it.effect("opens a fork-to-upstream PR from the repository named", () =>
+      Effect.gen(function* () {
+        const opened: Array<Parameters<GitManager.GitManager["Service"]["createPullRequest"]>[0]> =
+          [];
+        const harness = yield* makeHarness({
+          project: several(["datax", "dx-mcp"]),
+          checkouts,
+          git: {
+            createPullRequest: (input) =>
+              Effect.sync(() => opened.push(input)).pipe(
+                Effect.as({
+                  status: "created" as const,
+                  url: "https://github.com/ContractorCTO/datax/pull/7",
+                  number: 7,
+                  baseBranch: "main",
+                  headBranch: "fix",
+                  title: input.title,
+                }),
+              ),
+          },
+        });
+        const result = yield* harness.call("pull_request_create", {
+          repository: "ContractorCTO/DataX",
+          head: "fix",
+          title: "Fix",
+          body: "Fixes.",
+        });
+        expect(result).toMatchObject({ repository: "contractorcto/datax", number: 7 });
+        expect(opened).toMatchObject([
+          {
+            cwd: "/workspace/project/datax",
+            headBranch: "fix",
+            repository: { host: "github.com", repository: "contractorcto/datax" },
+          },
+        ]);
+        expect(yield* Ref.get(harness.commands)).toMatchObject([
+          { type: "thread.pull-request.link", repository: "contractorcto/datax", number: 7 },
+        ]);
+      }),
+    );
+
+    it.effect.each([
+      { case: "no checkout", repository: "ContractorCTO/other", folders: ["datax", "dx-mcp"] },
+      // The PR would open upstream, not in the fork named.
+      { case: "only a fork", repository: "eriqueo/datax", folders: ["datax", "dx-mcp"] },
+      { case: "two checkouts", repository: "ContractorCTO/datax", folders: ["datax", "copy"] },
+    ])("writes nothing when the repository named has $case", ({ repository, folders }) =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          project: several(folders),
+          checkouts: { ...checkouts, "/workspace/project/copy": forkCheckout("datax") },
+          git: { createPullRequest: () => Effect.die("must not push") },
+        });
+        const error = yield* harness
+          .call("pull_request_create", { repository, title: "Fix", body: "Fixes." })
+          .pipe(Effect.flip);
+        expect(error).toMatchObject({ _tag: "PullRequestForgeError" });
+        expect(error.message).toContain(repository);
+        expect(yield* Ref.get(harness.commands)).toEqual([]);
+      }),
+    );
+
+    it.effect.each([{ repository: "ContractorCTO/datax" }, { repository: "eriqueo/datax" }])(
+      "reads a PR in $repository by number from that checkout",
+      ({ repository }) =>
+        Effect.gen(function* () {
+          const asked: Array<{ readonly cwd: string; readonly reference: PullRequestRef }> = [];
+          const harness = yield* makeHarness({
+            project: several(["datax", "dx-mcp"]),
+            checkouts,
+            pullRequests: { activity: () => Effect.succeed(activity) },
+            git: {
+              pullRequestDetail: (input) =>
+                Effect.sync(() => asked.push(input)).pipe(Effect.as(detail)),
+            },
+          });
+          const result = yield* harness.call("pull_request_read", { repository, number: 7 });
+          expect(result).toMatchObject({
+            host: "github.com",
+            repository: repository.toLowerCase(),
+            url: `https://github.com/${repository.toLowerCase()}/pull/7`,
+          });
+          expect(asked).toMatchObject([
+            {
+              cwd: "/workspace/project/datax",
+              reference: { projectId: PROJECT_ID, host: "github.com", number: 7 },
+            },
+          ]);
+        }),
+    );
+  });
 
   describe("pull_request_create and the repository's push hooks", () => {
     const opened = (title: string) => ({

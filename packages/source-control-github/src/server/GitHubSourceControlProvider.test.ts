@@ -1075,3 +1075,62 @@ it.effect.each([{ host: "github.com", resolved: "", envRepository: "", expected:
     );
   },
 );
+
+it.effect.each([{ envRepository: "" }, { envRepository: "other.example.test/other/web" }])(
+  "keeps explicit PR creation and lookup on the selected repository with GH_REPO=$envRepository",
+  ({ envRepository }) => {
+    const calls: Array<{ path: string; host: string; method: string }> = [];
+    const host = "github.com";
+    const { layer } = harness({
+      remotes: remotesOutput(
+        ["origin", "git@github.com:acme/web.git"],
+        ["github", "git@github.com:other/web.git"],
+      ),
+      api: {
+        rest: (input) =>
+          Effect.sync(() => {
+            calls.push({
+              path: input.path.replace(/\?.*$/u, ""),
+              host: input.host,
+              method: input.method ?? "GET",
+            });
+            return restResponse(input.method === "POST" ? {} : []);
+          }),
+      },
+    });
+    return Effect.gen(function* () {
+      const provider = yield* GitHubSourceControlProvider.make;
+      const fs = yield* FileSystem.FileSystem;
+      const bodyFile = yield* fs.makeTempFileScoped();
+      const input = {
+        cwd: "/repo",
+        context: {
+          provider: {
+            kind: SourceControlProviderKind.make("github"),
+            name: "GitHub",
+            baseUrl: "https://github.com",
+          },
+          remoteName: "origin",
+          remoteUrl: "git@github.com:acme/web.git",
+          requestedHost: host,
+          requestedRepository: "acme/web",
+        },
+        headSelector: "acme:fix",
+      };
+      yield* provider.listChangeRequests({ ...input, repository: "acme/web", state: "open" });
+      yield* provider.createChangeRequest({
+        ...input,
+        baseRefName: "main",
+        title: "Fix",
+        bodyFile,
+      });
+      assert.deepStrictEqual(calls, [
+        { path: "repos/acme/web/pulls", host, method: "GET" },
+        { path: "repos/acme/web/pulls", host, method: "POST" },
+      ]);
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provideService(HostProcess.Environment, { GH_REPO: envRepository }),
+    );
+  },
+);
