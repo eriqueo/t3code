@@ -1590,14 +1590,21 @@ it("counts live tickets from the hub's full tally and says when triage is queued
         owner: "fix-1",
         activity: "working",
       },
+      {
+        id: "infra-2",
+        status: "owned",
+        title: "Assigned ticket with no activity observation",
+        owner: "fix-2",
+        activity: "unknown",
+      },
     ],
     ticketsTruncated: true,
     ticketCounts: {
       open: 60,
-      owned: 3,
+      owned: 6,
       claimed: 0,
-      total: 63,
-      activity: { working: 2, triaging: 60, queued: 1 },
+      total: 66,
+      activity: { working: 2, triaging: 60, queued: 1, unknown: 3 },
     },
   };
   await using screen = await render(
@@ -1611,16 +1618,23 @@ it("counts live tickets from the hub's full tally and says when triage is queued
     />,
   );
   const ticketsTab = screen.getByRole("tab", { name: /^Tickets/ });
-  expect(ticketsTab.element().textContent).toBe("Tickets6362 live");
+  expect(ticketsTab.element().textContent).toBe("Tickets6662 live");
   await ticketsTab.click();
   const ribbon = screen.container.querySelector<HTMLElement>("[data-ticket-activity-ribbon]")!;
   expect(ribbon.textContent).toContain("Orchestrator triage: queued, starting soon");
   expect(ribbon.querySelector('[data-ticket-activity-count="triaging"]')?.textContent ?? null).toBe(
     "60 Triage running",
   );
+  expect(ribbon.querySelector('[data-ticket-activity-count="unknown"]')?.textContent).toBe(
+    "3 Assigned · activity unknown",
+  );
+  expect(
+    screen.container.querySelector('[data-ticket-id="infra-2"] [data-ticket-activity="unknown"]')
+      ?.textContent,
+  ).toBe("Assigned · activity unknown");
 });
 
-it("shows who is on each ticket now, with a live count on the Tickets tab", async () => {
+it.each([false, true])("uses older-hub activity fallback (truncated: %s)", async (truncated) => {
   state.pulse = {
     ...samplePulse(),
     sweepActive: false,
@@ -1636,10 +1650,13 @@ it("shows who is on each ticket now, with a live count on the Tickets tab", asyn
       { id: "infra-2", status: "owned", title: "Parked owner", owner: "fix-2", activity: "queued" },
       { id: "infra-3", status: "claimed", title: "Cache fix", activity: "verifying" },
       { id: "infra-4", status: "open", title: "Nobody yet", activity: "unassigned" },
-      // An older hub sends no activity: open tickets fall back on the sweep state.
       { id: "infra-5", status: "open", title: "Old hub ticket" },
+      { id: "infra-6", status: "owned", title: "Old hub assignment", owner: "fix-6" },
     ],
-    ticketCounts: { open: 2, owned: 2, claimed: 1, total: 5 },
+    ticketsTruncated: truncated,
+    ticketCounts: truncated
+      ? { open: 12, owned: 3, claimed: 1, total: 16 }
+      : { open: 2, owned: 3, claimed: 1, total: 6 },
   };
   await using screen = await render(
     <DomainPulsePanel
@@ -1652,24 +1669,32 @@ it("shows who is on each ticket now, with a live count on the Tickets tab", asyn
     />,
   );
   const ticketsTab = screen.getByRole("tab", { name: /^Tickets/ });
-  expect(ticketsTab.element().textContent).toBe("Tickets51 live2 need owner");
+  expect(ticketsTab.element().textContent).toBe(
+    truncated ? "Tickets16" : "Tickets61 live2 need owner",
+  );
   await ticketsTab.click();
 
   const ribbon = screen.container.querySelector<HTMLElement>("[data-ticket-activity-ribbon]")!;
   expect(ribbon.textContent).toContain("Orchestrator triage: not running");
   const tally = (id: string) =>
     ribbon.querySelector(`[data-ticket-activity-count="${id}"]`)?.textContent ?? null;
-  expect(tally("working")).toBe("1 Being worked now");
-  expect(tally("queued")).toBe("1 Assigned · not running now");
-  expect(tally("verifying")).toBe("1 Fix ready · verifying");
-  expect(tally("unassigned")).toBe("2 Unassigned · nobody on it");
+  if (truncated) {
+    expect(ribbon.querySelector("[data-ticket-activity-count]")).toBeNull();
+  } else {
+    expect(tally("working")).toBe("1 Being worked now");
+    expect(tally("queued")).toBe("1 Assigned · not running now");
+    expect(tally("verifying")).toBe("1 Fix ready · verifying");
+    expect(tally("unassigned")).toBe("2 Unassigned · nobody on it");
+    expect(tally("unknown")).toBe("1 Assigned · activity unknown");
+  }
   await expect.element(screen.getByText("Owner says: Reproducing the race")).toBeVisible();
   const badge = (id: string) =>
-    screen.container
-      .querySelector(`[data-ticket-id="${id}"] [data-ticket-activity]`)
-      ?.getAttribute("data-ticket-activity");
-  expect(badge("infra-1")).toBe("working");
-  expect(badge("infra-5")).toBe("unassigned");
+    screen.container.querySelector(`[data-ticket-id="${id}"] [data-ticket-activity]`);
+  expect(badge("infra-1")?.getAttribute("data-ticket-activity")).toBe("working");
+  expect(badge("infra-2")?.textContent).toBe("Assigned · not running now");
+  expect(badge("infra-5")?.getAttribute("data-ticket-activity")).toBe("unassigned");
+  expect(badge("infra-6")?.getAttribute("data-ticket-activity")).toBe("unknown");
+  expect(badge("infra-6")?.textContent).toBe("Assigned · activity unknown");
 
   // Status words are plain English with a tooltip; no raw Tracker status reaches the screen.
   const status = (id: string) =>
@@ -1677,6 +1702,7 @@ it("shows who is on each ticket now, with a live count on the Tickets tab", asyn
   expect(status("infra-3")?.textContent).toBe("Fix ready · verifying");
   expect(status("infra-3")?.title).toMatch(/independent check/);
   expect(status("infra-2")?.textContent).toBe("In progress");
+  expect(status("infra-6")?.title).toBe("A project is assigned to this ticket.");
   expect(status("infra-4")?.textContent).toBe("Needs triage");
   const list = screen.container.querySelector<HTMLElement>("[data-domain-tickets]")!;
   expect(list.innerText).not.toMatch(/\b(claimed|owned|Claimed|Owned)\b/);

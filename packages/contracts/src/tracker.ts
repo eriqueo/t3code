@@ -518,6 +518,16 @@ export const TrackerDomainPulseWait = Schema.Struct({
 });
 export type TrackerDomainPulseWait = typeof TrackerDomainPulseWait.Type;
 
+export const TrackerTicketActivity = Schema.Literals([
+  "working",
+  "queued",
+  "verifying",
+  "triaging",
+  "unassigned",
+  "unknown",
+]);
+export type TrackerTicketActivity = typeof TrackerTicketActivity.Type;
+
 export const TrackerDomainPulseTicket = Schema.Struct({
   id: Schema.String,
   status: Schema.String,
@@ -534,18 +544,15 @@ export const TrackerDomainPulseTicket = Schema.Struct({
   attempts: Schema.optionalKey(Schema.Number),
   updatedAt: Schema.optionalKey(Schema.String),
   /**
-   * Who is on the ticket right now: `working` (owner conversation running), `queued`
-   * (owned, owner idle), `verifying` (claimed, orchestrator to verify), `triaging`
-   * (unowned during an orchestrator sweep) or `unassigned`. Absent on older hubs.
+   * Owner activity may be `working`, `queued` (observed idle), or `unknown` (assigned
+   * without an activity observation). Other states are `verifying` (claimed), `triaging`
+   * (unowned during a sweep), and `unassigned`. Absent on older hubs.
    */
-  activity: Schema.optionalKey(
-    Schema.Literals(["working", "queued", "verifying", "triaging", "unassigned"]),
-  ),
+  activity: Schema.optionalKey(TrackerTicketActivity),
   /** The owner project's one-line status, when it has one. */
   ownerSummary: Schema.optionalKey(Schema.String),
 });
 export type TrackerDomainPulseTicket = typeof TrackerDomainPulseTicket.Type;
-export type TrackerTicketActivity = NonNullable<TrackerDomainPulseTicket["activity"]>;
 
 /** One project's entry on a release train (`GET /api/v1/trains/{repo}`), this domain only. */
 export const TrackerHoldTrainItem = Schema.Struct({
@@ -668,7 +675,7 @@ export const TrackerDomainPulseTicketCounts = Schema.Struct({
   stalled: Schema.optionalKey(Schema.Number),
   urgent: Schema.optionalKey(Schema.Number),
   total: Schema.optionalKey(Schema.Number),
-  /** Tickets by who is on them now, across every ticket (not only the listed ones). */
+  /** Activity totals for every active ticket, keyed by activity. */
   activity: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
 });
 export type TrackerDomainPulseTicketCounts = typeof TrackerDomainPulseTicketCounts.Type;

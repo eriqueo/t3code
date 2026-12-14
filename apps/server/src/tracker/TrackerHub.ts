@@ -28,7 +28,7 @@ import {
   type TrackerPermissionGrantStatus,
   type TrackerPermissionGrantSummary,
   type TrackerDomainHolds,
-  type TrackerTicketActivity,
+  TrackerTicketActivity,
   type TrackerUnlinkThreadInput,
   type TrackerPortfolio,
   TRACKER_TERMINAL_STATUSES,
@@ -745,7 +745,7 @@ const permissionGrantsFromHub = (
   return out;
 };
 
-const TICKET_ACTIVITIES = new Set(["working", "queued", "verifying", "triaging", "unassigned"]);
+const isTicketActivity = Schema.is(TrackerTicketActivity);
 
 /** Copies each named field that is a non-empty string. */
 const optionalTexts = <K extends string>(
@@ -984,12 +984,9 @@ export const domainPulseFromHub = (
           const revision = textOrNull(entry.revision);
           const updatedAt = textOrNull(entry.updatedAt);
           const ownerSummary = textOrNull(entry.ownerSummary);
-          const activity =
-            typeof entry.activity === "string" && TICKET_ACTIVITIES.has(entry.activity)
-              ? (entry.activity as TrackerTicketActivity)
-              : null;
+          const activity = entry.activity;
           return {
-            ...(activity === null ? {} : { activity }),
+            ...(isTicketActivity(activity) ? { activity } : {}),
             ...(ownerSummary === null ? {} : { ownerSummary }),
             id: text(entry.id),
             status: text(entry.status) || "open",
@@ -1052,7 +1049,7 @@ export const domainPulseFromHub = (
               ? {
                   activity: Object.fromEntries(
                     Object.entries(ticketCountsRaw.activity as Record<string, unknown>)
-                      .filter((entry) => TICKET_ACTIVITIES.has(entry[0]))
+                      .filter(([key]) => isTicketActivity(key))
                       .map(([key, value]) => [key, count(value)]),
                   ),
                 }

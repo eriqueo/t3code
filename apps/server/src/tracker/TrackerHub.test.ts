@@ -1,8 +1,10 @@
 import { assert, it } from "@effect/vitest";
+import { TrackerDomainPulse } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -12,6 +14,7 @@ import * as TrackerHub from "./TrackerHub.ts";
 
 const HUB = "http://hub.test";
 const context = { host: "hwc-laptop", hubUrl: HUB, fetchedAt: "2026-11-16T00:00:00.000Z" };
+const encodePulse = Schema.encodeSync(TrackerDomainPulse);
 
 const project = (thread: unknown) => ({
   project: "t3-tracker",
@@ -1995,15 +1998,17 @@ describe("TrackerHub", () => {
             ownerSummary: "On it",
           },
           { id: "datax-2", status: "open", title: "B", activity: "bogus" },
+          { id: "datax-3", status: "owned", title: "C", owner: "fix-c", activity: "unknown" },
+          { id: "datax-4", status: "owned", title: "D", owner: "fix-d", activity: "queued" },
         ],
         sweepActive: true,
         sweepState: "queued",
         ticketCounts: {
           open: 1,
-          owned: 1,
+          owned: 3,
           claimed: 0,
-          total: 2,
-          activity: { working: 1, triaging: 1, bogus: "x" },
+          total: 4,
+          activity: { working: 1, triaging: 1, unknown: 1, queued: 1, bogus: "x" },
         },
         holds: {
           watchesTruncated: true,
@@ -2073,6 +2078,9 @@ describe("TrackerHub", () => {
     assert.strictEqual(pulse.tickets?.[0]?.activity, "working");
     assert.strictEqual(pulse.tickets?.[0]?.ownerSummary, "On it");
     assert.strictEqual(pulse.tickets?.[1]?.activity, undefined);
+    assert.strictEqual(pulse.tickets?.[2]?.activity, "unknown");
+    assert.strictEqual(pulse.tickets?.[3]?.activity, "queued");
+    assert.strictEqual(encodePulse(pulse).tickets?.[2]?.activity, "unknown");
     assert.deepStrictEqual(pulse.holds?.trains, [
       {
         repo: "nixos",
@@ -2114,7 +2122,12 @@ describe("TrackerHub", () => {
     ]);
     assert.strictEqual(pulse.holds?.watchesTruncated, true);
     assert.strictEqual(pulse.sweepState, "queued");
-    assert.deepStrictEqual(pulse.ticketCounts?.activity, { working: 1, triaging: 1 });
+    assert.deepStrictEqual(pulse.ticketCounts?.activity, {
+      working: 1,
+      triaging: 1,
+      unknown: 1,
+      queued: 1,
+    });
     assert.strictEqual(pulse.holds?.soaks[0]?.where, "hwc-server");
     assert.strictEqual(pulse.holds?.soaks.length, 1);
     assert.strictEqual(pulse.holds?.soaks[0]?.severity, "red");
@@ -2123,9 +2136,20 @@ describe("TrackerHub", () => {
       { id: "P4", status: "waiting", on: "eric", until: "2026-12-20", gate: "eric" },
     ]);
 
-    const older = TrackerHub.domainPulseFromHub(base, context);
+    const older = TrackerHub.domainPulseFromHub(
+      {
+        ...base,
+        tickets: [{ id: "datax-5", status: "owned", title: "E", owner: "fix-e" }],
+        ticketCounts: { open: 0, owned: 1, claimed: 0, total: 1 },
+        ticketsTruncated: true,
+      },
+      context,
+    );
     assert.ok(older !== null);
     assert.strictEqual(older.holds, undefined);
+    assert.strictEqual(older.tickets?.[0]?.activity, undefined);
+    assert.strictEqual(older.ticketCounts?.activity, undefined);
+    assert.strictEqual(older.ticketsTruncated, true);
   });
 
   it.effect(

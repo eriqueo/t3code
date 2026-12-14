@@ -739,22 +739,18 @@ function waitReceiptKey(wait: TrackerDomainPulseWait & { readonly key: string })
   return `${wait.key}\n${wait.text}\n${wait.due ?? ""}\n${wait.severity ?? ""}`;
 }
 
-/**
- * Who is on a ticket now. The hub says so (`activity`); an older hub does not, so an owned
- * ticket's state is unknown there rather than guessed.
- */
 function ticketActivityOf(
   ticket: TrackerDomainPulseTicket,
   sweepActive: boolean,
-): TrackerTicketActivity | null {
+): TrackerTicketActivity {
   if (ticket.activity !== undefined) return ticket.activity;
   if (ticket.status === "claimed") return "verifying";
-  if (ticket.status === "owned") return null;
+  if (ticket.status === "owned") return "unknown";
   return sweepActive ? "triaging" : "unassigned";
 }
 
 function ticketActivityBadge(
-  activity: TrackerTicketActivity | null,
+  activity: TrackerTicketActivity,
   gt: ReturnType<typeof useGT>,
 ): { readonly label: string; readonly variant: "info" | "warning" | "secondary" | "outline" } {
   switch (activity) {
@@ -768,8 +764,8 @@ function ticketActivityBadge(
       return { label: gt`Fix ready · verifying`, variant: "secondary" };
     case "unassigned":
       return { label: gt`Unassigned · nobody on it`, variant: "warning" };
-    case null:
-      return { label: gt`In progress`, variant: "outline" };
+    case "unknown":
+      return { label: gt`Assigned · activity unknown`, variant: "outline" };
   }
 }
 
@@ -802,7 +798,7 @@ function ticketStatusWords(
     case "owned":
       return {
         label: gt`In progress`,
-        hint: gt`A project owns it and is working on the fix.`,
+        hint: gt`A project is assigned to this ticket.`,
         variant: "outline",
       };
     case "claimed":
@@ -828,23 +824,25 @@ function ticketStatusWords(
   }
 }
 
-/** How many tickets someone is actively on right now (for the tab label). */
-const TICKET_ACTIVITY_ORDER: ReadonlySet<TrackerTicketActivity> = new Set([
+const TICKET_ACTIVITY_ORDER: ReadonlyArray<TrackerTicketActivity> = [
   "working",
   "triaging",
   "queued",
+  "unknown",
   "verifying",
   "unassigned",
-]);
+];
 
-function liveTicketCount(
+function countTicketActivity(
   tickets: ReadonlyArray<TrackerDomainPulseTicket>,
   sweepActive: boolean,
-): number {
-  return tickets.filter((ticket) => {
+): Readonly<Record<string, number>> {
+  const counts: Record<string, number> = {};
+  for (const ticket of tickets) {
     const activity = ticketActivityOf(ticket, sweepActive);
-    return activity === "working" || activity === "triaging";
-  }).length;
+    counts[activity] = (counts[activity] ?? 0) + 1;
+  }
+  return counts;
 }
 type TicketGroupId = "triage" | "in-progress" | "ready-to-verify";
 
@@ -896,6 +894,7 @@ function DomainTicketList(props: {
   readonly fallbackHubUrl: string;
   readonly tickets: ReadonlyArray<TrackerDomainPulseTicket>;
   readonly ticketCounts: TrackerDomainPulseTicketCounts | undefined;
+  readonly activityCounts: Readonly<Record<string, number>> | undefined;
   readonly totalCount: number;
   readonly truncated: boolean;
   readonly unavailable: boolean;
@@ -1086,12 +1085,13 @@ function DomainTicketList(props: {
           ) : null}
         </div>
 
-        <TicketActivityRibbon
-          tickets={sorted}
-          sweepActive={props.sweepActive}
-          sweepState={props.sweepState}
-          hubActivity={props.ticketCounts?.activity}
-        />
+        {sorted.length > 0 ? (
+          <TicketActivityRibbon
+            sweepActive={props.sweepActive}
+            sweepState={props.sweepState}
+            activityCounts={props.activityCounts}
+          />
+        ) : null}
 
         {props.sweepActive ? (
           <p
@@ -1256,17 +1256,13 @@ function DomainTicketList(props: {
                             {ticket.id}
                           </span>
                           {(() => {
-                            const badge = ticketActivityBadge(
-                              ticketActivityOf(ticket, props.sweepActive),
-                              gt,
-                            );
+                            const activity = ticketActivityOf(ticket, props.sweepActive);
+                            const badge = ticketActivityBadge(activity, gt);
                             return (
                               <Badge
                                 variant={badge.variant}
                                 size="sm"
-                                data-ticket-activity={
-                                  ticketActivityOf(ticket, props.sweepActive) ?? "unknown"
-                                }
+                                data-ticket-activity={activity}
                               >
                                 {badge.label}
                               </Badge>
@@ -1424,37 +1420,15 @@ function DomainTicketList(props: {
   );
 }
 
-/** At-a-glance answer to "is anyone on these tickets?": counts by who is on them now. */
 function TicketActivityRibbon(props: {
-  readonly tickets: ReadonlyArray<TrackerDomainPulseTicket>;
   readonly sweepActive: boolean;
   readonly sweepState: "queued" | "running" | undefined;
-  /** The hub's tally over every active ticket, not only the listed ones. */
-  readonly hubActivity: Readonly<Record<string, number>> | undefined;
+  readonly activityCounts: Readonly<Record<string, number>> | undefined;
 }) {
   const gt = useGT();
-  if (props.tickets.length === 0) return null;
-  const tally = new Map<TrackerTicketActivity | null, number>();
-  if (props.hubActivity !== undefined) {
-    for (const [activity, count] of Object.entries(props.hubActivity)) {
-      if (TICKET_ACTIVITY_ORDER.has(activity as TrackerTicketActivity) && count > 0) {
-        tally.set(activity as TrackerTicketActivity, count);
-      }
-    }
-  } else {
-    for (const ticket of props.tickets) {
-      const activity = ticketActivityOf(ticket, props.sweepActive);
-      tally.set(activity, (tally.get(activity) ?? 0) + 1);
-    }
-  }
-  const order: ReadonlyArray<TrackerTicketActivity | null> = [
-    "working",
-    "triaging",
-    "queued",
-    null,
-    "verifying",
-    "unassigned",
-  ];
+  const activities = TICKET_ACTIVITY_ORDER.filter(
+    (activity) => (props.activityCounts?.[activity] ?? 0) > 0,
+  );
   return (
     <div
       className="flex min-w-0 flex-col gap-1.5 border border-border bg-card p-2.5"
@@ -1467,21 +1441,21 @@ function TicketActivityRibbon(props: {
             ? gt`Orchestrator triage: running now`
             : gt`Orchestrator triage: not running`}
       </p>
-      <ul className="flex min-w-0 flex-wrap gap-1.5">
-        {order
-          .filter((activity) => (tally.get(activity) ?? 0) > 0)
-          .map((activity) => {
+      {activities.length > 0 ? (
+        <ul className="flex min-w-0 flex-wrap gap-1.5">
+          {activities.map((activity) => {
             const badge = ticketActivityBadge(activity, gt);
             return (
-              <li key={activity ?? "unknown"} data-ticket-activity-count={activity ?? "unknown"}>
+              <li key={activity} data-ticket-activity-count={activity}>
                 <Badge variant={badge.variant} size="sm">
-                  <span className="font-mono tabular-nums">{tally.get(activity)}</span>{" "}
+                  <span className="font-mono tabular-nums">{props.activityCounts?.[activity]}</span>{" "}
                   {badge.label}
                 </Badge>
               </li>
             );
           })}
-      </ul>
+        </ul>
+      ) : null}
     </div>
   );
 }
@@ -1707,19 +1681,13 @@ export function DomainPulsePanel(props: {
   const domainHubUrl = `${TRACKER_PUBLIC_URL}/d/${encodeURIComponent(props.domainId)}`;
   const activeTickets = pulse.tickets ?? [];
   const totalTickets = pulse.ticketCounts?.total ?? activeTickets.length;
-  const hubActivity = pulse.ticketCounts?.activity;
-  // The hub counts every ticket; the list it sends is capped, so prefer its tally.
-  const liveTickets =
-    hubActivity !== undefined
-      ? (hubActivity.working ?? 0) + (hubActivity.triaging ?? 0)
-      : liveTicketCount(activeTickets, pulse.sweepActive === true);
-  // Tickets nobody is on and no sweep is picking up: what actually needs attention.
-  const unownedTickets =
-    hubActivity !== undefined
-      ? (hubActivity.unassigned ?? 0)
-      : activeTickets.filter(
-          (ticket) => ticketActivityOf(ticket, pulse.sweepActive === true) === "unassigned",
-        ).length;
+  const activityCounts =
+    pulse.ticketCounts?.activity ??
+    (pulse.ticketsTruncated || pulse.ticketsUnavailable
+      ? undefined
+      : countTicketActivity(activeTickets, pulse.sweepActive === true));
+  const liveTickets = (activityCounts?.working ?? 0) + (activityCounts?.triaging ?? 0);
+  const unownedTickets = activityCounts?.unassigned ?? 0;
 
   const permissionGrants = pulse.permissionGrants ?? [];
   const pendingPermissionsCount = permissionGrants.filter(
@@ -2450,6 +2418,7 @@ export function DomainPulsePanel(props: {
             fallbackHubUrl={domainHubUrl}
             tickets={activeTickets}
             ticketCounts={pulse.ticketCounts}
+            activityCounts={activityCounts}
             totalCount={totalTickets}
             truncated={pulse.ticketsTruncated === true}
             unavailable={pulse.ticketsUnavailable === true}
