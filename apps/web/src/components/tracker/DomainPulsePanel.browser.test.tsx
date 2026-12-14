@@ -3176,3 +3176,65 @@ it("starts one blocker review from a queue with nothing to assign (infra-523)", 
   await expect.element(screen.getByRole("button", { name: "Investigating…" })).toBeDisabled();
   expect(state.commands).toEqual([{ environmentId, input: { domain: "infra" } }]);
 });
+
+it("lists blocked tickets under their own filter, never as waiting for an owner (infra-529)", async () => {
+  await page.viewport(1360, 900);
+  // The hub sends activity "blocked", which the server drops, so none reaches the client.
+  const blocked = {
+    id: "infra-9",
+    title: "Needs a grant",
+    status: "blocked",
+    owner: "delegate:fix-infra-9",
+  };
+  const queue = (tickets: NonNullable<TrackerDomainPulse["tickets"]>): TrackerDomainPulse => ({
+    ...samplePulse(),
+    tickets,
+  });
+  state.pulse = queue([]);
+  const panel = () => (
+    <DomainPulsePanel
+      environmentId={environmentId}
+      threadId="t-orch"
+      domainId="infra"
+      domainLabel="Infra"
+      domainColour={null}
+      onSendToConversation={undefined}
+    />
+  );
+  await using screen = await render(panel());
+  await screen.getByRole("tab", { name: /^Tickets/ }).click();
+  const shown = () =>
+    [...screen.container.querySelectorAll("[data-ticket-group] [data-ticket-id]")].map((card) =>
+      card.getAttribute("data-ticket-id"),
+    );
+  await expect.element(screen.getByText("No active tickets in this domain.")).toBeVisible();
+  expect(shown()).toEqual([]);
+
+  state.pulse = queue([blocked]);
+  await screen.rerender(panel());
+  await expect.element(screen.getByText("Needs a grant")).toBeVisible();
+  const card = screen.container.querySelector('[data-ticket-group="blocked"] [data-ticket-id]');
+  expect(card?.querySelector('[data-ticket-status="blocked"]')?.textContent).toBe("Blocked");
+  expect(card?.querySelector("[data-ticket-activity]")).toBeNull();
+  expect(screen.container.querySelector("[data-ticket-activity-count]")).toBeNull();
+
+  state.pulse = queue([
+    { id: "infra-1", title: "New report", status: "open" },
+    { id: "infra-2", title: "Being fixed", status: "owned" },
+    blocked,
+  ]);
+  await screen.rerender(panel());
+  await expect.element(screen.getByText("New report")).toBeVisible();
+  expect(shown()).toEqual(["infra-9", "infra-1", "infra-2"]);
+  const pill = (id: string) =>
+    screen.container.querySelector<HTMLButtonElement>(`[data-ticket-filter="${id}"]`)!;
+  expect(pill("blocked").textContent).toBe("Blocked1");
+  await page.elementLocator(pill("blocked")).click();
+  expect(shown()).toEqual(["infra-1", "infra-2"]);
+  await page.elementLocator(pill("blocked")).click();
+  await page.elementLocator(pill("open")).click();
+  await page.elementLocator(pill("owned")).click();
+  expect(shown()).toEqual(["infra-9"]);
+  await screen.getByRole("button", { name: "Clear filters" }).click();
+  expect(shown()).toEqual(["infra-9", "infra-1", "infra-2"]);
+});

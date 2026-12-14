@@ -742,8 +742,10 @@ function waitReceiptKey(wait: TrackerDomainPulseWait & { readonly key: string })
 function ticketActivityOf(
   ticket: TrackerDomainPulseTicket,
   sweepActive: boolean,
-): TrackerTicketActivity {
+): TrackerTicketActivity | null {
   if (ticket.activity !== undefined) return ticket.activity;
+  // A blocked ticket is neither being worked nor waiting for an owner; its status says it all.
+  if (ticket.status === "blocked") return null;
   if (ticket.status === "claimed") return "verifying";
   if (ticket.status === "owned") return "unknown";
   return sweepActive ? "triaging" : "unassigned";
@@ -813,6 +815,12 @@ function ticketStatusWords(
         hint: gt`A fix was tried and the check still failed; it needs another owner.`,
         variant: "warning",
       };
+    case "blocked":
+      return {
+        label: gt`Blocked`,
+        hint: gt`Work on it cannot continue until something else is cleared.`,
+        variant: "warning",
+      };
     case "stalled":
       return {
         label: gt`Stuck`,
@@ -840,11 +848,18 @@ function countTicketActivity(
   const counts: Record<string, number> = {};
   for (const ticket of tickets) {
     const activity = ticketActivityOf(ticket, sweepActive);
-    counts[activity] = (counts[activity] ?? 0) + 1;
+    if (activity !== null) counts[activity] = (counts[activity] ?? 0) + 1;
   }
   return counts;
 }
-type TicketGroupId = "triage" | "in-progress" | "ready-to-verify";
+type TicketStatusFilter = "open" | "owned" | "claimed" | "blocked";
+const TICKET_STATUS_FILTERS: ReadonlyArray<TicketStatusFilter> = [
+  "open",
+  "owned",
+  "claimed",
+  "blocked",
+];
+type TicketGroupId = "triage" | "in-progress" | "ready-to-verify" | "blocked";
 
 function isTriageStatus(status: string): boolean {
   return status === "open" || status === "reopened" || status === "stalled";
@@ -853,6 +868,7 @@ function isTriageStatus(status: string): boolean {
 function ticketGroupOf(status: string): TicketGroupId {
   if (status === "owned") return "in-progress";
   if (status === "claimed") return "ready-to-verify";
+  if (status === "blocked") return "blocked";
   return "triage";
 }
 
@@ -909,8 +925,8 @@ function DomainTicketList(props: {
 }) {
   const gt = useGT();
   const [askingId, setAskingId] = useState<string | null>(null);
-  const [activeStatuses, setActiveStatuses] = useState<ReadonlySet<"open" | "owned" | "claimed">>(
-    () => new Set(["open", "owned", "claimed"]),
+  const [activeStatuses, setActiveStatuses] = useState<ReadonlySet<TicketStatusFilter>>(
+    () => new Set(TICKET_STATUS_FILTERS),
   );
   const [urgentOnly, setUrgentOnly] = useState(false);
   const [query, setQuery] = useState("");
@@ -933,6 +949,8 @@ function DomainTicketList(props: {
     props.ticketCounts?.owned ?? sorted.filter((ticket) => ticket.status === "owned").length;
   const claimedCount =
     props.ticketCounts?.claimed ?? sorted.filter((ticket) => ticket.status === "claimed").length;
+  const blockedCount =
+    props.ticketCounts?.blocked ?? sorted.filter((ticket) => ticket.status === "blocked").length;
   const urgentCount =
     props.ticketCounts?.urgent ?? sorted.filter((ticket) => ticket.urgent === true).length;
 
@@ -947,13 +965,17 @@ function DomainTicketList(props: {
     hostFilter !== "all" && distinctHosts.includes(hostFilter) ? hostFilter : "all";
   const normalizedQuery = query.trim().toLowerCase();
   const hasActiveFilters =
-    activeStatuses.size < 3 || urgentOnly || normalizedQuery !== "" || activeHostFilter !== "all";
+    activeStatuses.size < TICKET_STATUS_FILTERS.length ||
+    urgentOnly ||
+    normalizedQuery !== "" ||
+    activeHostFilter !== "all";
 
   const filtered = sorted.filter((ticket) => {
     const statusOk =
       (isTriageStatus(ticket.status) && activeStatuses.has("open")) ||
       (ticket.status === "owned" && activeStatuses.has("owned")) ||
-      (ticket.status === "claimed" && activeStatuses.has("claimed"));
+      (ticket.status === "claimed" && activeStatuses.has("claimed")) ||
+      (ticket.status === "blocked" && activeStatuses.has("blocked"));
     return (
       statusOk &&
       (!urgentOnly || ticket.urgent === true) &&
@@ -967,6 +989,11 @@ function DomainTicketList(props: {
     readonly title: string;
     readonly tickets: ReadonlyArray<TrackerDomainPulseTicket>;
   }> = [
+    {
+      id: "blocked" as const,
+      title: gt`Blocked`,
+      tickets: filtered.filter((ticket) => ticketGroupOf(ticket.status) === "blocked"),
+    },
     {
       id: "triage" as const,
       title: gt`Needs triage`,
@@ -989,7 +1016,7 @@ function DomainTicketList(props: {
       setUrgentOnly((current) => !current);
       return;
     }
-    const statusId = id as "open" | "owned" | "claimed";
+    const statusId = id as TicketStatusFilter;
     setActiveStatuses((current) => {
       const next = new Set(current);
       if (next.has(statusId)) next.delete(statusId);
@@ -999,7 +1026,7 @@ function DomainTicketList(props: {
   };
 
   const clearFilters = () => {
-    setActiveStatuses(new Set(["open", "owned", "claimed"]));
+    setActiveStatuses(new Set(TICKET_STATUS_FILTERS));
     setUrgentOnly(false);
     setQuery("");
     setHostFilter("all");
@@ -1035,10 +1062,7 @@ function DomainTicketList(props: {
   }
 
   const isRunning = props.investigating || props.sweepActive;
-  const hasBlocker =
-    props.ticketCounts?.blocked === undefined
-      ? sorted.some((ticket) => ticket.status === "blocked")
-      : props.ticketCounts.blocked > 0;
+  const hasBlocker = blockedCount > 0;
   const investigateDisabled =
     isRunning || (openTriageCount === 0 && !hasBlocker) || !props.canInvestigate;
 
@@ -1060,6 +1084,12 @@ function DomainTicketList(props: {
       label: gt`Fix ready`,
       count: claimedCount,
       active: activeStatuses.has("claimed"),
+    },
+    {
+      id: "blocked",
+      label: gt`Blocked`,
+      count: blockedCount,
+      active: activeStatuses.has("blocked"),
     },
     { id: "urgent", label: gt`Urgent`, count: urgentCount, active: urgentOnly },
   ];
@@ -1262,6 +1292,7 @@ function DomainTicketList(props: {
                           </span>
                           {(() => {
                             const activity = ticketActivityOf(ticket, props.sweepActive);
+                            if (activity === null) return null;
                             const badge = ticketActivityBadge(activity, gt);
                             return (
                               <Badge
