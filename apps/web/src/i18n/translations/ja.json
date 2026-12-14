@@ -21866,6 +21866,7 @@
   "18f35878353b95fa": "Automatic trains on",
   "6d8a297180d03760": "Automatic trains off",
   "624ea792a8f2370c": "Could not change automatic trains",
+  "b3586a303b75e933": ["Started blocker review on ", ["domain"], ". No tickets to assign."],
   "f0b0d60ac4e8b16d": [
     "Started ticket investigation on ",
     ["domain"],
@@ -21958,6 +21959,7 @@
   "378000561b58f96f": "Send Close",
   "225d1129c400d8e9": "Send Park",
   "4b15c36f7dd451b1": "Could not load domain tickets from Tracker.",
+  "28b18f4280c4a36b": "No tickets to assign",
   "0fa6c2b2ab87bf5c": "All active tickets assigned",
   "3755c4397f38d6a1": "No active tickets in this domain.",
   "3fe9728594a7340c": "Clear filters",
