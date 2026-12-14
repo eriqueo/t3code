@@ -1443,32 +1443,41 @@ describe("sidebar tracker domains", () => {
     expect(row("Refinery")).toContain("infra·agents");
     expect(row("Refinery")).not.toContain("nixos-folder");
 
+    // "repairs" has no activity signal, as from an older hub.
+    const work = (id: string, title: string, pulseState?: string) => ({
+      id,
+      title,
+      goal: "",
+      status: "active",
+      domain: "datax",
+      state: "ok",
+      waitingOnYou: false,
+      overdue: false,
+      openCards: 0,
+      lastWork: null,
+      progress: { done: 0, total: 1 },
+      ...(pulseState === undefined ? {} : { pulseState }),
+    });
     vi.mocked(useSidebarPortfolio).mockReturnValue({
       domains: [
         {
           id: "datax",
           label: "DataX",
           colour: null,
-          count: 1,
+          orchestration: "orchestrated",
+          orchestratorRecord: "lead",
+          count: 3,
           needYou: 0,
-          workIds: ["repairs"],
-          subdomains: [{ id: "maintenance", label: "Maintenance", workIds: ["repairs"] }],
+          workIds: ["lead", "repairs", "cleanup"],
+          subdomains: [
+            { id: "maintenance", label: "Maintenance", workIds: ["repairs", "cleanup"] },
+          ],
         },
       ],
       works: [
-        {
-          id: "repairs",
-          title: "V3 repairs",
-          goal: "",
-          status: "active",
-          domain: "datax",
-          state: "ok",
-          waitingOnYou: false,
-          overdue: false,
-          openCards: 0,
-          lastWork: null,
-          progress: { done: 0, total: 1 },
-        },
+        work("lead", "DataX lead", "running"),
+        work("repairs", "V3 repairs"),
+        work("cleanup", "Cleanup", "idle"),
       ],
     });
     await screen.rerender(
@@ -1482,6 +1491,12 @@ describe("sidebar tracker domains", () => {
         .querySelector('[data-sidebar-row="work:repairs"]')
         ?.getAttribute("data-sidebar-parent"),
     ).toBe("domain:datax/maintenance");
+    const workRow = (id: string) =>
+      screen.container.querySelector(`[data-sidebar-row="work:${id}"]`);
+    expect(workRow("lead")?.textContent).toBe("DataX leadOrchestratorWorking");
+    expect(workRow("lead")?.getAttribute("aria-label")).toBe("DataX lead, lead, Working");
+    expect(workRow("repairs")?.textContent).toBe("V3 repairs");
+    expect(workRow("cleanup")?.textContent).toBe("Cleanup");
     const moveUp = screen
       .getByRole("button", { name: "Move Infra up" })
       .element() as HTMLButtonElement;

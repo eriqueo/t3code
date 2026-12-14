@@ -298,6 +298,7 @@ import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 import {
   SidebarSearchResultRow,
   SortableThreadRow,
+  TopStatusIcon,
   type SidebarProviderEntry,
   type SidebarSweepAction,
 } from "./sidebar/SidebarThreadRow";
@@ -4243,6 +4244,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               const ref = refKey ? parseScopedThreadKey(refKey) : null;
                               const isOrchestrator =
                                 folder.subdomain === null && folder.orchestratorWorkId === work.id;
+                              const workName =
+                                work.title && work.title !== work.id
+                                  ? `${work.title}, ${work.id}`
+                                  : work.id;
+                              // A row without a thread has no run state of its own, only the hub's.
+                              const workingLabel =
+                                work.pulseState === "running"
+                                  ? gt({ context: "thread status" })`Working`
+                                  : null;
                               const showWork = () => {
                                 if (isMobile) setOpenMobile(false);
                                 void router.navigate({ to: "/tracker", search: { work: work.id } });
@@ -4264,9 +4274,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                         data-sidebar-row={"work:" + work.id}
                                         data-sidebar-parent={folder.rowId}
                                         aria-label={
-                                          work.title && work.title !== work.id
-                                            ? `${work.title}, ${work.id}`
-                                            : work.id
+                                          workingLabel ? `${workName}, ${workingLabel}` : workName
                                         }
                                         className="flex h-9 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-(--control-radius) px-2.5 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                                         onClick={() =>
@@ -4281,6 +4289,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                     {isOrchestrator ? (
                                       <span className="shrink-0 text-2xs text-sidebar-muted-foreground">
                                         <T context="tracker domain role">Orchestrator</T>
+                                      </span>
+                                    ) : null}
+                                    {workingLabel ? (
+                                      <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-info-foreground">
+                                        <TopStatusIcon icon="working" className="size-3" />
+                                        {workingLabel}
                                       </span>
                                     ) : null}
                                   </SharedTooltipTrigger>
