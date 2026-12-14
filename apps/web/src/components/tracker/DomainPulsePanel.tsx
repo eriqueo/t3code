@@ -1035,8 +1035,10 @@ function DomainTicketList(props: {
   }
 
   const isRunning = props.investigating || props.sweepActive;
-  // The hub reviews blockers in a sweep but never counts them as tickets to assign.
-  const hasBlocker = sorted.some((ticket) => ticket.status === "blocked");
+  const hasBlocker =
+    props.ticketCounts?.blocked === undefined
+      ? sorted.some((ticket) => ticket.status === "blocked")
+      : props.ticketCounts.blocked > 0;
   const investigateDisabled =
     isRunning || (openTriageCount === 0 && !hasBlocker) || !props.canInvestigate;
 
@@ -1081,7 +1083,7 @@ function DomainTicketList(props: {
                 ? gt`Investigate tickets (${{ count: openTriageCount }})`
                 : gt`Investigate tickets`}
           </Button>
-          {openTriageCount === 0 && sorted.length > 0 ? (
+          {openTriageCount === 0 && (hasBlocker || sorted.length > 0) ? (
             <span className="text-muted-foreground text-xs">
               {hasBlocker ? <T>No tickets to assign</T> : <T>All active tickets assigned</T>}
             </span>

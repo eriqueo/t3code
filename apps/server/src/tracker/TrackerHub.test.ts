@@ -2000,6 +2000,7 @@ describe("TrackerHub", () => {
           { id: "datax-2", status: "open", title: "B", activity: "bogus" },
           { id: "datax-3", status: "owned", title: "C", owner: "fix-c", activity: "unknown" },
           { id: "datax-4", status: "owned", title: "D", owner: "fix-d", activity: "queued" },
+          { id: "datax-5", status: "blocked", title: "E", activity: "blocked" },
         ],
         sweepActive: true,
         sweepState: "queued",
@@ -2007,8 +2008,9 @@ describe("TrackerHub", () => {
           open: 1,
           owned: 3,
           claimed: 0,
-          total: 4,
-          activity: { working: 1, triaging: 1, unknown: 1, queued: 1, bogus: "x" },
+          blocked: 1,
+          total: 5,
+          activity: { working: 1, triaging: 1, unknown: 1, queued: 1, blocked: 1, bogus: "x" },
         },
         holds: {
           watchesTruncated: true,
@@ -2110,6 +2112,7 @@ describe("TrackerHub", () => {
     assert.strictEqual(pulse.tickets?.[2]?.activity, "unknown");
     assert.strictEqual(pulse.tickets?.[3]?.activity, "queued");
     assert.strictEqual(encodePulse(pulse).tickets?.[2]?.activity, "unknown");
+    assert.strictEqual(encodePulse(pulse).ticketCounts?.blocked, 1);
     assert.deepStrictEqual(pulse.holds?.trains, [
       {
         repo: "nixos",
@@ -2200,6 +2203,7 @@ describe("TrackerHub", () => {
     assert.strictEqual(older.holds, undefined);
     assert.strictEqual(older.tickets?.[0]?.activity, undefined);
     assert.strictEqual(older.ticketCounts?.activity, undefined);
+    assert.strictEqual(encodePulse(older).ticketCounts?.blocked, undefined);
     assert.strictEqual(older.ticketsTruncated, true);
   });
 

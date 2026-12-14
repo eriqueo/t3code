@@ -1097,6 +1097,9 @@ export const domainPulseFromHub = (
             ...(typeof ticketCountsRaw.stalled === "number"
               ? { stalled: count(ticketCountsRaw.stalled) }
               : {}),
+            ...(typeof ticketCountsRaw.blocked === "number"
+              ? { blocked: count(ticketCountsRaw.blocked) }
+              : {}),
             ...(typeof ticketCountsRaw.urgent === "number"
               ? { urgent: count(ticketCountsRaw.urgent) }
               : {}),
