@@ -4652,6 +4652,17 @@ export const OrchestrationV2Command = Schema.Union([
       .check(Schema.isMaxLength(100))
       .pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   }),
+  /**
+   * Reassigns an idle thread (including settled, archived, and subagent threads) to another
+   * project while preserving its worktreePath, branch, linked PRs, and effective cwd.
+   */
+  Schema.Struct({
+    type: Schema.Literal("thread.project.reassign"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    projectId: ProjectId,
+    preserveCwd: Schema.optional(Schema.Boolean),
+  }),
 ]);
 export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 

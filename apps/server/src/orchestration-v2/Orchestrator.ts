@@ -779,6 +779,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.title.regeneration.complete":
     case "thread.workspace.move":
     case "thread.project.adopt-folder":
+    case "thread.project.reassign":
     case "thread.runtime-mode.set":
     case "thread.interaction-mode.set":
     case "thread.model-selection.set":
@@ -6762,6 +6763,71 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       payload: { ...thread, projectId: command.projectId, worktreePath: null, updatedAt: now },
     });
   });
+
+  const dispatchThreadProjectReassign = Effect.fn("orchestrationV2.dispatch.threadProjectReassign")(
+    function* (
+      command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.project.reassign" }>,
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    ) {
+      const reject = (cause: string) =>
+        new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Thread ${command.threadId} ${cause}`,
+        });
+      const projection = yield* projectionStore
+        .getThreadRecords(command.threadId, ["runs", "runtimeRequests"], { turnItemTypes: [] })
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+          ),
+        );
+      const thread = projection.thread;
+      if (thread.deletedAt !== null) return yield* reject("is deleted.");
+      if (threadHasUnfinishedWork(projection)) {
+        return yield* reject("still has work in progress. Finish or stop it first.");
+      }
+      const current = yield* projects.get(thread.projectId).pipe(mapDispatchError(command));
+      const target = yield* projects.get(command.projectId).pipe(mapDispatchError(command));
+      if (
+        Option.isNone(target) ||
+        target.value.deletedAt !== null ||
+        target.value.archivedAt != null
+      ) {
+        return yield* reject(`cannot move to unavailable project ${command.projectId}.`);
+      }
+      if (thread.projectId === command.projectId) {
+        return;
+      }
+      // Preserve worktreePath, branch, linked PRs, and effective cwd (for repo-root threads,
+      // record the prior workspaceRoot as worktreePath so Claude/Codex session resume stays valid).
+      const preserveCwd = command.preserveCwd !== false;
+      const nextWorktreePath =
+        thread.worktreePath !== null
+          ? thread.worktreePath
+          : preserveCwd &&
+              Option.isSome(current) &&
+              current.value.workspaceRoot !== target.value.workspaceRoot
+            ? current.value.workspaceRoot
+            : null;
+      const now = yield* DateTime.now;
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.metadata-updated",
+        threadId: command.threadId,
+        providerInstanceId: thread.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...thread,
+          projectId: command.projectId,
+          worktreePath: nextWorktreePath,
+          updatedAt: now,
+        },
+      });
+    },
+  );
 
   // A turn keeps the modes it started with, so a thread lowered since can hold a broader one.
   // A turn that recorded none is taken as unrestricted.
@@ -18550,6 +18616,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "thread.project.adopt-folder":
         yield* dispatchThreadProjectAdoptFolder(command, events);
+        break;
+      case "thread.project.reassign":
+        yield* dispatchThreadProjectReassign(command, events);
         break;
       case "message.dispatch": {
         const thread = yield* refuseNativeSubagentMessage(command);

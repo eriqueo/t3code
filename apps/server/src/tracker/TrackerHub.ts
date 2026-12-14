@@ -88,10 +88,35 @@ export interface TrackerAnswerBatch {
   }>;
 }
 
+export interface TrackerDomainStructureIcon {
+  readonly name: string;
+  readonly color: string;
+}
+
+export interface TrackerDomainStructureEntry {
+  readonly id: string;
+  readonly label: string;
+  readonly builtin: boolean;
+  readonly configured: boolean;
+  readonly retired: boolean;
+  readonly live: number;
+  readonly closed: number;
+  readonly orchestration: string | null;
+  readonly icon: TrackerDomainStructureIcon | null;
+  readonly repos: ReadonlyArray<string>;
+  readonly responsibilities: ReadonlyArray<string>;
+}
+
+export interface TrackerStructure {
+  readonly revision: string;
+  readonly domains: ReadonlyArray<TrackerDomainStructureEntry>;
+}
+
 export class TrackerHub extends Context.Service<
   TrackerHub,
   {
     readonly portfolio: Effect.Effect<TrackerPortfolio, TrackerHubError>;
+    readonly structure: Effect.Effect<TrackerStructure, TrackerHubError>;
     readonly work: (
       input: TrackerGetWorkInput,
     ) => Effect.Effect<TrackerWorkDetail, TrackerHubError>;
@@ -1579,6 +1604,74 @@ const make = Effect.fn("TrackerHub.make")(function* (hubUrl: string) {
       },
       { concurrency: 3 },
     ).pipe(Effect.zipWith(context, portfolioFromHub), Effect.withSpan("TrackerHub.portfolio")),
+    structure: json("/api/v1/structure").pipe(
+      Effect.flatMap((raw): Effect.Effect<TrackerStructure, TrackerHubError> => {
+        if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+          return Effect.fail(
+            new TrackerHubError({
+              reason: "invalidResponse",
+              detail: "Tracker /api/v1/structure did not return a JSON object.",
+            }),
+          );
+        }
+        const root = record(raw);
+        if (!Array.isArray(root.domains)) {
+          return Effect.fail(
+            new TrackerHubError({
+              reason: "invalidResponse",
+              detail: "Tracker /api/v1/structure did not return a domains array.",
+            }),
+          );
+        }
+        const domains: Array<TrackerDomainStructureEntry> = [];
+        for (const item of root.domains) {
+          if (item === null || typeof item !== "object" || Array.isArray(item)) {
+            return Effect.fail(
+              new TrackerHubError({
+                reason: "invalidResponse",
+                detail: "Tracker /api/v1/structure contained a non-object domain entry.",
+              }),
+            );
+          }
+          const entry = record(item);
+          const id = text(entry.id);
+          if (!id) {
+            return Effect.fail(
+              new TrackerHubError({
+                reason: "invalidResponse",
+                detail: "Tracker /api/v1/structure contained a domain entry without an id.",
+              }),
+            );
+          }
+          const iconRaw =
+            entry.icon !== null && typeof entry.icon === "object" ? record(entry.icon) : null;
+          const iconName = iconRaw ? text(iconRaw.name) : "";
+          const iconColor = iconRaw ? text(iconRaw.color) : "";
+          const repos = list(entry.repos)
+            .map(text)
+            .filter((value) => value.length > 0);
+          const responsibilities = list(entry.responsibilities)
+            .map(text)
+            .filter((value) => value.length > 0);
+          const orchestration = text(entry.orchestration);
+          domains.push({
+            id,
+            label: text(entry.label) || id,
+            builtin: entry.builtin === true,
+            configured: entry.configured === undefined ? true : entry.configured === true,
+            retired: entry.retired === true,
+            live: count(entry.live),
+            closed: count(entry.closed),
+            orchestration: orchestration || null,
+            icon: iconName && iconColor ? { name: iconName, color: iconColor } : null,
+            repos,
+            responsibilities,
+          });
+        }
+        return Effect.succeed({ revision: text(root.revision), domains });
+      }),
+      Effect.withSpan("TrackerHub.structure"),
+    ),
     work,
     domainPulse,
     ticket: Effect.fn("TrackerHub.ticket")(function* ({ id }) {

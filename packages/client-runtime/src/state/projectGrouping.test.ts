@@ -6,6 +6,7 @@ import type { EnvironmentProject } from "./models.ts";
 import { chooseLoadBalancedEnvironment } from "../load-balancing.ts";
 import {
   buildProjectGroups,
+  deriveDomainProjectKey,
   derivePhysicalProjectKey,
   resolveGroupDefaultProject,
   resolveScratchProjectScopeKey,
@@ -353,5 +354,47 @@ describe("project pins and archives", () => {
     const partial = group({ ...local, pinnedAt: at, archivedAt: at }, other);
     expect(partial).toMatchObject({ pinned: true, archived: false });
     expect(group({ ...local, archivedAt: at }, { ...other, archivedAt: at }).archived).toBe(true);
+  });
+});
+
+describe("cross-host domain project grouping", () => {
+  const remote = EnvironmentId.make("remote");
+
+  it("derives domain:<slug> only for exact /.t3/projects/domain-<slug> roots", () => {
+    expect(deriveDomainProjectKey("/home/agent/.t3/projects/domain-infra")).toBe("domain:infra");
+    expect(deriveDomainProjectKey("/home/eric/.t3/projects/domain-hwc/")).toBe("domain:hwc");
+    expect(deriveDomainProjectKey("C:\\Users\\eric\\.t3\\projects\\domain-datax")).toBe(
+      "domain:datax",
+    );
+    expect(deriveDomainProjectKey("/home/agent/.t3/projects/domain-infra/nested")).toBeNull();
+    expect(deriveDomainProjectKey("/home/agent/.t3/projects/domain-BAD")).toBeNull();
+    expect(deriveDomainProjectKey("/home/agent/.t3/projects/other")).toBeNull();
+    expect(deriveDomainProjectKey("/home/agent/600_apps/tracker")).toBeNull();
+  });
+
+  it("merges matching domain projects across hosts unless groupingMode is separate", () => {
+    const workInfra = makeProject("p-work", "/home/agent/.t3/projects/domain-infra", {
+      title: "Infra",
+      repositoryIdentity: null,
+    });
+    const laptopInfra = makeProject("p-laptop", "/home/eric/.t3/projects/domain-infra", {
+      environmentId: remote,
+      title: "Infra",
+      repositoryIdentity: null,
+    });
+    const grouped = buildProjectGroups({
+      projects: [workInfra, laptopInfra],
+      settings: settings("repository"),
+    });
+    expect(grouped).toHaveLength(1);
+    expect(grouped[0]?.key).toBe("domain:infra");
+    expect(grouped[0]?.label).toBe("Infra");
+    expect(grouped[0]?.members).toHaveLength(2);
+
+    const separate = buildProjectGroups({
+      projects: [workInfra, laptopInfra],
+      settings: settings("separate"),
+    });
+    expect(separate).toHaveLength(2);
   });
 });

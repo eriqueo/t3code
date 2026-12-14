@@ -5896,6 +5896,195 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       assert.isUndefined(yield* session);
     }).pipe(Effect.scoped),
   );
+
+  it.effect(
+    "reassignProject moves idle, settled, archived, and subagent threads while preserving worktreePath, branch, and cwd, and refuses running turns",
+    () =>
+      Effect.gen(function* () {
+        const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const tasks = yield* ScheduledTaskService.ScheduledTaskService;
+        const fileSystem = yield* FileSystem.FileSystem;
+
+        const legacyDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "reassign-legacy-" });
+        const domainDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "reassign-domain-" });
+        const worktreeDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "reassign-wt-" });
+
+        const legacyProjectId = ProjectId.make("reassign-legacy-project");
+        const domainProjectId = ProjectId.make("reassign-domain-project");
+        yield* projects.create({
+          commandId: CommandId.make("reassign-create-legacy"),
+          projectId: legacyProjectId,
+          title: "Legacy Repo",
+          workspaceRoot: legacyDir,
+        });
+        yield* projects.create({
+          commandId: CommandId.make("reassign-create-domain"),
+          projectId: domainProjectId,
+          title: "Infra",
+          workspaceRoot: domainDir,
+        });
+
+        const wtThread = ThreadId.make("reassign-wt-thread");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("reassign-mk-wt"),
+          threadId: wtThread,
+          projectId: legacyProjectId,
+          title: "Worktree thread",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: "feat/keep-me",
+          worktreePath: worktreeDir,
+        });
+
+        const rootThread = ThreadId.make("reassign-root-thread");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("reassign-mk-root"),
+          threadId: rootThread,
+          projectId: legacyProjectId,
+          title: "Repo root thread",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: "main",
+          worktreePath: null,
+        });
+
+        const archivedThread = ThreadId.make("reassign-archived-thread");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("reassign-mk-arch"),
+          threadId: archivedThread,
+          projectId: legacyProjectId,
+          title: "Archived thread",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: "old-branch",
+          worktreePath: worktreeDir,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make("reassign-do-arch"),
+          threadId: archivedThread,
+        });
+
+        const eventSink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        const wtProjection = (yield* orchestrator.getThreadProjection(wtThread)).thread;
+        const subagentThread = ThreadId.make("reassign-subagent-thread");
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("reassign-mk-sub"),
+              type: "thread.created" as const,
+              threadId: subagentThread,
+              occurredAt: now,
+              payload: {
+                ...wtProjection,
+                id: subagentThread,
+                title: "Subagent thread",
+                branch: "feat/sub",
+                worktreePath: worktreeDir,
+                creationSource: "provider" as const,
+                lineage: {
+                  parentThreadId: wtThread,
+                  rootThreadId: wtThread,
+                  relationshipToParent: "subagent" as const,
+                },
+              },
+            },
+          ],
+        });
+
+        const runningThread = ThreadId.make("reassign-running-thread");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("reassign-mk-run"),
+          threadId: runningThread,
+          projectId: legacyProjectId,
+          title: "Running thread",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("reassign-start-run"),
+          threadId: runningThread,
+          messageId: MessageId.make("reassign-msg-run"),
+          text: "Working now",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        yield* tasks.upsert({
+          id: ScheduledTaskId.make("reassign-bound-task"),
+          title: "Bound",
+          prompt: "Check",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId: legacyProjectId,
+          threadId: wtThread,
+          workspaceStrategy: { type: "root" },
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        yield* workspace.reassignProject({ threadId: wtThread, projectId: domainProjectId });
+        const afterWt = yield* shellOf(wtThread);
+        assert.equal(afterWt?.projectId, domainProjectId);
+        assert.equal(afterWt?.worktreePath, worktreeDir);
+        assert.equal(afterWt?.branch, "feat/keep-me");
+        const movedTasks = (yield* tasks.list()).tasks.filter(
+          (t) => t.projectId === domainProjectId,
+        );
+        assert.isTrue(movedTasks.some((t) => t.id === ScheduledTaskId.make("reassign-bound-task")));
+
+        yield* workspace.reassignProject({ threadId: rootThread, projectId: domainProjectId });
+        const afterRoot = yield* shellOf(rootThread);
+        assert.equal(afterRoot?.projectId, domainProjectId);
+        assert.equal(afterRoot?.worktreePath, legacyDir);
+        assert.equal(afterRoot?.branch, "main");
+
+        yield* workspace.reassignProject({ threadId: archivedThread, projectId: domainProjectId });
+        const afterArch = yield* shellOf(archivedThread);
+        assert.equal(afterArch?.projectId, domainProjectId);
+        assert.equal(afterArch?.worktreePath, worktreeDir);
+        assert.equal(afterArch?.branch, "old-branch");
+        assert.isNotNull(afterArch?.archivedAt);
+
+        yield* workspace.reassignProject({ threadId: subagentThread, projectId: domainProjectId });
+        const afterSub = yield* shellOf(subagentThread);
+        assert.equal(afterSub?.projectId, domainProjectId);
+        assert.equal(afterSub?.worktreePath, worktreeDir);
+        assert.equal(afterSub?.branch, "feat/sub");
+
+        const runningExit = yield* Effect.exit(
+          workspace.reassignProject({ threadId: runningThread, projectId: domainProjectId }),
+        );
+        assert.equal(runningExit._tag, "Failure");
+      }).pipe(Effect.scoped),
+  );
 });
 
 it.layer(Layer.fresh(layerSharedApplicationDataPlaneTest))("PR link events", (it) => {

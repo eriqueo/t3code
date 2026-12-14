@@ -346,8 +346,43 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
       Effect.orElseSucceed(() => undefined),
     );
     if (project === undefined) return;
+    let repoCwd = project.workspaceRoot;
+    const rootIsGit = yield* fileSystem
+      .exists(path.join(project.workspaceRoot, ".git"))
+      .pipe(Effect.orElseSucceed(() => false));
+    if (!rootIsGit && (project.trackedFolders?.length ?? 0) > 0) {
+      const worktreeRepoName = path.basename(path.dirname(worktreePath));
+      const matchingGitFolders: string[] = [];
+      for (const folder of project.trackedFolders ?? []) {
+        if (path.basename(folder.path) !== worktreeRepoName) continue;
+        const folderIsGit = yield* fileSystem
+          .exists(path.join(folder.path, ".git"))
+          .pipe(Effect.orElseSucceed(() => false));
+        if (folderIsGit) {
+          matchingGitFolders.push(folder.path);
+        }
+      }
+      if (matchingGitFolders.length === 1) {
+        repoCwd = matchingGitFolders[0]!;
+      } else if (matchingGitFolders.length > 1) {
+        let matched: string | undefined;
+        for (const refName of [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`]) {
+          for (const candidate of matchingGitFolders) {
+            const hasRef = yield* gitWorkflow
+              .hasCommit({ cwd: candidate, refName })
+              .pipe(Effect.orElseSucceed(() => false));
+            if (hasRef) {
+              matched = candidate;
+              break;
+            }
+          }
+          if (matched !== undefined) break;
+        }
+        repoCwd = matched ?? matchingGitFolders[0]!;
+      }
+    }
     if (pending) {
-      yield* finishPendingSubmodules({ cwd: project.workspaceRoot, worktreePath }).pipe(
+      yield* finishPendingSubmodules({ cwd: repoCwd, worktreePath }).pipe(
         Effect.mapError((cause) => new WorktreeRecreateError({ worktreePath, branch, cause })),
       );
     } else if (!setupOwed) {
@@ -357,9 +392,7 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
         branch,
       });
       yield* (leftover ? clearLeftovers(worktreePath) : Effect.void).pipe(
-        Effect.andThen(
-          recreateMissingWorktree({ cwd: project.workspaceRoot, worktreePath, branch }),
-        ),
+        Effect.andThen(recreateMissingWorktree({ cwd: repoCwd, worktreePath, branch })),
         Effect.tapError(() =>
           fileSystem.exists(path.join(worktreePath, ".git")).pipe(
             Effect.map((checkedOut) => {

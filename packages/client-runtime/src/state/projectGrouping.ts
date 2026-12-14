@@ -182,6 +182,19 @@ function deriveRepositoryScopedKey(
     : `${canonicalKey}::${relativeProjectPath}`;
 }
 
+const DOMAIN_PROJECT_ROOT_RE = /(?:^|\/)\.t3\/projects\/domain-([a-z][a-z0-9-]{1,23})$/;
+
+/**
+ * Matches T3's per-domain project roots (`~/.t3/projects/domain-<slug>`) so the same Tracker
+ * domain on different hosts collapses into one cross-host switcher entry.
+ */
+export function deriveDomainProjectKey(workspaceRoot: string): string | null {
+  const normalized = normalizeProjectPathForComparison(workspaceRoot).replaceAll("\\", "/");
+  const match = DOMAIN_PROJECT_ROOT_RE.exec(normalized);
+  const slug = match?.[1];
+  return slug ? `domain:${slug}` : null;
+}
+
 function deriveLogicalProjectKey(
   project: Pick<
     EnvironmentProject,
@@ -200,6 +213,7 @@ function deriveLogicalProjectKey(
 
   return (
     deriveRepositoryScopedKey(project, groupingMode) ??
+    deriveDomainProjectKey(project.workspaceRoot) ??
     derivePhysicalProjectKey(project) ??
     scopedProjectKey(scopeProjectRef(project.environmentId, project.id))
   );

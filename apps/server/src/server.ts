@@ -259,6 +259,7 @@ import * as WorkflowForge from "./workflows/WorkflowForge.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTaskSuccessor from "./tracker/ScheduledTaskSuccessor.ts";
+import * as TrackerDomainProjectSync from "./tracker/TrackerDomainProjectSync.ts";
 import * as TrackerHub from "./tracker/TrackerHub.ts";
 import * as TrackerThreadTitles from "./tracker/TrackerThreadTitles.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
@@ -835,6 +836,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ReplayMarkers.layer,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
   TrackerThreadTitles.layer.pipe(Layer.provide(TrackerHub.layer)),
+  TrackerDomainProjectSync.layer.pipe(Layer.provide(TrackerHub.layer)),
 )
   .pipe(
     Layer.provideMerge(layerOrchestrationApplication),

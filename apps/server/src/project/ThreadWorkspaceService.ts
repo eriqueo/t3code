@@ -1,5 +1,6 @@
 import {
   CommandId,
+  type OrchestrationV2DispatchCommandResult,
   type OrchestrationV2ThreadShell,
   ProjectId,
   type ThreadId,
@@ -70,6 +71,21 @@ export class ThreadWorkspaceService extends Context.Service<
     readonly promote: (input: {
       readonly threadId: ThreadId;
     }) => Effect.Effect<{ readonly projectId: ProjectId }, ThreadWorkspaceError>;
+    /**
+     * Reassigns an idle thread (including settled, archived, and subagent threads) to another
+     * project while preserving its worktreePath, branch, linked PRs, and effective cwd.
+     */
+    readonly reassignProject: (input: {
+      readonly threadId: ThreadId;
+      readonly projectId: ProjectId;
+      readonly preserveCwd?: boolean;
+    }) => Effect.Effect<
+      {
+        readonly projectId: ProjectId;
+        readonly sequence: OrchestrationV2DispatchCommandResult["sequence"];
+      },
+      ThreadWorkspaceError
+    >;
   }
 >()("t3/project/ThreadWorkspaceService") {}
 
@@ -391,7 +407,40 @@ const make = Effect.gen(function* () {
     (effect, input) => moves.withLock(input.threadId, effect),
   );
 
-  return ThreadWorkspaceService.of({ promote, moveWorkspace });
+  const reassignProject: ThreadWorkspaceService["Service"]["reassignProject"] = Effect.fn(
+    "ThreadWorkspaceService.reassignProject",
+  )(
+    function* ({ threadId, projectId, preserveCwd }) {
+      const commandId = CommandId.make(`thread-project-reassign:${yield* randomId}`);
+      const result = yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          const dispatched = yield* threads
+            .dispatch({
+              type: "thread.project.reassign",
+              commandId,
+              threadId,
+              projectId,
+              ...(preserveCwd === undefined ? {} : { preserveCwd }),
+            })
+            .pipe(Effect.mapError(workspaceFailure("Could not reassign the thread's project.")));
+          yield* scheduledTasks
+            .moveThreadTasks({ threadIds: [threadId], projectId })
+            .pipe(
+              Effect.mapError(
+                fail(
+                  "The thread moved, but its scheduled tasks could not be updated. Retry the move.",
+                ),
+              ),
+            );
+          return dispatched;
+        }),
+      );
+      return { projectId, sequence: result.sequence };
+    },
+    (effect, input) => moves.withLock(input.threadId, effect),
+  );
+
+  return ThreadWorkspaceService.of({ promote, moveWorkspace, reassignProject });
 });
 
 export const layer = Layer.effect(ThreadWorkspaceService, make);

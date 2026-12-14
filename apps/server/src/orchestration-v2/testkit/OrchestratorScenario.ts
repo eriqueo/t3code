@@ -193,6 +193,7 @@ function commandThreadIds(command: OrchestrationV2Command): ReadonlyArray<Thread
     case "provider.switch":
     case "thread.decisionDigest.upsert":
     case "thread.decisionDigest.submit":
+    case "thread.project.reassign":
       return [command.threadId];
     case "delegated_task.request":
     case "delegated_task.wake-policy":
