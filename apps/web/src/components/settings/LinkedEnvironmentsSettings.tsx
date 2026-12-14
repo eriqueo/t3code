@@ -1,9 +1,10 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   linkBackBlockLabel,
   linkBatchFailureLabel,
   linkWithMintedCode,
 } from "@t3tools/client-runtime/link-batch";
+import { connectLinkedEnvironment } from "@t3tools/client-runtime/linked-thread";
 import {
   ANOTHER_ADDRESS,
   type LinkPairingInput,
@@ -25,12 +26,14 @@ import { peerLinkHealth, type PeerLinkHealth } from "@t3tools/client-runtime/sta
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
-import { PlusIcon } from "lucide-react";
+import { PlugIcon, PlusIcon } from "lucide-react";
 import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { type ReactNode, useId, useRef, useState } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
+import { connectPairing, reachesEnvironment } from "~/connection/onboarding";
 import { useEnvironment } from "~/state/environments";
+import { addEnvironmentPrefillAtom } from "~/state/linkedThreadView";
 import { mintPairingCodeOn } from "~/state/peerPairingCode";
 import {
   peerLinkEnvironment,
@@ -179,8 +182,70 @@ function LinkedEnvironmentRow({
   const m = useMessages();
   const nowMinute = useNowMinute();
   const health = peerLinkHealth(link, DateTime.makeUnsafe(nowMinute));
+  const alreadySaved = useEnvironment(link.environmentId) !== undefined;
+  const canPairClient = useAtomValue(peerLinkEnvironment.pairClient.permissionAtom(environmentId));
   const canUnlink = useAtomValue(peerLinkEnvironment.unlink.permissionAtom(environmentId));
   const { busy, forget } = useForgetPeerLink(environmentId, link);
+  const setPrefill = useAtomSet(addEnvironmentPrefillAtom);
+  const quiet = { reportFailure: false, reportDefect: false } as const;
+  const requestPairing = useAtomCommand(peerLinkEnvironment.pairClient, quiet);
+  const reaches = useAtomCommand(reachesEnvironment, quiet);
+  const pair = useAtomCommand(connectPairing, quiet);
+  const [connecting, setConnecting] = useState(false);
+  const canAddToDevice =
+    !alreadySaved && canPairClient && link.access === "full-access" && health.kind === "reachable";
+
+  const addToThisDevice = async () => {
+    setConnecting(true);
+    try {
+      const outcome = await connectLinkedEnvironment({
+        label: link.label,
+        requestPairing: async () => {
+          const result = await requestPairing({
+            environmentId,
+            input: { environmentId: link.environmentId },
+          });
+          return result._tag === "Success" ? result.value : null;
+        },
+        reaches: async (host) => {
+          const result = await reaches({ host, environmentId: link.environmentId });
+          return result._tag === "Success" && result.value;
+        },
+        pair: async ({ host, pairingCode }) => {
+          const result = await pair({
+            host,
+            pairingCode,
+            expectedEnvironmentId: link.environmentId,
+          });
+          return result._tag === "Success";
+        },
+      });
+      if (outcome.type === "connected") {
+        toastManager.add({
+          type: "success",
+          title: gt`Connected to ${{ label: link.label }}`,
+          description: gt`This device is paired with it and can use its threads.`,
+        });
+        return;
+      }
+      if (outcome.type === "unreachable") {
+        toastManager.add({
+          type: "warning",
+          title: gt`${{ label: outcome.label }} is not reachable from this device`,
+          description: gt`Join a network it is on, such as its Tailscale network, and try again.`,
+        });
+        return;
+      }
+      setPrefill({
+        environmentId: link.environmentId,
+        label: outcome.label,
+        host: outcome.host,
+      });
+    } finally {
+      setConnecting(false);
+    }
+  };
+
   const status = peerLinkStatusText(health, gt);
   return (
     <div className={ITEM_ROW_CLASSNAME}>
@@ -207,16 +272,31 @@ function LinkedEnvironmentRow({
           </p>
           <p className="truncate text-xs text-muted-foreground/80">{link.urls.join(", ")}</p>
         </div>
-        {canUnlink ? (
-          <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
-            <Button
-              size="xs"
-              variant="destructive-outline"
-              disabled={busy}
-              onClick={() => void forget()}
-            >
-              {busy ? gt`Forgetting…` : gt`Forget`}
-            </Button>
+        {canAddToDevice || canUnlink ? (
+          <div className="flex w-full shrink-0 flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
+            {canAddToDevice ? (
+              <Button
+                size="xs"
+                variant="default"
+                className="max-md:min-h-11"
+                disabled={connecting || busy}
+                onClick={() => void addToThisDevice()}
+              >
+                <PlugIcon className="size-3" />
+                {connecting ? gt`Adding…` : gt`Add to this device`}
+              </Button>
+            ) : null}
+            {canUnlink ? (
+              <Button
+                size="xs"
+                variant="destructive-outline"
+                className="max-md:min-h-11"
+                disabled={busy || connecting}
+                onClick={() => void forget()}
+              >
+                {busy ? gt`Forgetting…` : gt`Forget`}
+              </Button>
+            ) : null}
           </div>
         ) : null}
       </div>
