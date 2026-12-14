@@ -3154,6 +3154,20 @@ it("starts one blocker review from a queue with nothing to assign (infra-523)", 
   state.pulse = blockedOnly;
   await screen.rerender(panel());
   await expect.element(button).toBeEnabled();
+
+  state.pulse = {
+    ...blockedOnly,
+    tickets: Array.from({ length: 50 }, (_, index) => ({
+      id: `infra-${100 + index}`,
+      title: `Assigned ticket ${index + 1}`,
+      status: "owned",
+      urgent: true,
+    })),
+    ticketsTruncated: true,
+    ticketCounts: { total: 51, open: 0, owned: 50, claimed: 0, urgent: 50, blocked: 1 },
+  };
+  await screen.rerender(panel());
+  await expect.element(button).toBeEnabled();
   await expect.element(screen.getByText("No tickets to assign", { exact: true })).toBeVisible();
   await button.click();
   await expect

@@ -724,6 +724,7 @@ export const TrackerDomainPulseTicketCounts = Schema.Struct({
   claimed: Schema.Number,
   reopened: Schema.optionalKey(Schema.Number),
   stalled: Schema.optionalKey(Schema.Number),
+  blocked: Schema.optionalKey(Schema.Number),
   urgent: Schema.optionalKey(Schema.Number),
   total: Schema.optionalKey(Schema.Number),
   /** Activity totals for every active ticket, keyed by activity. */
