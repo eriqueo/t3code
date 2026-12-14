@@ -829,7 +829,40 @@ const holdsFromHub = (value: unknown): TrackerDomainHolds | null => {
               }
             : {}),
           ...(typeof item.ageSec === "number" ? { ageSec: item.ageSec } : {}),
+          ...optionalTexts(item, ["runId"] as const),
+          ...(typeof item.retryOf === "object" &&
+          item.retryOf !== null &&
+          !Array.isArray(item.retryOf)
+            ? {
+                retryOf: optionalTexts(record(item.retryOf), [
+                  "state",
+                  "head",
+                  "reason",
+                  "runId",
+                  "at",
+                ] as const),
+              }
+            : {}),
         })),
+    }));
+  const rawRun = record(raw.trainRun);
+  const trainRun =
+    text(rawRun.train) === ""
+      ? null
+      : {
+          train: text(rawRun.train),
+          ...optionalTexts(rawRun, ["id", "startedAt", "stage", "stageAt"] as const),
+        };
+  const trainDrops = list(raw.trainDrops)
+    .map(record)
+    .filter((drop) => text(drop.item) !== "" && text(drop.repo) !== "")
+    .map((drop) => ({
+      state: text(drop.state) || "dropped",
+      item: text(drop.item),
+      title: text(drop.title) || text(drop.item),
+      repo: text(drop.repo),
+      ...optionalTexts(drop, ["branch", "head", "reason", "runId", "at", "link"] as const),
+      ...(typeof drop.ageSec === "number" ? { ageSec: drop.ageSec } : {}),
     }));
   const watches = list(raw.watches)
     .map(record)
@@ -905,6 +938,8 @@ const holdsFromHub = (value: unknown): TrackerDomainHolds | null => {
     soaks,
     ...(raw.watchesTruncated === true ? { watchesTruncated: true } : {}),
     ...(raw.soaksTruncated === true ? { soaksTruncated: true } : {}),
+    ...(trainRun === null ? {} : { trainRun }),
+    ...(trainDrops.length === 0 ? {} : { trainDrops }),
   };
 };
 

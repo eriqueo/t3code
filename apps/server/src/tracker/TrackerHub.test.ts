@@ -2030,11 +2030,40 @@ describe("TrackerHub", () => {
                   ageSec: 60,
                   since: "2026-12-10T10:00:00Z",
                   ownerTitle: "Fix P1",
+                  runId: "fleet-20261210T095900-603",
+                  retryOf: {
+                    state: "dropped",
+                    head: "5265557e1126",
+                    reason: "breaks gate",
+                    at: null,
+                  },
                 },
                 { state: "waiting", title: "no item" },
               ],
             },
             { items: [] },
+          ],
+          trainRun: {
+            train: "fleet",
+            id: "fleet-20261210T095900-603",
+            startedAt: "2026-12-10T09:59:00-07:00",
+            stage: "gate4-hwc-work",
+            stageAt: "",
+          },
+          trainDrops: [
+            {
+              state: "dropped",
+              item: "p3",
+              title: "P3",
+              repo: "tracker",
+              branch: "fix-p3",
+              head: "5265557e1126",
+              reason: "breaks tracker-rust-contracts (the tracker gate)",
+              runId: "fleet-20261210T091400-111",
+              at: "2026-12-10T09:16:00-07:00",
+              ageSec: 120,
+            },
+            { state: "dropped", repo: "tracker" },
           ],
           watches: [
             {
@@ -2099,8 +2128,30 @@ describe("TrackerHub", () => {
             ageSec: 60,
             since: "2026-12-10T10:00:00Z",
             ownerTitle: "Fix P1",
+            runId: "fleet-20261210T095900-603",
+            retryOf: { state: "dropped", head: "5265557e1126", reason: "breaks gate" },
           },
         ],
+      },
+    ]);
+    assert.deepStrictEqual(pulse.holds?.trainRun, {
+      train: "fleet",
+      id: "fleet-20261210T095900-603",
+      startedAt: "2026-12-10T09:59:00-07:00",
+      stage: "gate4-hwc-work",
+    });
+    assert.deepStrictEqual(pulse.holds?.trainDrops, [
+      {
+        state: "dropped",
+        item: "p3",
+        title: "P3",
+        repo: "tracker",
+        branch: "fix-p3",
+        head: "5265557e1126",
+        reason: "breaks tracker-rust-contracts (the tracker gate)",
+        runId: "fleet-20261210T091400-111",
+        at: "2026-12-10T09:16:00-07:00",
+        ageSec: 120,
       },
     ]);
     assert.deepStrictEqual(pulse.holds?.watches, [

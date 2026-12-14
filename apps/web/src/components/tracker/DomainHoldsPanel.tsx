@@ -5,7 +5,9 @@ import type {
   TrackerDomainPulse,
   TrackerHoldSoak,
   TrackerHoldTrain,
+  TrackerHoldTrainDrop,
   TrackerHoldTrainItem,
+  TrackerHoldTrainRun,
   TrackerHoldWatch,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
@@ -17,7 +19,7 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { formatMonthDayTime } from "../../timestampFormat";
+import { formatDayAwareTimestamp, formatMonthDayTime } from "../../timestampFormat";
 import { ScheduledRelativeLabel } from "../settings/ScheduledRelativeLabel";
 import { scheduleLabel } from "../settings/scheduledTasksSettings.logic";
 import { Badge } from "../ui/badge";
@@ -39,7 +41,9 @@ export function holdCounts(
   holds: TrackerDomainHolds | undefined,
   extras: { readonly pendingReleases: number; readonly timers: number },
 ): Readonly<Record<HoldClassId, number>> {
-  const trainItems = (holds?.trains ?? []).reduce((sum, train) => sum + train.items.length, 0);
+  const trainItems =
+    (holds?.trains ?? []).reduce((sum, train) => sum + train.items.length, 0) +
+    (holds?.trainDrops?.length ?? 0);
   const watches = holds?.watches ?? [];
   const pr = watches.filter(isPrWatch).length;
   return {
@@ -65,6 +69,36 @@ function formatAge(seconds: number): string {
 function when(iso: string | undefined): string | null {
   if (iso === undefined) return null;
   return formatMonthDayTime(iso) || iso;
+}
+
+/** `13:14` today, `yesterday at 13:14` or a date before that, in the user's clock format. */
+function useClock(): (iso: string | undefined) => string | null {
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  return (iso) => {
+    if (iso === undefined) return null;
+    return formatDayAwareTimestamp(iso, timestampFormat) || iso;
+  };
+}
+
+/** Seconds since `iso`, or null when it does not parse. */
+function secondsSince(iso: string | undefined): number | null {
+  if (iso === undefined) return null;
+  const at = Date.parse(iso);
+  return Number.isNaN(at) ? null : Math.max(0, (Date.now() - at) / 1000);
+}
+
+/**
+ * A run log's name as a stage: `gate4-hwc-work` is gate 4 on hwc-work, `tracker-gate1` the
+ * tracker lane's first gate, `publish` the release itself. Other names show as written.
+ */
+function trainStageLabel(stage: string, gt: Gt): string {
+  const hostGate = /^gate(\d+)-(.+)$/.exec(stage);
+  if (hostGate !== null) return gt`Gate ${{ n: hostGate[1] }} · ${{ what: hostGate[2] }}`;
+  const laneGate = /^([a-z0-9]+)-gate(\d+)$/.exec(stage);
+  if (laneGate !== null) return gt`${{ lane: laneGate[1] }} gate ${{ n: laneGate[2] }}`;
+  if (stage === "publish") return gt`Publishing`;
+  if (stage === "results") return gt`Writing results`;
+  return stage;
 }
 
 function watchState(
@@ -183,6 +217,8 @@ function HoldSection(props: {
   readonly title: string;
   readonly count: number;
   readonly hint: string;
+  /** Shown above the list or the empty hint, such as the running train. */
+  readonly lead?: ReactNode;
   readonly children: ReactNode;
 }) {
   return (
@@ -193,6 +229,7 @@ function HoldSection(props: {
           {props.count}
         </span>
       </div>
+      {props.lead}
       {props.count === 0 ? (
         <p className="text-xs text-muted-foreground">{props.hint}</p>
       ) : (
@@ -209,8 +246,23 @@ function TrainItemRow(props: {
   readonly item: TrackerHoldTrainItem;
 }) {
   const gt = useGT();
+  const clock = useClock();
   const { item } = props;
   const inFlight = item.state === "in-flight";
+  // Shipping: since the train took it. Waiting: since it was queued.
+  const startedAt = clock(inFlight ? (item.since ?? item.at) : item.at);
+  const age = item.ageSec === undefined ? null : formatAge(item.ageSec);
+  const timing =
+    startedAt === null
+      ? age
+      : age === null
+        ? inFlight
+          ? gt`started ${{ time: startedAt }}`
+          : gt`queued ${{ time: startedAt }}`
+        : inFlight
+          ? gt`started ${{ time: startedAt }} · ${{ age }}`
+          : gt`queued ${{ time: startedAt }} · ${{ age }}`;
+  const retryAt = clock(item.retryOf?.at);
   return (
     <li
       data-hold-train-item={`${props.repo}/${item.item}`}
@@ -229,14 +281,38 @@ function TrainItemRow(props: {
           />
         </span>
       </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-        <span className="font-mono">{props.repo}</span>
-        {item.ageSec !== undefined ? (
-          <span className="tabular-nums">{formatAge(item.ageSec)}</span>
+      <p
+        className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 font-mono text-xs text-muted-foreground"
+        data-hold-train-change="true"
+      >
+        <span className="shrink-0">{props.repo}</span>
+        {item.branch !== undefined ? (
+          <span className="min-w-0 wrap-anywhere text-foreground">{item.branch}</span>
         ) : null}
-      </div>
+      </p>
+      {timing !== null ? (
+        <p className="text-xs tabular-nums text-muted-foreground" data-hold-train-timing="true">
+          {timing}
+        </p>
+      ) : null}
+      {item.retryOf !== undefined ? (
+        <p
+          className="line-clamp-3 text-xs leading-relaxed wrap-anywhere text-foreground"
+          data-hold-train-retry="true"
+        >
+          {retryAt !== null
+            ? gt`Retry after a drop at ${{ time: retryAt }}`
+            : gt`Retry after a drop`}
+          {item.retryOf.reason !== undefined ? `: ${item.retryOf.reason}` : null}
+        </p>
+      ) : null}
       <Drilldown group={`holds-${props.domainId}`} label={gt`Details`}>
         <dl className="flex min-w-0 flex-col gap-1">
+          {item.runId !== undefined ? (
+            <Field label={gt`Run`}>
+              <span className="font-mono wrap-anywhere">{item.runId}</span>
+            </Field>
+          ) : null}
           {item.branch !== undefined ? (
             <Field label={gt`Branch`}>
               <span className="font-mono wrap-anywhere">{item.branch}</span>
@@ -308,6 +384,120 @@ function TrainGroup(props: {
         ))}
       </ul>
     </div>
+  );
+}
+
+/** The release train running now: which run, since when, and the gate it is on. */
+function TrainRunStrip(props: { readonly run: TrackerHoldTrainRun }) {
+  const gt = useGT();
+  const clock = useClock();
+  const { run } = props;
+  const started = clock(run.startedAt);
+  const stageAge = secondsSince(run.stageAt);
+  return (
+    <div
+      role="status"
+      data-train-run={run.id ?? run.train}
+      className="flex min-w-0 flex-col gap-1 border border-border bg-card px-2.5 py-2"
+    >
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+        <Badge variant="info" size="sm">
+          {gt({ context: "a release train in progress" })`Running`}
+        </Badge>
+        <span className="min-w-0 text-sm font-medium wrap-anywhere text-foreground">
+          {started !== null
+            ? gt`${{ train: run.train }} train since ${{ time: started }}`
+            : gt`${{ train: run.train }} train`}
+        </span>
+      </div>
+      {run.stage !== undefined ? (
+        <p className="text-xs wrap-anywhere text-foreground" data-train-run-stage="true">
+          {stageAge !== null
+            ? gt`Now at ${{ stage: trainStageLabel(run.stage, gt) }} · ${{ age: formatAge(stageAge) }} ago`
+            : gt`Now at ${{ stage: trainStageLabel(run.stage, gt) }}`}
+        </p>
+      ) : null}
+      {run.id !== undefined ? (
+        <p className="font-mono text-xs wrap-anywhere text-muted-foreground">{run.id}</p>
+      ) : null}
+    </div>
+  );
+}
+
+/** A change a recent run dropped or left failing, so it never leaves the tab unseen. */
+function TrainDropRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly domainId: string;
+  readonly drop: TrackerHoldTrainDrop;
+}) {
+  const gt = useGT();
+  const clock = useClock();
+  const { drop } = props;
+  const failing = drop.state === "live-but-failing";
+  const at = clock(drop.at);
+  const age = drop.ageSec === undefined ? null : formatAge(drop.ageSec);
+  return (
+    <li
+      data-hold-train-drop={`${drop.repo}/${drop.item}`}
+      className="flex min-w-0 flex-col gap-1 px-2.5 py-2"
+    >
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+        <Badge variant="error" size="sm">
+          {failing
+            ? gt`Live, check failing`
+            : gt({ context: "a release train dropped it" })`Dropped`}
+        </Badge>
+        <span className="min-w-0 text-sm font-medium wrap-anywhere text-foreground">
+          <UnifiedProjectTitle
+            environmentId={props.environmentId}
+            title={drop.title}
+            link={drop.link}
+            hubProject={drop.item}
+          />
+        </span>
+      </div>
+      <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 font-mono text-xs text-muted-foreground">
+        <span className="shrink-0">{drop.repo}</span>
+        {drop.branch !== undefined ? (
+          <span className="min-w-0 wrap-anywhere text-foreground">{drop.branch}</span>
+        ) : null}
+      </p>
+      {drop.reason !== undefined ? (
+        <p
+          className="line-clamp-3 text-xs leading-relaxed wrap-anywhere text-foreground"
+          data-hold-train-drop-reason="true"
+        >
+          {drop.reason}
+        </p>
+      ) : null}
+      {at !== null ? (
+        <p className="text-xs tabular-nums text-muted-foreground">
+          {age !== null ? gt`${{ time: at }} · ${{ age }} ago` : at}
+        </p>
+      ) : null}
+      <Drilldown group={`holds-${props.domainId}`} label={gt`Details`}>
+        <dl className="flex min-w-0 flex-col gap-1">
+          {drop.reason !== undefined ? (
+            <Field label={gt`Reason`}>
+              <span className="wrap-anywhere">{drop.reason}</span>
+            </Field>
+          ) : null}
+          {drop.runId !== undefined ? (
+            <Field label={gt`Run`}>
+              <span className="font-mono wrap-anywhere">{drop.runId}</span>
+            </Field>
+          ) : null}
+          {drop.head !== undefined ? (
+            <Field label={gt`Commit`}>
+              <span className="font-mono">{drop.head}</span>
+            </Field>
+          ) : null}
+        </dl>
+        <ExternalLink href={`${TRACKER_PUBLIC_URL}/p/${encodeURIComponent(drop.item)}`}>
+          <T>Open project in Hub</T>
+        </ExternalLink>
+      </Drilldown>
+    </li>
   );
 }
 
@@ -703,8 +893,30 @@ export function DomainHoldsPanel(props: {
           title={gt`Release Trains`}
           count={counts.trains}
           hint={gt`Nothing from this domain is queued on a release train.`}
+          lead={
+            props.holds?.trainRun !== undefined ? (
+              <TrainRunStrip run={props.holds.trainRun} />
+            ) : null
+          }
         >
           <div className="flex min-w-0 flex-col gap-3">
+            {(props.holds?.trainDrops ?? []).length > 0 ? (
+              <div className="flex min-w-0 flex-col gap-1" data-hold-train-drops="true">
+                <h4 className="font-mono text-xs uppercase tracking-wide text-destructive-foreground">
+                  <T>Dropped in the last day</T>
+                </h4>
+                <ul className="flex min-w-0 flex-col divide-y divide-border border border-destructive/60 bg-card">
+                  {(props.holds?.trainDrops ?? []).map((drop) => (
+                    <TrainDropRow
+                      key={`${drop.repo}:${drop.item}`}
+                      environmentId={props.environmentId}
+                      domainId={props.domainId}
+                      drop={drop}
+                    />
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             {(props.holds?.trains ?? []).map((train) => (
               <TrainGroup
                 key={train.repo}

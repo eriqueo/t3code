@@ -554,6 +554,19 @@ export const TrackerDomainPulseTicket = Schema.Struct({
 });
 export type TrackerDomainPulseTicket = typeof TrackerDomainPulseTicket.Type;
 
+/** The drop (or failing release) a requeued train entry retries. */
+export const TrackerHoldTrainRetry = Schema.Struct({
+  state: Schema.optionalKey(Schema.String),
+  /** The dropped head, shortened to 12 characters. */
+  head: Schema.optionalKey(Schema.String),
+  /** Why it dropped, without the log path; capped by the hub. */
+  reason: Schema.optionalKey(Schema.String),
+  /** The run that dropped it, e.g. `fleet-20261214T131419-603`. */
+  runId: Schema.optionalKey(Schema.String),
+  at: Schema.optionalKey(Schema.String),
+});
+export type TrackerHoldTrainRetry = typeof TrackerHoldTrainRetry.Type;
+
 /** One project's entry on a release train (`GET /api/v1/trains/{repo}`), this domain only. */
 export const TrackerHoldTrainItem = Schema.Struct({
   state: Schema.Literals(["waiting", "in-flight"]),
@@ -571,8 +584,42 @@ export const TrackerHoldTrainItem = Schema.Struct({
   /** The conversation that queued it. */
   ownerTitle: Schema.optionalKey(Schema.String),
   link: Schema.optionalKey(Schema.String),
+  /** In flight: the run that took it, e.g. `fleet-20261214T131419-603`. */
+  runId: Schema.optionalKey(Schema.String),
+  /** This entry was pushed again after a drop: the drop it retries. */
+  retryOf: Schema.optionalKey(TrackerHoldTrainRetry),
 });
 export type TrackerHoldTrainItem = typeof TrackerHoldTrainItem.Type;
+
+/** The release train running now (fleet-wide, the same in every domain). */
+export const TrackerHoldTrainRun = Schema.Struct({
+  /** What it runs: `fleet`, `nixos`, `harness` or `t3`. */
+  train: Schema.String,
+  /** Its run id and log folder name, e.g. `fleet-20261214T131419-603`; absent until known. */
+  id: Schema.optionalKey(Schema.String),
+  startedAt: Schema.optionalKey(Schema.String),
+  /** The newest log in the run's folder, e.g. `tracker-gate1`, `gate4-hwc-work`, `publish`. */
+  stage: Schema.optionalKey(Schema.String),
+  stageAt: Schema.optionalKey(Schema.String),
+});
+export type TrackerHoldTrainRun = typeof TrackerHoldTrainRun.Type;
+
+/** A train entry of this domain that a run in the last day dropped or left failing. */
+export const TrackerHoldTrainDrop = Schema.Struct({
+  /** `dropped` or `live-but-failing`. */
+  state: Schema.String,
+  item: Schema.String,
+  title: Schema.String,
+  repo: Schema.String,
+  branch: Schema.optionalKey(Schema.String),
+  head: Schema.optionalKey(Schema.String),
+  reason: Schema.optionalKey(Schema.String),
+  runId: Schema.optionalKey(Schema.String),
+  at: Schema.optionalKey(Schema.String),
+  ageSec: Schema.optionalKey(Schema.Number),
+  link: Schema.optionalKey(Schema.String),
+});
+export type TrackerHoldTrainDrop = typeof TrackerHoldTrainDrop.Type;
 
 export const TrackerHoldTrain = Schema.Struct({
   repo: Schema.String,
@@ -662,6 +709,10 @@ export const TrackerDomainHolds = Schema.Struct({
   trains: Schema.Array(TrackerHoldTrain),
   watches: Schema.Array(TrackerHoldWatch),
   soaks: Schema.Array(TrackerHoldSoak),
+  /** The release train running now; absent when none runs or on older hubs. */
+  trainRun: Schema.optionalKey(TrackerHoldTrainRun),
+  /** This domain's entries dropped or failing in the last day, newest first. */
+  trainDrops: Schema.optionalKey(Schema.Array(TrackerHoldTrainDrop)),
   watchesTruncated: Schema.optionalKey(Schema.Boolean),
   soaksTruncated: Schema.optionalKey(Schema.Boolean),
 });

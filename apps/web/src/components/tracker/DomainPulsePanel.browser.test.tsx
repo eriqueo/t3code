@@ -1351,11 +1351,19 @@ it("classifies trains, PR waits, soaks, timers and dependencies with drill-down 
   expect(section("soaks").textContent).toContain("Soaks & Timers3");
   expect(section("deps").textContent).toContain("Dependency Watches1");
 
-  // Compact CEO-grade Release Trains rows: status badge, title, repo, compact age; no boilerplate or raw commands by default.
+  // Compact CEO-grade Release Trains rows: status badge, title, repo and branch, start time and
+  // age; no boilerplate or raw commands until Details opens.
   await expect.element(screen.getByText("Shipping", { exact: true })).toBeVisible();
   expect(section("trains").textContent).toContain("Waiting");
-  await expect.element(screen.getByText("7m", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("2h 5m", { exact: true })).toBeVisible();
+  const trainRow = (id: string) =>
+    screen.container.querySelector<HTMLElement>(`[data-hold-train-item="nixos/${id}"]`)!;
+  expect(trainRow("fix-fwupd").textContent).toContain("fix-infra-275-fwupd-switch-race");
+  expect(trainRow("fix-fwupd").querySelector("[data-hold-train-timing]")!.textContent).toMatch(
+    /^started .+ · 7m$/,
+  );
+  expect(trainRow("soak-work").querySelector("[data-hold-train-timing]")!.textContent).toMatch(
+    /^queued .+ · 2h 5m$/,
+  );
   await expect.element(screen.getByText("1 shipping · 3 waiting")).toBeVisible();
   expect(section("trains").textContent).not.toContain("Starts by itself");
   expect(section("trains").textContent).not.toContain("When the train lands");
@@ -1574,6 +1582,193 @@ it("keeps the Trains tab and its open drill-downs inside a 378px sidebar without
   expect(labels.length).toBeGreaterThan(0);
   for (const label of labels) {
     expect(label.scrollWidth, label.textContent ?? "").toBeLessThanOrEqual(label.clientWidth + 1);
+  }
+});
+
+it("names the running train, each change's branch and start, and recent drops in a 280px sidebar without Details or clipping", async () => {
+  await page.viewport(1360, 900);
+  // A fixed clock, so the run strip's "2m ago" does not depend on runner load.
+  const now = Date.parse("2026-12-14T13:30:00Z");
+  vi.setSystemTime(now);
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const ago = (seconds: number) => new Date(now - seconds * 1000).toISOString();
+  const runId = "fleet-20261214T131419-603";
+  const holds = sampleHolds();
+  state.pulse = {
+    ...samplePulse(),
+    holds: {
+      ...holds,
+      trainRun: {
+        train: "fleet",
+        id: runId,
+        startedAt: ago(20 * 60),
+        stage: "gate4-hwc-work",
+        stageAt: ago(120),
+      },
+      trains: [
+        {
+          repo: "tracker",
+          start: "rides-with",
+          waiting: 1,
+          inFlight: 1,
+          items: [
+            {
+              state: "in-flight",
+              item: "trains-sidebar-visibility",
+              title: "Trains sidebar shows run status",
+              branch: "trains-sidebar-visibility-with-a-very-long-unbroken-branch-name-1234567890",
+              head: "827bff1a2b3c4d5e",
+              at: ago(30 * 60),
+              since: ago(20 * 60),
+              ageSec: 20 * 60,
+              runId,
+            },
+            {
+              state: "waiting",
+              item: "infra-orchestrator",
+              title: "Infra Domain Orchestrator",
+              branch: "fix-infra-501-grants-in-pulse",
+              at: ago(5 * 60),
+              ageSec: 5 * 60,
+              retryOf: {
+                state: "dropped",
+                head: "5265557e1126",
+                reason: "tracker 5265557e1126 breaks tracker-rust-contracts (the tracker gate)",
+                runId: "fleet-20261214T125017-444",
+                at: ago(40 * 60),
+              },
+            },
+          ],
+        },
+      ],
+      trainDrops: [
+        {
+          state: "dropped",
+          item: "grants-in-pulse",
+          title: "Grants in Pulse",
+          repo: "tracker",
+          branch: "fix-infra-501-grants-in-pulse",
+          head: "5265557e1126",
+          reason:
+            "tracker 5265557e1126 breaks tracker-rust-contracts (the tracker gate): hosts_admission::investigate_tickets_endpoint_and_pulse_sweep_active_end_to_end",
+          runId,
+          at: ago(16 * 60),
+          ageSec: 16 * 60,
+        },
+        {
+          state: "live-but-failing",
+          item: "domain-workspace-unification",
+          title: "Unify domains and workspaces",
+          repo: "nixos",
+          branch: "main",
+          reason: "check failed on hwc-work: exit 4",
+          at: ago(15 * 60),
+          ageSec: 15 * 60,
+        },
+      ],
+    },
+  };
+  await using screen = await render(
+    <div style={{ width: 280, height: 878 }} className="flex min-h-0 flex-col">
+      <div
+        data-testid="tracker-scrollport"
+        className="scrollbar-gutter-both h-full min-h-0 min-w-0 overflow-y-auto"
+      >
+        <div className="mx-auto flex w-full min-w-0 max-w-2xl flex-col gap-4 p-4">
+          <DomainPulsePanel
+            environmentId={environmentId}
+            threadId="t-orch"
+            domainId="infra"
+            domainLabel="Infra"
+            domainColour={null}
+            onSendToConversation={async () => {}}
+          />
+        </div>
+      </div>
+    </div>,
+  );
+  await screen.getByRole("tab", { name: /^Trains/ }).click();
+  const section = screen.container.querySelector<HTMLElement>('[data-hold-section="trains"]')!;
+  // Two queued entries and two drops count on the section.
+  expect(section.textContent).toContain("Release Trains4");
+
+  // The run: which train, since when, the gate it is on and its id.
+  const run = section.querySelector<HTMLElement>(`[data-train-run="${runId}"]`)!;
+  expect(run.textContent).toMatch(/Running/);
+  expect(run.textContent).toMatch(/fleet train since \S/);
+  expect(run.querySelector("[data-train-run-stage]")!.textContent).toBe(
+    "Now at Gate 4 · hwc-work · 2m ago",
+  );
+  expect(run.textContent).toContain(runId);
+
+  // Every collapsed row names its change and start without opening Details.
+  for (const details of section.querySelectorAll("details")) expect(details.open).toBe(false);
+  const shipping = section.querySelector<HTMLElement>(
+    '[data-hold-train-item="tracker/trains-sidebar-visibility"]',
+  )!;
+  expect(shipping.querySelector("[data-hold-train-change]")!.textContent).toBe(
+    "trackertrains-sidebar-visibility-with-a-very-long-unbroken-branch-name-1234567890",
+  );
+  expect(shipping.querySelector("[data-hold-train-timing]")!.textContent).toMatch(
+    /^started \S.* · 20m$/,
+  );
+  // A requeued change keeps the drop it retries in view.
+  const retry = section.querySelector<HTMLElement>(
+    '[data-hold-train-item="tracker/infra-orchestrator"] [data-hold-train-retry]',
+  )!;
+  expect(retry.textContent).toMatch(
+    /^Retry after a drop at \S.*: tracker 5265557e1126 breaks tracker-rust-contracts \(the tracker gate\)$/,
+  );
+
+  // Dropped and failing entries are listed with their gate and reason.
+  const drops = section.querySelector<HTMLElement>("[data-hold-train-drops]")!;
+  expect(drops.textContent).toContain("Dropped in the last day");
+  const dropped = drops.querySelector<HTMLElement>(
+    '[data-hold-train-drop="tracker/grants-in-pulse"]',
+  )!;
+  expect(dropped.textContent).toContain("Dropped");
+  expect(dropped.textContent).toContain("fix-infra-501-grants-in-pulse");
+  expect(dropped.querySelector("[data-hold-train-drop-reason]")!.textContent).toContain(
+    "breaks tracker-rust-contracts (the tracker gate)",
+  );
+  expect(dropped.textContent).toMatch(/16m ago/);
+  expect(
+    drops.querySelector('[data-hold-train-drop="nixos/domain-workspace-unification"]')!.textContent,
+  ).toContain("Live, check failing");
+  // The run that dropped it is one tap away.
+  dropped.querySelector<HTMLElement>("summary")!.click();
+  await expect.poll(() => dropped.querySelector("details")!.open).toBe(true);
+  expect(dropped.querySelector("details")!.textContent).toContain(runId);
+
+  // Nothing clips at 280px, collapsed or with every drill-down open.
+  const scrollport = screen.container.querySelector<HTMLElement>(
+    '[data-testid="tracker-scrollport"]',
+  )!;
+  for (const open of [false, true]) {
+    for (const details of section.querySelectorAll("details")) details.open = open;
+    const right = scrollport.getBoundingClientRect().right;
+    const worst = [...section.querySelectorAll<HTMLElement>("*")]
+      .filter((element) => element.getClientRects().length > 0)
+      .reduce(
+        (acc, element) => {
+          const edge = element.getBoundingClientRect().right;
+          return edge > acc.edge ? { edge, text: (element.textContent ?? "").slice(0, 60) } : acc;
+        },
+        { edge: 0, text: "" },
+      );
+    const diagnostics = {
+      open,
+      scrollWidth: scrollport.scrollWidth,
+      clientWidth: scrollport.clientWidth,
+      right,
+      worst,
+    };
+    expect(diagnostics.scrollWidth, JSON.stringify(diagnostics)).toBeLessThanOrEqual(
+      diagnostics.clientWidth + 1,
+    );
+    expect(worst.edge, JSON.stringify(diagnostics)).toBeLessThanOrEqual(right + 1);
   }
 });
 
