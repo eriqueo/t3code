@@ -2169,6 +2169,17 @@ it("keeps all four tabs and every open Pulse card inside a 280px sidebar with no
   const scrollport = screen.container.querySelector<HTMLElement>(
     '[data-testid="tracker-scrollport"]',
   )!;
+  // Each tab name stays whole: "Project" over "s" reads as two words.
+  const tabs = [...screen.container.querySelectorAll<HTMLElement>('[role="tab"]')];
+  expect(tabs).toHaveLength(4);
+  for (const tab of tabs) {
+    const label = [...tab.childNodes].find((node) => node.nodeType === Node.TEXT_NODE);
+    expect(label?.textContent, tab.textContent ?? "").toMatch(/^(Pulse|Tickets|Projects|Trains)$/);
+    const range = document.createRange();
+    range.selectNodeContents(label!);
+    const lines = new Set([...range.getClientRects()].map((rect) => Math.round(rect.top)));
+    expect(lines.size, `${label!.textContent} wraps onto ${lines.size} lines`).toBe(1);
+  }
   for (const tab of ["Pulse", "Tickets", "Projects", "Trains"]) {
     const tabButton = screen.getByRole("tab", { name: new RegExp(`^${tab}`) });
     await tabButton.click();

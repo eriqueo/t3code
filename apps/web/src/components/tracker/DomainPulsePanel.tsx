@@ -265,7 +265,7 @@ function PendingReleaseApprovalList(props: {
 
 const MOVED_CAP = 8;
 const PULSE_TAB_CLASS =
-  "flex min-h-11 min-w-0 flex-wrap items-center justify-center gap-x-1 border-b-2 border-transparent px-1 py-1.5 text-center text-sm font-medium wrap-anywhere text-foreground data-active:border-primary data-active:font-semibold focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:min-h-8";
+  "flex min-h-11 min-w-0 flex-wrap items-center justify-center gap-x-1 border-b-2 border-transparent px-1 py-1.5 text-center text-sm font-medium wrap-break-word text-foreground data-active:border-primary data-active:font-semibold focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:min-h-8";
 
 function isActionablePulseWait(
   wait: TrackerDomainPulseWait,
@@ -2120,7 +2120,7 @@ export function DomainPulsePanel(props: {
       <Tabs.Root defaultValue="pulse" className="min-w-0">
         <Tabs.List
           aria-label={gt`Domain sections`}
-          className="sticky top-0 z-10 grid min-w-0 grid-cols-4 border-b border-border bg-background"
+          className="sticky top-0 z-10 grid min-w-0 grid-cols-[repeat(4,minmax(min-content,1fr))] border-b border-border bg-background"
         >
           <Tabs.Tab value="pulse" className={PULSE_TAB_CLASS}>
             <T>Pulse</T>
