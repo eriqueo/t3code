@@ -1295,7 +1295,9 @@ function DomainTicketList(props: {
 
                         {ticket.ownerSummary !== undefined ? (
                           <p className="min-w-0 text-xs leading-relaxed wrap-anywhere text-foreground">
-                            {gt`Owner says: ${{ summary: ticket.ownerSummary }}`}
+                            {ticket.owner?.startsWith("delegate:")
+                              ? ticket.ownerSummary
+                              : gt`Owner says: ${{ summary: ticket.ownerSummary }}`}
                           </p>
                         ) : null}
 

@@ -1647,7 +1647,14 @@ it.each([false, true])("uses older-hub activity fallback (truncated: %s)", async
         activity: "working",
         ownerSummary: "Reproducing the race",
       },
-      { id: "infra-2", status: "owned", title: "Parked owner", owner: "fix-2", activity: "queued" },
+      {
+        id: "infra-2",
+        status: "owned",
+        title: "Parked owner",
+        owner: "delegate:review",
+        activity: "queued",
+        ownerSummary: "T3 worker completed. Ticket still assigned.",
+      },
       { id: "infra-3", status: "claimed", title: "Cache fix", activity: "verifying" },
       { id: "infra-4", status: "open", title: "Nobody yet", activity: "unassigned" },
       { id: "infra-5", status: "open", title: "Old hub ticket" },
@@ -1688,6 +1695,9 @@ it.each([false, true])("uses older-hub activity fallback (truncated: %s)", async
     expect(tally("unknown")).toBe("1 Assigned · activity unknown");
   }
   await expect.element(screen.getByText("Owner says: Reproducing the race")).toBeVisible();
+  await expect
+    .element(screen.getByText("T3 worker completed. Ticket still assigned.", { exact: true }))
+    .toBeVisible();
   const badge = (id: string) =>
     screen.container.querySelector(`[data-ticket-id="${id}"] [data-ticket-activity]`);
   expect(badge("infra-1")?.getAttribute("data-ticket-activity")).toBe("working");
