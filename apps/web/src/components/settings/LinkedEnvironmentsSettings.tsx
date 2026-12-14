@@ -182,7 +182,7 @@ function LinkedEnvironmentRow({
   const m = useMessages();
   const nowMinute = useNowMinute();
   const health = peerLinkHealth(link, DateTime.makeUnsafe(nowMinute));
-  const alreadySaved = useEnvironment(link.environmentId) !== undefined;
+  const alreadySaved = useEnvironment(link.environmentId) !== null;
   const canPairClient = useAtomValue(peerLinkEnvironment.pairClient.permissionAtom(environmentId));
   const canUnlink = useAtomValue(peerLinkEnvironment.unlink.permissionAtom(environmentId));
   const { busy, forget } = useForgetPeerLink(environmentId, link);
