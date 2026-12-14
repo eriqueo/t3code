@@ -139,7 +139,15 @@ function SettingsSectionIcon({ to }: { to: SettingsPath }) {
   return <Icon className="size-4 shrink-0 text-(--sidebar-icon-color)" />;
 }
 
-export function SettingsSidebarNav({ pathname }: { pathname: string }) {
+export function SettingsSidebarNav({
+  pathname,
+  mobileOpen = false,
+  onMobileOpenChange,
+}: {
+  pathname: string;
+  mobileOpen?: boolean;
+  onMobileOpenChange?: (open: boolean) => void;
+}) {
   const gt = useGT();
   const m = useMessages();
   const navArea = workspaceAreaProps("settings-nav", 0, gt`Settings sections`);
@@ -217,6 +225,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
 
   const handleSectionClick = (to: SettingsPath) => {
     setCompactSearchOpen(false);
+    onMobileOpenChange?.(false);
     void navigate({
       to,
       hash: "",
@@ -230,10 +239,12 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     setScrollActiveResult(true);
     setActiveResultIndex(0);
   };
-  // The narrow nav collapses to an icon strip with no room for results.
-  if (isNarrow && isSearching && !compactSearchOpen) clearSearch();
+  const mobileExpanded = mobileOpen || compactSearchOpen;
+  // The narrow nav stays closed until opened, so clear stale search when collapsed.
+  if (isNarrow && isSearching && !mobileExpanded) clearSearch();
   const handleSearchResultClick = (item: SettingsSearchItem) => {
     setCompactSearchOpen(false);
+    onMobileOpenChange?.(false);
     const targetId = item.targetId ?? item.id;
     revealSettingsSearchTarget(targetId);
     if (pathname === item.to && currentHash.replace(/^#/, "") === targetId) {
@@ -324,18 +335,37 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
         }
       }}
       className={cn(
-        "flex w-60 shrink-0 flex-col border-e bg-sidebar text-sidebar-foreground max-md:w-14",
-        compactSearchOpen &&
-          "max-md:absolute max-md:inset-y-0 max-md:start-0 max-md:z-10 max-md:w-full",
+        "flex w-60 shrink-0 flex-col border-e bg-sidebar text-sidebar-foreground",
+        mobileExpanded
+          ? "max-md:absolute max-md:inset-0 max-md:z-20 max-md:w-full max-md:border-e-0"
+          : "max-md:hidden",
       )}
     >
+      <div className="flex h-14 shrink-0 items-center justify-between border-b px-4 md:hidden">
+        <span className="text-base font-semibold text-sidebar-foreground">
+          <T>Settings</T>
+        </span>
+        <Button
+          type="button"
+          size="icon"
+          variant="ghost"
+          className="size-11"
+          aria-label={gt`Close settings sections`}
+          onClick={() => {
+            setCompactSearchOpen(false);
+            onMobileOpenChange?.(false);
+          }}
+        >
+          <XIcon className="size-5" />
+        </Button>
+      </div>
       <SidebarContent className="overflow-x-hidden">
         <SidebarGroup>
           <div className="flex flex-col gap-2">
             <div
               className={cn(
-                "flex h-8 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-                !compactSearchOpen && "max-md:hidden",
+                "flex h-8 max-md:h-11 items-center gap-2 rounded-md px-2 py-1.5 text-sm max-md:text-base font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                !mobileExpanded && "max-md:hidden",
               )}
             >
               <SearchIcon className="size-4 shrink-0 text-sidebar-muted-foreground/80" />
@@ -441,7 +471,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
               </SidebarMenu>
             ) : (
               <div className="flex flex-col gap-4">
-                {compactSearchOpen ? null : (
+                {mobileExpanded ? null : (
                   <SidebarMenu className="md:hidden">
                     <SidebarMenuItem>
                       <SidebarMenuButton
@@ -464,7 +494,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                         id={`settings-nav-group-${index}`}
                         className={cn(
                           "px-2 text-xs font-medium text-sidebar-muted-foreground/80",
-                          group.headingHidden ? "sr-only" : !compactSearchOpen && "max-md:sr-only",
+                          group.headingHidden ? "sr-only" : !mobileExpanded && "max-md:sr-only",
                         )}
                       >
                         {m(group.heading)}
@@ -481,16 +511,14 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                                   data-settings-section={to}
                                   aria-current={isActive ? "page" : undefined}
                                   isActive={isActive}
+                                  className="max-md:min-h-11"
                                   onPointerEnter={() => preloadSection(to)}
                                   onFocus={() => preloadSection(to)}
                                   onClick={() => handleSectionClick(to)}
                                 >
                                   <Icon />
                                   <span
-                                    className={cn(
-                                      "truncate",
-                                      !compactSearchOpen && "max-md:sr-only",
-                                    )}
+                                    className={cn("truncate", !mobileExpanded && "max-md:sr-only")}
                                   >
                                     {m(SETTINGS_NAV_LABELS[to])}
                                   </span>

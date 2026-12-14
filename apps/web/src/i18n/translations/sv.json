@@ -7479,6 +7479,10 @@
     "."
   ],
   "d71a78d5a0b8045d": "Få hjälp",
+  "f51ea479ad6cc23b": "Primary navigation",
+  "7ab0fd51d4c6ea8b": "Tracker",
+  "957f336e59850b94": "PRs",
+  "91d4bb5c268624f3": "Uppdatera",
   "b9e49ec03efc8383": "Ingen aktiv tråd",
   "fc7b51a6f2a86236": "Välj en tråd att fortsätta i",
   "7543807a82fa9ccd": "Välj en befintlig tråd eller skapa en ny för att komma igång.",
@@ -9342,6 +9346,7 @@
     " är inte tillgängligt för det valda målet. Välj dess ägande omfång för att fortsätta."
   ],
   "5ac1024352ce36a5": "Inställningsinnehåll",
+  "9918143fb25b59c9": "Inställningsavsnitt",
   "dc06ede61ff5d1cc": "Återställ enhetens standardvärden",
   "dc82afec0b71a847": [
     "Återanslut ",
@@ -10521,6 +10526,10 @@
   ],
   "d951cb8c12ccd52e": "Öppna i…",
   "88c91fd12cf0f7d7": "Välj redigerare",
+  "cc818b9c04ff70a3": "Panels",
+  "3ed9c97f8d57c3ee": "Tråddetaljer",
+  "b0073270610de088": "Tracker",
+  "333740de16d72e06": "Right panel",
   "cdda050d769e26c1": "Växla panelen med tråddetaljer",
   "635f510f4af6bde9": ["Växla tråddetaljer (", ["shortcut"], ")"],
   "5dbd0ec36daececc": "Växla tråddetaljer",
@@ -10615,7 +10624,6 @@
   "c92235c56e643800": ["Status för leverantören ", ["provider"]],
   "05815aeb9e23e98e": ["Uppdatera status för leverantören ", ["provider"]],
   "c275e5918cdc607e": "Uppdaterar...",
-  "91d4bb5c268624f3": "Uppdatera",
   "26138075430fb558": ["Stäng fel för leverantören ", ["provider"]],
   "03535c54a4d73230": ["Stäng varning för leverantören ", ["provider"]],
   "b929b38be4ab615e": ["Stäng redo-meddelande för leverantören ", ["provider"]],
@@ -10824,7 +10832,6 @@
   "bc4f9e0dbf9ed78b": [["item"], " har lagts tillbaka."],
   "0e88ab9f5175886c": [["item"], " släpptes vid ", ["target"], "."],
   "01c4c228140e4c4d": ["Flytta ", ["name"]],
-  "3ed9c97f8d57c3ee": "Tråddetaljer",
   "43c5fbd02c6f330a": "Visa mindre",
   "28d123ab4d64cf98": [
     "Visa ",
@@ -19931,11 +19938,12 @@
     }
   ],
   "a8c2b705bbb43a80": "Inga träffar hittades.",
-  "9918143fb25b59c9": "Inställningsavsnitt",
+  "0e8167b6cc9f280c": "Close settings sections",
   "37f93cf8a394f529": "Sök",
   "776b57ff6b80a04d": "Sök i inställningar",
   "9576ed9e37ba8a78": "Rensa sökningen i inställningar",
   "df39fd80b3b9e7e7": "Sökresultat i inställningar",
+  "8a135e63b19b5636": "Settings",
   "be82bbfef472ab44": "Inga inställningar hittades",
   "6dc60d2bf74253b3": "Visa alla navigeringsposter",
   "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
@@ -21830,7 +21838,6 @@
   "2fbd421139ce3c29": "Gå tillbaka",
   "c4828c33d09ed09c": "Gå framåt",
   "18600b36873c0a35": "T3 Code start",
-  "7ab0fd51d4c6ea8b": "Tracker",
   "aba2fe3ecdb4e1ed": [
     [
       "count",

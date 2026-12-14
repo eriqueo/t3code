@@ -1,7 +1,10 @@
 import {
+  CheckIcon,
   KanbanSquareIcon,
   PanelBottomIcon,
   PanelRightIcon,
+  RefreshCwIcon,
+  SlidersHorizontalIcon,
   SquareMenuIcon,
   Maximize2Icon,
   Minimize2Icon,
@@ -9,11 +12,14 @@ import {
 import { useGT } from "gt-react";
 import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
 
+import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { cn } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { requestWorkspaceContentFocus } from "~/lib/workspaceFocus";
 
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
+import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
 import { useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
@@ -66,8 +72,110 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   onToggleRightPanel,
 }: PanelLayoutControlsProps) {
   const gt = useGT();
-  const ownerDocument = useOwnerWindow().document;
+  const ownerWindow = useOwnerWindow();
+  const ownerDocument = ownerWindow.document;
   const closeFromPanelByPointer = useRef(false);
+  const isPhone = useMediaQuery("(width < 40rem)");
+  const isStandalonePwa =
+    typeof ownerWindow !== "undefined" &&
+    (ownerWindow.matchMedia("(display-mode: standalone)").matches ||
+      (ownerWindow.navigator as { standalone?: boolean }).standalone === true);
+  const visibleControlCount =
+    Number(showThreadPanelControl) +
+    Number(showTerminalControl) +
+    Number(tracker !== undefined) +
+    Number(showRightPanelControl);
+  const anyPanelOpen =
+    (showThreadPanelControl && threadPanelOpen) ||
+    (showTerminalControl && terminalOpen) ||
+    (tracker?.open ?? false) ||
+    (showRightPanelControl && rightPanelOpen);
+
+  if (isPhone && visibleControlCount > 1) {
+    return (
+      <div
+        className="flex h-full shrink-0 items-center [-webkit-app-region:no-drag]"
+        data-panel-layout-controls
+      >
+        <Menu>
+          <MenuTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="relative size-11 shrink-0 [-webkit-app-region:no-drag]"
+                aria-label={gt`Panels`}
+                data-mobile-panels-trigger
+              />
+            }
+          >
+            <SlidersHorizontalIcon className="size-4" />
+            {anyPanelOpen ? (
+              <span
+                aria-hidden
+                className="absolute top-2.5 right-2.5 size-1.5 rounded-full bg-primary"
+              />
+            ) : null}
+          </MenuTrigger>
+          <MenuPopup align="end" className="min-w-52">
+            {showThreadPanelControl ? (
+              <MenuItem className="min-h-11" onClick={() => onToggleThreadPanel()}>
+                <SquareMenuIcon className="size-4 shrink-0" />
+                <MenuItemLabel>{gt`Thread details`}</MenuItemLabel>
+                {threadPanelOpen ? <CheckIcon className="ms-auto size-4 text-primary" /> : null}
+              </MenuItem>
+            ) : null}
+            {showTerminalControl ? (
+              <MenuItem
+                className="min-h-11"
+                disabled={!terminalAvailable}
+                onClick={() => {
+                  if (terminalAvailable) preloadThreadTerminalDrawer();
+                  onToggleTerminal();
+                }}
+              >
+                <PanelBottomIcon className="size-4 shrink-0" />
+                <MenuItemLabel>{gt`Terminal`}</MenuItemLabel>
+                {terminalOpen ? <CheckIcon className="ms-auto size-4 text-primary" /> : null}
+              </MenuItem>
+            ) : null}
+            {tracker ? (
+              <MenuItem
+                className="min-h-11"
+                disabled={!rightPanelAvailable}
+                onClick={() => tracker.onToggle()}
+              >
+                <KanbanSquareIcon className="size-4 shrink-0" />
+                <MenuItemLabel>{gt`Tracker`}</MenuItemLabel>
+                {tracker.open ? <CheckIcon className="ms-auto size-4 text-primary" /> : null}
+              </MenuItem>
+            ) : null}
+            {showRightPanelControl ? (
+              <MenuItem
+                className="min-h-11"
+                disabled={!rightPanelAvailable}
+                onClick={() => onToggleRightPanel()}
+              >
+                <PanelRightIcon className="size-4 shrink-0" />
+                <MenuItemLabel>{gt`Right panel`}</MenuItemLabel>
+                {rightPanelOpen ? <CheckIcon className="ms-auto size-4 text-primary" /> : null}
+              </MenuItem>
+            ) : null}
+            {isStandalonePwa ? (
+              <>
+                <MenuSeparator />
+                <MenuItem className="min-h-11" onClick={() => ownerWindow.location.reload()}>
+                  <RefreshCwIcon className="size-4 shrink-0" />
+                  <MenuItemLabel>{gt`Refresh`}</MenuItemLabel>
+                </MenuItem>
+              </>
+            ) : null}
+          </MenuPopup>
+        </Menu>
+      </div>
+    );
+  }
   const threadPanelToggle = (
     <Toggle
       className="relative shrink-0 [-webkit-app-region:no-drag]"

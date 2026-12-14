@@ -142,7 +142,7 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
           onPointerEnter={idle ? props.onPrewarm : undefined}
           onFocus={idle ? props.onPrewarm : undefined}
           onClick={onClick}
-          className="shrink-0"
+          className="shrink-0 max-md:size-11"
         />
       }
       label={
@@ -189,7 +189,7 @@ export function ComposerSpeechControls(
           variant="ghost"
           onPointerDown={keepFocus}
           onClick={props.onSkipPostProcessing}
-          className="shrink-0"
+          className="shrink-0 max-md:min-h-11"
         >
           {gt({ context: "verb, skips cleaning up the transcript" })`Skip`}
         </Button>
@@ -222,7 +222,7 @@ function ComposerSpeechDownload(props: {
             aria-label={gt`Cancel download`}
             onPointerDown={keepFocus}
             onClick={props.onCancel}
-            className="shrink-0"
+            className="shrink-0 max-md:size-11"
           />
         }
         label={gt`Cancel download`}
@@ -352,7 +352,7 @@ export function ComposerSpeechNotice(props: {
           variant="ghost"
           onPointerDown={keepFocus}
           onClick={props.onSkipPostProcessing}
-          className="shrink-0"
+          className="shrink-0 max-md:min-h-11"
         >
           {gt({ context: "verb, skips cleaning up the transcript" })`Skip`}
         </Button>

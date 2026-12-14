@@ -41,6 +41,7 @@ import {
 } from "../panelAnimations";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
+import { MobileBottomNav } from "./MobileBottomNav";
 import ThreadSidebar from "./Sidebar";
 import { ThreadPlacementPicker } from "./ThreadPlacementPicker";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
@@ -402,7 +403,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
             <SidebarTrigger
               variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
               className={cn(
-                "pointer-events-auto",
+                "pointer-events-auto max-md:size-11",
                 isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
               )}
               aria-label={gt`Toggle main sidebar`}
@@ -510,7 +511,10 @@ export function AppSidebarLayout({
             </Sidebar>
           </>
         ) : null}
-        {children}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="flex min-h-0 min-w-0 flex-1">{children}</div>
+          {showSidebar ? <MobileBottomNav /> : null}
+        </div>
         <BackgroundThreadAnnouncer />
         <SidebarControl showSidebar={showSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}

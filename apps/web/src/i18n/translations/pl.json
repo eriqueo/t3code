@@ -8299,6 +8299,10 @@
     "."
   ],
   "d71a78d5a0b8045d": "Uzyskaj pomoc",
+  "f51ea479ad6cc23b": "Primary navigation",
+  "7ab0fd51d4c6ea8b": "Tracker",
+  "957f336e59850b94": "PRs",
+  "91d4bb5c268624f3": "Odśwież",
   "b9e49ec03efc8383": "Brak aktywnego wątku",
   "fc7b51a6f2a86236": "Wybierz wątek do kontynuacji",
   "7543807a82fa9ccd": "Wybierz istniejący wątek lub utwórz nowy, aby zacząć.",
@@ -10339,6 +10343,7 @@
     " nie jest dostępne dla wybranego celu. Wybierz zakres, do którego należy, aby kontynuować."
   ],
   "5ac1024352ce36a5": "Treść ustawień",
+  "9918143fb25b59c9": "Sekcje ustawień",
   "dc06ede61ff5d1cc": "Przywróć ustawienia domyślne urządzenia",
   "dc82afec0b71a847": [
     "Połącz ponownie ",
@@ -11547,6 +11552,10 @@
   ],
   "d951cb8c12ccd52e": "Otwórz w…",
   "88c91fd12cf0f7d7": "Wybierz edytor",
+  "cc818b9c04ff70a3": "Panels",
+  "3ed9c97f8d57c3ee": "Szczegóły wątku",
+  "b0073270610de088": "Tracker",
+  "333740de16d72e06": "Right panel",
   "cdda050d769e26c1": "Przełącz panel szczegółów wątku",
   "635f510f4af6bde9": ["Przełącz szczegóły wątku (", ["shortcut"], ")"],
   "5dbd0ec36daececc": "Przełącz szczegóły wątku",
@@ -11643,7 +11652,6 @@
   "c92235c56e643800": ["Status dostawcy ", ["provider"]],
   "05815aeb9e23e98e": ["Odśwież status dostawcy ", ["provider"]],
   "c275e5918cdc607e": "Odświeżanie...",
-  "91d4bb5c268624f3": "Odśwież",
   "26138075430fb558": ["Zamknij błąd dostawcy ", ["provider"]],
   "03535c54a4d73230": ["Zamknij ostrzeżenie dostawcy ", ["provider"]],
   "b929b38be4ab615e": ["Zamknij informację o gotowości dostawcy ", ["provider"]],
@@ -11852,7 +11860,6 @@
   "bc4f9e0dbf9ed78b": ["Odłożono z powrotem: ", ["item"], "."],
   "0e88ab9f5175886c": ["Upuszczono ", ["item"], " na ", ["target"], "."],
   "01c4c228140e4c4d": ["Przenieś: ", ["name"]],
-  "3ed9c97f8d57c3ee": "Szczegóły wątku",
   "43c5fbd02c6f330a": "Pokaż mniej",
   "28d123ab4d64cf98": [
     "Pokaż ",
@@ -21490,11 +21497,12 @@
     }
   ],
   "a8c2b705bbb43a80": "Nie znaleziono dopasowań.",
-  "9918143fb25b59c9": "Sekcje ustawień",
+  "0e8167b6cc9f280c": "Close settings sections",
   "37f93cf8a394f529": "Szukaj",
   "776b57ff6b80a04d": "Szukaj w ustawieniach",
   "9576ed9e37ba8a78": "Wyczyść wyszukiwanie ustawień",
   "df39fd80b3b9e7e7": "Wyniki wyszukiwania ustawień",
+  "8a135e63b19b5636": "Settings",
   "be82bbfef472ab44": "Nie znaleziono ustawień",
   "6dc60d2bf74253b3": "Pokaż wszystkie elementy nawigacji",
   "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]],
@@ -23466,7 +23474,6 @@
   "2fbd421139ce3c29": "Wstecz",
   "c4828c33d09ed09c": "Do przodu",
   "18600b36873c0a35": "Strona główna T3 Code",
-  "7ab0fd51d4c6ea8b": "Tracker",
   "aba2fe3ecdb4e1ed": [
     [
       "count",

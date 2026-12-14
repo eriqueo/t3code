@@ -7548,6 +7548,10 @@
     "."
   ],
   "d71a78d5a0b8045d": "Obtener ayuda",
+  "f51ea479ad6cc23b": "Primary navigation",
+  "7ab0fd51d4c6ea8b": "Tracker",
+  "957f336e59850b94": "PRs",
+  "91d4bb5c268624f3": "Actualizar",
   "b9e49ec03efc8383": "No hay ningún hilo activo",
   "fc7b51a6f2a86236": "Elige un hilo para continuar",
   "7543807a82fa9ccd": "Selecciona un hilo existente o crea uno nuevo para empezar.",
@@ -9394,6 +9398,7 @@
     " no está disponible para el destino seleccionado. Elige el ámbito al que pertenece para continuar."
   ],
   "5ac1024352ce36a5": "Contenido de los ajustes",
+  "9918143fb25b59c9": "Secciones de ajustes",
   "dc06ede61ff5d1cc": "Restaurar los valores predeterminados del dispositivo",
   "dc82afec0b71a847": [
     "Vuelve a conectar ",
@@ -10568,6 +10573,10 @@
   ],
   "d951cb8c12ccd52e": "Abrir en…",
   "88c91fd12cf0f7d7": "Elegir editor",
+  "cc818b9c04ff70a3": "Panels",
+  "3ed9c97f8d57c3ee": "Detalles del hilo",
+  "b0073270610de088": "Tracker",
+  "333740de16d72e06": "Right panel",
   "cdda050d769e26c1": "Mostrar u ocultar el panel de detalles del hilo",
   "635f510f4af6bde9": ["Mostrar u ocultar los detalles del hilo (", ["shortcut"], ")"],
   "5dbd0ec36daececc": "Mostrar u ocultar los detalles del hilo",
@@ -10662,7 +10671,6 @@
   "c92235c56e643800": ["Estado del proveedor ", ["provider"]],
   "05815aeb9e23e98e": ["Actualizar el estado del proveedor ", ["provider"]],
   "c275e5918cdc607e": "Actualizando...",
-  "91d4bb5c268624f3": "Actualizar",
   "26138075430fb558": ["Descartar el error del proveedor ", ["provider"]],
   "03535c54a4d73230": ["Descartar la advertencia del proveedor ", ["provider"]],
   "b929b38be4ab615e": ["Descartar el aviso de ", ["provider"], " listo"],
@@ -10867,7 +10875,6 @@
   "bc4f9e0dbf9ed78b": [["item"], " devuelto a su lugar."],
   "0e88ab9f5175886c": [["item"], " se soltó en ", ["target"], "."],
   "01c4c228140e4c4d": ["Mover ", ["name"]],
-  "3ed9c97f8d57c3ee": "Detalles del hilo",
   "43c5fbd02c6f330a": "Mostrar menos",
   "28d123ab4d64cf98": [
     "Mostrar ",
@@ -20048,11 +20055,12 @@
     }
   ],
   "a8c2b705bbb43a80": "No se encontraron coincidencias.",
-  "9918143fb25b59c9": "Secciones de ajustes",
+  "0e8167b6cc9f280c": "Close settings sections",
   "37f93cf8a394f529": "Buscar",
   "776b57ff6b80a04d": "Buscar ajustes",
   "9576ed9e37ba8a78": "Borrar búsqueda de ajustes",
   "df39fd80b3b9e7e7": "Resultados de búsqueda de ajustes",
+  "8a135e63b19b5636": "Settings",
   "be82bbfef472ab44": "No se encontraron ajustes",
   "6dc60d2bf74253b3": "Mostrar todos los elementos de navegación",
   "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"],
@@ -21941,7 +21949,6 @@
   "2fbd421139ce3c29": "Atrás",
   "c4828c33d09ed09c": "Adelante",
   "18600b36873c0a35": "Inicio de T3 Code",
-  "7ab0fd51d4c6ea8b": "Tracker",
   "aba2fe3ecdb4e1ed": [
     [
       "count",

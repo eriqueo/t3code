@@ -303,10 +303,9 @@ export const ChatHeader = memo(function ChatHeader({
       ref={breadcrumbContainerRef}
       className={cn(
         "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
-        // The overlaid controls take one slot with the inline panel, three otherwise.
-        // Tracker adds a toggle and a gap in either layout.
-        rightPanelOpen ? "pr-10 sm:pr-8" : "pr-28 sm:pr-24",
-        "[[data-chat-header]:has([data-tracker-toggle])_&]:mr-[calc(var(--workspace-titlebar-control-size)+0.25rem)]",
+        // Phone collapses panel controls into a single 44px menu button; desktop overlays 1-4 toggles.
+        rightPanelOpen ? "pr-12 sm:pr-8" : "pr-12 sm:pr-24",
+        "sm:[[data-chat-header]:has([data-tracker-toggle])_&]:mr-[calc(var(--workspace-titlebar-control-size)+0.25rem)]",
       )}
       onContextMenu={handleHeaderContextMenu}
     >
@@ -391,7 +390,7 @@ export const ChatHeader = memo(function ChatHeader({
               autoFocus
               dir="auto"
               aria-label={gt`Thread title`}
-              className="min-w-0 flex-1 rounded-sm bg-transparent text-sm font-medium text-foreground outline-none ring-1 ring-inset ring-ring/50 focus:ring-ring"
+              className="min-w-0 flex-1 rounded-sm bg-transparent text-sm max-sm:text-base font-medium text-foreground outline-none ring-1 ring-inset ring-ring/50 focus:ring-ring"
               defaultValue={renamingTitle}
               onBlur={(event) => {
                 if (renameCommittedRef.current) return;
@@ -485,7 +484,9 @@ export const ChatHeader = memo(function ChatHeader({
               />
             }
           >
-            <T>Context</T>{" "}
+            <span className="max-sm:sr-only">
+              <T>Context</T>{" "}
+            </span>
             {contextPercent != null
               ? contextPercent + "%"
               : contextWindow?.usedTokens != null
