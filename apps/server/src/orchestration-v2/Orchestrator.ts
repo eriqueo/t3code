@@ -20088,9 +20088,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     resumeQueuedRuns,
     recoverDelegatedTasks,
     recoverDelegatedTask,
-    cancelDelegatedTask,
+    cancelDelegatedTask: Effect.fn("OrchestratorV2.cancelDelegatedTask")((input) =>
+      ReleaseAdmission.admit(
+        cancelDelegatedTask(input),
+        () =>
+          new OrchestratorDispatchError({
+            commandId: input.command.commandId,
+            commandType: input.command.type,
+            cause: "Release admission closed. Retry cancellation.",
+          }),
+      ),
+    ),
     delegatedTaskResultPending,
-    interruptRunFollowingRestart,
+    interruptRunFollowingRestart: Effect.fn("OrchestratorV2.interruptRunFollowingRestart")(
+      (command) =>
+        ReleaseAdmission.admit(
+          interruptRunFollowingRestart(command),
+          () =>
+            new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: "Release admission closed. Retry interruption.",
+            }),
+        ),
+    ),
     restartContinuationPending: Effect.fn("OrchestratorV2.restartContinuationPending")(
       function (run) {
         return awaitsRestartContinuation(run).pipe(Effect.orElseSucceed(() => false));
@@ -20101,46 +20122,58 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }),
     dispatch: dispatchWithReceipt,
     autoArmLimitRecovery: Effect.fn("OrchestratorV2.autoArmLimitRecovery")(function (input) {
-      return threadDispatch.withLock(
-        input.threadId,
-        Effect.gen(function* () {
-          const thread = yield* projectionStore
-            .getThread(input.threadId)
-            .pipe(
-              Effect.mapError(
-                (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
-              ),
+      return ReleaseAdmission.admit(
+        threadDispatch.withLock(
+          input.threadId,
+          Effect.gen(function* () {
+            const thread = yield* projectionStore
+              .getThread(input.threadId)
+              .pipe(
+                Effect.mapError(
+                  (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
+                ),
+              );
+            // Stop or an explicit recovery choice can commit after the sweep reads its candidate.
+            if (
+              thread.limitRecovery?.runId === input.limitRecovery.runId &&
+              thread.limitRecovery.resetAt === input.limitRecovery.resetAt
+            )
+              return;
+            let command = { type: "thread.metadata.update", ...input } as const;
+            const receipt = yield* commandReceipts
+              .getByCommandId(input.commandId)
+              .pipe(mapDispatchError(command));
+            // A consumed receipt cannot restore an arm rejected or cleared by earlier settlement.
+            if (Option.isSome(receipt)) {
+              command = {
+                ...command,
+                commandId: yield* idAllocator.allocate
+                  .command({ fixtureName: "usage-limit-recovery", commandName: "retry-arm" })
+                  .pipe(mapDispatchError(command)),
+              };
+            }
+            // A Stop that reached the run before its limit failure landed had nothing to disarm.
+            const stopped = yield* stopReachedRun(
+              command,
+              input.threadId,
+              input.limitRecovery.runId,
             );
-          // Stop or an explicit recovery choice can commit after the sweep reads its candidate.
-          if (
-            thread.limitRecovery?.runId === input.limitRecovery.runId &&
-            thread.limitRecovery.resetAt === input.limitRecovery.resetAt
-          )
-            return;
-          let command = { type: "thread.metadata.update", ...input } as const;
-          const receipt = yield* commandReceipts
-            .getByCommandId(input.commandId)
-            .pipe(mapDispatchError(command));
-          // A consumed receipt cannot restore an arm rejected or cleared by earlier settlement.
-          if (Option.isSome(receipt)) {
-            command = {
-              ...command,
-              commandId: yield* idAllocator.allocate
-                .command({ fixtureName: "usage-limit-recovery", commandName: "retry-arm" })
-                .pipe(mapDispatchError(command)),
-            };
-          }
-          // A Stop that reached the run before its limit failure landed had nothing to disarm.
-          const stopped = yield* stopReachedRun(command, input.threadId, input.limitRecovery.runId);
-          yield* dispatchWithReceiptEffect(
-            stopped
-              ? {
-                  ...command,
-                  limitRecovery: { ...input.limitRecovery, autoResume: false, snooze: false },
-                }
-              : command,
-          );
-        }),
+            yield* dispatchWithReceiptEffect(
+              stopped
+                ? {
+                    ...command,
+                    limitRecovery: { ...input.limitRecovery, autoResume: false, snooze: false },
+                  }
+                : command,
+            );
+          }),
+        ),
+        () =>
+          new OrchestratorDispatchError({
+            commandId: input.commandId,
+            commandType: "thread.metadata.update",
+            cause: "Release admission closed. Retry recovery.",
+          }),
       );
     }),
     searchThreadStream: (input) =>

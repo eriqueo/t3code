@@ -1590,6 +1590,14 @@ export const layer = Layer.effect(
       );
     });
 
+    const duringRelease = () => taskError("Release in progress. Retry after the switch.");
+    const guarded =
+      <Args extends ReadonlyArray<unknown>, A>(
+        work: (...input: Args) => Effect.Effect<A, ScheduledTaskError>,
+      ) =>
+      (...input: Args) =>
+        ReleaseAdmission.admit(work(...input), duringRelease);
+
     const runTask = (...args: Parameters<typeof runAdmittedTask>) =>
       ReleaseAdmission.admit(runAdmittedTask(...args), () =>
         taskError("Release in progress. Retry the unclaimed task.", { taskId: args[0].id }),
@@ -1637,6 +1645,7 @@ export const layer = Layer.effect(
 
     const runDueTasks = Effect.fn("ScheduledTaskService.runDueTasks", { attributes: routineSpan })(
       function* () {
+        if (ReleaseAdmission.paused()) return;
         const now = yield* localNow;
         const nowMs = DateTime.toEpochMillis(now);
         if (yield* dueTasks.isIdle(nowMs)) return;
@@ -1675,7 +1684,7 @@ export const layer = Layer.effect(
                 ? currentFixedTimeSlot(task.schedule, now)
                 : dueAt;
               return slot === null
-                ? rescheduleMissedRun(
+                ? guarded(rescheduleMissedRun)(
                     task,
                     now,
                     "missed",
@@ -2968,13 +2977,17 @@ export const layer = Layer.effect(
           }
           yield* observe("accepted");
           const permit = yield* webhookPermit(task.id);
-          yield* runWebhookDelivery(task, deliveryId, rendered.prompt).pipe(
-            permit.withPermits(1),
+          // Acquire the child's admission before the trigger returns. An
+          // immediate webhook has no pending row to replay between these steps.
+          yield* ReleaseAdmission.admit(
+            runWebhookDelivery(task, deliveryId, rendered.prompt).pipe(permit.withPermits(1)),
+            duringRelease,
+          ).pipe(
             Effect.ensuring(release),
             // A relay-delivered webhook is traced to the relay; the run it starts is local work
             // whose spans carry workspace paths.
             withLocalTracing,
-            Effect.forkIn(serviceScope),
+            Effect.forkIn(serviceScope, { startImmediately: true }),
           );
           // Dispatch owns the accepted delivery now; retries must keep its claim.
           claimAcquired = false;
@@ -2996,6 +3009,7 @@ export const layer = Layer.effect(
     const dispatchPending = Effect.fn("ScheduledTaskService.dispatchPendingWebhooks", {
       attributes: routineSpan,
     })(function* () {
+      if (ReleaseAdmission.paused()) return;
       const now = DateTime.toEpochMillis(yield* localNow);
       if (yield* pendingWebhooks.isIdle(now)) return;
       const readVersion = yield* pendingWebhooks.version;
@@ -3087,7 +3101,11 @@ export const layer = Layer.effect(
             (reserved) =>
               reserved
                 ? webhookPermit(taskId).pipe(
-                    Effect.flatMap((permit) => dispatch.pipe(permit.withPermits(1))),
+                    // The switch can start while waiting for a permit. Refuse
+                    // outside delivery error handling to retain the durable row.
+                    Effect.flatMap((permit) =>
+                      ReleaseAdmission.admit(dispatch, duringRelease).pipe(permit.withPermits(1)),
+                    ),
                     Effect.catch((cause) =>
                       Effect.logWarning("Pending webhook dispatch failed", { cause }),
                     ),
@@ -3116,16 +3134,16 @@ export const layer = Layer.effect(
       find: findTask,
       findSettled,
       subscribeList,
-      upsert,
-      setEnabled,
-      delete: deleteTask,
-      deleteForThread,
-      moveThreadTasks,
-      runNow,
-      rotateWebhookToken,
+      upsert: guarded(upsert),
+      setEnabled: guarded(setEnabled),
+      delete: guarded(deleteTask),
+      deleteForThread: guarded(deleteForThread),
+      moveThreadTasks: guarded(moveThreadTasks),
+      runNow: guarded(runNow),
+      rotateWebhookToken: guarded(rotateWebhookToken),
       listWebhookDeliveries,
       getWebhookDelivery,
-      triggerWebhook,
+      triggerWebhook: guarded(triggerWebhook),
     });
   }),
 );

@@ -1,5 +1,8 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no createHmac.
 import * as NodeCrypto from "node:crypto";
+import * as FileSystem from "effect/FileSystem";
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as ReleaseAdmission from "../releaseAdmission.ts";
 
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
@@ -600,6 +603,132 @@ it.effect("dedupes replay keys per task, persists them, and expires them after s
       }),
     { workers: new Map() },
   ),
+);
+
+it.effect("retains a due webhook through a sealed release and dispatches it exactly once", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const gate = yield* ReleaseAdmission.install(dir + "/server-runtime.json", "fixture");
+      const workers = new Map<string, Effect.Effect<void>>();
+      yield* withService(
+        ({ service, launches, sql }) =>
+          Effect.gen(function* () {
+            const input = yield* webhookTaskInput({
+              prompt: "{{body.value}}",
+              schedule: {
+                type: "webhook",
+                dedupe: { coalesceKey: "{{body.key}}", coalesceWindowSeconds: 10 },
+              },
+            });
+            const { task } = yield* service.upsert(input);
+            const bodyText = JSON.stringify({ key: "B", value: "kept" });
+            const request = requestFor(task, {
+              bodyText,
+              body: new TextEncoder().encode(bodyText),
+            });
+            yield* service.triggerWebhook(request);
+            yield* TestClock.adjust("12 seconds");
+            gate.db.exec("UPDATE admission SET phase='sealed', operation='fixture' WHERE active=0");
+            assert.isTrue(ReleaseAdmission.paused());
+            assert.isTrue(yield* Effect.isFailure(service.triggerWebhook(request)));
+            assert.isTrue(yield* Effect.isFailure(service.upsert(input)));
+            const tick = workers.get("webhook-coalescing")!;
+            yield* tick;
+            yield* TestClock.adjust("1 second");
+            const pending = yield* sql<{
+              state: string;
+            }>`SELECT state FROM scheduled_task_webhook_pending`;
+            assert.deepEqual(
+              pending.map((row) => row.state),
+              ["pending"],
+            );
+            assert.equal(yield* Queue.size(launches), 0);
+            gate.db.exec("UPDATE admission SET phase='open',operation=NULL");
+            yield* tick;
+            assert.include((yield* Queue.take(launches)).initialMessage!.text, "kept");
+            yield* TestClock.adjust("1 second");
+            yield* tick;
+            yield* TestClock.adjust("1 second");
+            assert.equal(yield* Queue.size(launches), 0);
+            assert.equal((yield* sql`SELECT state FROM scheduled_task_webhook_pending`).length, 0);
+            assert.equal(gate.db.prepare("SELECT active FROM admission").get()?.active, 0);
+          }),
+        { workers },
+      );
+    }),
+  ).pipe(Effect.provide(NodeFileSystem.layer)),
+);
+
+it.effect("manual and scheduled tasks retain the due slot until admission reopens", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const gate = yield* ReleaseAdmission.install(dir + "/server-runtime.json", "fixture");
+      const workers = new Map<string, Effect.Effect<void>>();
+      yield* withService(
+        ({ service, launches }) =>
+          Effect.gen(function* () {
+            const { task } = yield* service.upsert(
+              yield* webhookTaskInput({
+                prompt: "timed",
+                schedule: { type: "interval", everyMs: 3600000 },
+              }),
+            );
+            const tick = workers.get("scheduled-tasks")!;
+            gate.db.exec(
+              "UPDATE admission SET phase='checking',operation='fixture' WHERE active=0",
+            );
+            assert.isTrue(yield* Effect.isFailure(service.runNow({ id: task.id })));
+            assert.equal(gate.db.prepare("SELECT veto FROM admission").get()?.veto, 1);
+            gate.db.exec("UPDATE admission SET phase='sealed'");
+            yield* TestClock.adjust("1 hour");
+            yield* tick;
+            assert.equal((yield* service.find(task.id))?.nextRunAt, task.nextRunAt);
+            assert.equal(yield* Queue.size(launches), 0);
+            gate.db.exec("UPDATE admission SET phase='open',operation=NULL");
+            yield* tick;
+            yield* TestClock.adjust("1 second");
+            assert.equal(yield* Queue.size(launches), 1);
+            yield* tick;
+            yield* TestClock.adjust("1 second");
+            assert.equal(yield* Queue.size(launches), 1);
+          }),
+        { workers },
+      );
+    }),
+  ).pipe(Effect.provide(NodeFileSystem.layer)),
+);
+
+it.effect("an immediate webhook holds admission after returning its acceptance", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const { db } = yield* ReleaseAdmission.install(dir + "/server-runtime.json", "fixture");
+      const gate = yield* Deferred.make<void>();
+      yield* withService(
+        ({ service, launches }) =>
+          Effect.gen(function* () {
+            const { task } = yield* service.upsert(yield* webhookTaskInput());
+            assert.equal((yield* service.triggerWebhook(requestFor(task)))._tag, "accepted");
+            assert.equal(
+              db
+                .prepare("UPDATE admission SET phase='checking',operation='trial' WHERE active=0")
+                .run().changes,
+              0,
+            );
+            yield* Queue.take(launches);
+            yield* Deferred.succeed(gate, undefined);
+            yield* TestClock.adjust("1 second");
+            assert.equal(db.prepare("SELECT active FROM admission").get()?.active, 0);
+          }),
+        { gate },
+      );
+    }),
+  ).pipe(Effect.provide(NodeFileSystem.layer)),
 );
 
 it.effect.each([3])(

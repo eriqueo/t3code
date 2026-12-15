@@ -514,6 +514,12 @@ it.effect("release checks refuse arrivals before receipt creation and preserve r
           db.exec("UPDATE admission SET phase='open',operation=NULL");
           yield* engine.dispatch(first);
           yield* engine.dispatch(first);
+          // Force the seal with real outstanding work. The controller would
+          // refuse this state, but even then no provider effect may be claimed.
+          db.exec("UPDATE admission SET phase='sealed',operation='forced-test'");
+          assert.isFalse(yield* worker.runOnce());
+          assert.lengthOf(h.started, 0);
+          db.exec("UPDATE admission SET phase='open',operation=NULL");
           yield* worker.drain();
           const after = yield* engine.getThreadProjection(threadId);
           assert.lengthOf(after.runs, 1);
