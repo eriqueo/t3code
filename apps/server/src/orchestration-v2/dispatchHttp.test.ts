@@ -1,4 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as ReleaseAdmission from "../releaseAdmission.ts";
+import * as FileSystem from "effect/FileSystem";
 import { assert, it } from "@effect/vitest";
 import {
   AuthSessionId,
@@ -156,6 +158,21 @@ it.effect(
         createdBy: "user" as const,
         creationSource: "server" as const,
       };
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const dir = yield* fs.makeTempDirectoryScoped();
+          const { db } = yield* ReleaseAdmission.install(dir + "/server-runtime.json", "fixture");
+          db.exec("UPDATE admission SET phase='checking',operation='release'");
+          assert.isTrue(
+            yield* Effect.isFailure(client.orchestrationDispatch.dispatch({ headers, payload })),
+          );
+          assert.equal(db.prepare("SELECT veto FROM admission").get()?.veto, 1);
+          const service = yield* ThreadManagement.ThreadManagementService;
+          assert.lengthOf((yield* service.getThreadProjection(threadId)).messages, 0);
+          db.exec("UPDATE admission SET phase='open',operation=NULL");
+        }),
+      ).pipe(Effect.provide(NodeServices.layer));
       const first = yield* client.orchestrationDispatch.dispatch({ headers, payload });
       const replay = yield* client.orchestrationDispatch.dispatch({ headers, payload });
       assert.equal(replay.sequence, first.sequence);

@@ -1,4 +1,5 @@
 import * as NodeURL from "node:url";
+import * as ReleaseAdmission from "../releaseAdmission.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
@@ -378,7 +379,7 @@ describe("orchestrator MCP toolkit", () => {
             );
 
         const delegationStartSequence = yield* orchestrator.getThreadEventSequence(parentThreadId);
-        const delegatedCall = yield* invoke("delegate_task", {
+        const delegation = {
           task: delegatedPrompt,
           target: {
             providerInstanceId: codexInstanceId,
@@ -386,7 +387,21 @@ describe("orchestrator MCP toolkit", () => {
           },
           mode: "async",
           clientRequestId: "delegate-codex-replay-1",
-        });
+        };
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const { db } = yield* ReleaseAdmission.install(cwd + "/server-runtime.json", "fixture");
+            db.exec("UPDATE admission SET phase='checking',operation='release'");
+            const refused = yield* invoke("delegate_task", delegation);
+            expect(refused.isError).toBe(true);
+            expect(db.prepare("SELECT veto FROM admission").get()?.veto).toBe(1);
+            expect(yield* orchestrator.getThreadEventSequence(parentThreadId)).toBe(
+              delegationStartSequence,
+            );
+            db.exec("UPDATE admission SET phase='open',operation=NULL");
+          }),
+        );
+        const delegatedCall = yield* invoke("delegate_task", delegation);
         const delegatedStart = yield* decodeDelegateTaskResult(
           delegatedCall.structuredContent,
         ).pipe(Effect.orDie);
