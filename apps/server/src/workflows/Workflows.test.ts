@@ -2046,6 +2046,70 @@ it.effect("a stalled cancellation cleanup retry does not stop another run's time
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a cancelled parent's cleanup holds admission through the child start", () =>
+  Effect.gen(function* () {
+    const { boot, directory } = yield* harness();
+    const { db } = yield* ReleaseAdmission.install(directory + "/server-runtime.json", "fixture");
+    let checksPassed: number | bigint | undefined;
+    const child = workflow(
+      "cleanup-child",
+      {
+        version: 1,
+        payload: Schema.Struct({}).check(
+          Schema.makeFilter(() => {
+            // Child payload encoding precedes the first durable child row. Race the
+            // controller's open-to-checking compare-and-set at that boundary.
+            if (checksPassed === undefined) {
+              checksPassed = db
+                .prepare(
+                  "UPDATE admission SET phase='checking',operation='fixture' WHERE phase='open' AND active=0",
+                )
+                .run().changes;
+            }
+            return true;
+          }),
+        ),
+      },
+      () => Effect.void,
+    );
+    const parent = workflow(
+      "cleanup-parent",
+      {
+        version: 1,
+        payload: Schema.Struct({}),
+        onEnd: () => Effect.asVoid(start(child, {}, { key: "cleanup-child-once" })),
+      },
+      () => Effect.asVoid(wait("hold", { returns: Schema.Null })),
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const service = yield* Workflows.Workflows;
+        const { runId } = yield* service.start(
+          "cleanup-parent",
+          {},
+          { idempotencyKey: "cleanup-parent" },
+        );
+        yield* service.waitFor(runId, status("waiting"));
+        yield* service.cancel(runId);
+        yield* service.watch.pipe(
+          Stream.mapEffect(() => service.get(runId)),
+          Stream.filter((run) =>
+            run.steps.some((step) => step.name === "onEnd" && step.status === "completed"),
+          ),
+          Stream.runHead,
+        );
+        assert.equal(checksPassed, 0);
+        assert.lengthOf(
+          (yield* service.list({})).filter((row) => row.workflow === "cleanup-child"),
+          1,
+        );
+        assert.equal(db.prepare("SELECT active FROM admission").get()?.active, 0);
+      }),
+      [parent, child],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("a running parent can invoke its child during a release check", () =>
   Effect.gen(function* () {
     const { boot, directory } = yield* harness();
@@ -2077,7 +2141,9 @@ it.effect("a running parent can invoke its child during a release check", () =>
         assert.equal(settled.result, "grown");
         assert.equal(db.prepare("SELECT veto FROM admission").get()?.veto, 1);
         db.exec("UPDATE admission SET phase='sealed'");
-        assert.isFalse(ReleaseAdmission.continueWorkflow());
+        assert.isTrue(
+          yield* Effect.isFailure(ReleaseAdmission.continueWorkflow(Effect.void, () => "sealed")),
+        );
         db.exec("UPDATE admission SET phase='open',operation=NULL");
       }),
       [waiting, kid],

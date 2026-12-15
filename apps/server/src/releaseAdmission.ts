@@ -27,7 +27,7 @@ function open(statePath: string, owner: string) {
       "UPDATE admission SET active=active-1 WHERE id=1 AND owner=? AND active>0",
     );
     const read = db.prepare("SELECT phase FROM admission WHERE id=1 AND version=1 AND owner=?");
-    const child = db.prepare(`UPDATE admission SET veto=veto+(phase='checking')
+    const child = db.prepare(`UPDATE admission SET active=active+1, veto=veto+(phase='checking')
       WHERE id=1 AND version=1 AND owner=? AND phase IN ('open','checking')`);
     return { db, owner, enter, leave, read, child };
   } catch (cause) {
@@ -54,20 +54,32 @@ export const install = (statePath: string, owner: string) =>
 // block a switch via the controller's persisted-work check.
 export const paused = () => gate !== undefined && gate.read.get(gate.owner)?.phase !== "open";
 
-// Only the private workflow step runner can use this path. Its unfinished
-// parent already prevents a switch. Serialize with the seal and veto a
-// concurrent check without pausing the parent or admitting new root runs.
-export const continueWorkflow = () =>
-  gate === undefined || gate.child.run(gate.owner).changes === 1;
-
 // Refuse before receipt creation, task reservation or workspace preparation.
 // A caller can retry the same command id once this controller releases the gate.
 export function admit<A, E, R, E2>(work: Effect.Effect<A, E, R>, refused: () => E2) {
+  return withAdmission(work, refused, false);
+}
+
+// Private workflow steps include cleanup after an ended parent. Hold a
+// reservation until the child start returns, even without a live parent row.
+export function continueWorkflow<A, E, R, E2>(work: Effect.Effect<A, E, R>, refused: () => E2) {
+  return withAdmission(work, refused, true);
+}
+
+function withAdmission<A, E, R, E2>(
+  work: Effect.Effect<A, E, R>,
+  refused: () => E2,
+  child: boolean,
+) {
   return Effect.suspend((): Effect.Effect<A, E | E2, R> => {
     const g = gate;
     if (!g) return work;
     return Effect.acquireUseRelease(
-      Effect.try({ try: () => g.enter.get(g.owner)?.phase === "open", catch: refused }),
+      Effect.try({
+        try: () =>
+          child ? g.child.run(g.owner).changes === 1 : g.enter.get(g.owner)?.phase === "open",
+        catch: refused,
+      }),
       (allowed): Effect.Effect<A, E | E2, R> => (allowed ? work : Effect.fail(refused())),
       (allowed) =>
         Effect.sync(() => {

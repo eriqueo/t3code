@@ -1519,9 +1519,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       ),
     signalAll,
     start: (...args) =>
-      Effect.suspend(() =>
-        ReleaseAdmission.continueWorkflow() ? startAdmitted(...args) : Effect.fail(releaseBusy),
-      ),
+      ReleaseAdmission.continueWorkflow(startAdmitted(...args), () => releaseBusy),
     ended,
     watchTurn,
     placeAsked: Effect.fn("WorkflowEngine.placeAsked")(function* (place) {
