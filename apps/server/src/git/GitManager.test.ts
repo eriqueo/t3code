@@ -4289,32 +4289,51 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect.each(["named", "raw"])("opens an explicit PR from a %s fork push remote", (kind) =>
-    Effect.gen(function* () {
-      const cwd = yield* makeTempDir("t3code-pr-fork-");
-      const upstream = yield* createBareRemote();
-      const fork = yield* createBareRemote();
-      const upstreamUrl = "git@github.com:upstream/project.git";
-      const forkUrl = "git@github.com:contributor/renamed.git";
-      const transport = localSshTransport(cwd, [
-        ["upstream/project.git", upstream],
-        ["contributor/renamed.git", fork],
-      ]);
-      yield* initRepo(cwd);
-      yield* Effect.gen(function* () {
-        const targetRemote = kind === "raw" ? "upstream" : "origin";
-        yield* runGit(cwd, ["remote", "add", targetRemote, upstreamUrl]);
-        yield* runGit(cwd, ["remote", "add", kind === "raw" ? "origin" : "personal", forkUrl]);
-        yield* runGit(cwd, ["switch", "-c", "topic"]);
-        yield* runGit(cwd, [
-          "config",
-          "branch.topic.pushRemote",
-          kind === "named" ? "personal" : forkUrl,
+  it.effect.each(["named", "raw", "tracked", "unrelated"])(
+    "checks the explicit PR's %s push remote before publishing",
+    (kind) =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir("t3code-pr-fork-");
+        const upstream = yield* createBareRemote();
+        const fork = yield* createBareRemote();
+        const upstreamUrl = "git@github.com:upstream/project.git";
+        const forkPath = kind === "unrelated" ? "unrelated/project.git" : "contributor/renamed.git";
+        const forkUrl = `git@github.com:${forkPath}`;
+        const transport = localSshTransport(cwd, [
+          ["upstream/project.git", upstream],
+          [forkPath, fork],
         ]);
-        const { manager, providerCalls } = yield* makeManager();
+        yield* initRepo(cwd);
+        yield* Effect.gen(function* () {
+          const targetRemote = kind === "raw" ? "upstream" : "origin";
+          yield* runGit(cwd, ["remote", "add", targetRemote, upstreamUrl]);
+          yield* runGit(cwd, ["remote", "add", kind === "raw" ? "origin" : "personal", forkUrl]);
+          yield* runGit(cwd, ["switch", "-c", "topic"]);
+          if (kind === "tracked") {
+            yield* runGit(cwd, ["push", "-u", "origin", "topic"]);
+            yield* runGit(cwd, ["push", "personal", "topic"]);
+          }
+          yield* runGit(cwd, [
+            "config",
+            "branch.topic.pushRemote",
+            kind === "raw" ? forkUrl : "personal",
+          ]);
+          const fake = createFakeSourceControlProvider();
+          const gitCommands: string[] = [];
+          const { manager } = yield* makeManager({
+            gitCommands,
+            sourceControlProvider: {
+              ...fake.service,
+              isChangeRequestFork: ({ host, repository, fork: source }) =>
+                Effect.succeed(
+                  host === "github.com" &&
+                    repository === "upstream/project" &&
+                    source === "contributor/renamed",
+                ),
+            },
+          });
 
-        expect(
-          yield* manager.createPullRequest({
+          const create = manager.createPullRequest({
             cwd,
             projectId: ProjectId.make("project-1"),
             title: "Topic",
@@ -4336,19 +4355,34 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
                   : {}),
               },
             },
-          }),
-        ).toMatchObject({ status: "created", headBranch: "topic" });
-        expect(created(providerCalls)).toEqual([
-          { baseRefName: "main", headSelector: "contributor:topic" },
-        ]);
-        expect(
-          (yield* runGit(upstream, ["--git-dir=.", "for-each-ref", "refs/heads"])).stdout,
-        ).toBe("");
-        expect(
-          (yield* runGit(fork, ["--git-dir=.", "for-each-ref", "--format=%(refname)"])).stdout,
-        ).toBe("refs/heads/topic\n");
-      }).pipe(Effect.provideService(HostProcess.Environment, transport));
-    }),
+          });
+          if (kind === "unrelated") {
+            const result = yield* create.pipe(Effect.result);
+            expect(
+              (yield* runGit(fork, ["--git-dir=.", "for-each-ref", "refs/heads"])).stdout,
+            ).toBe("");
+            expect(Result.isFailure(result) && result.failure.message).toContain(
+              "Nothing was pushed",
+            );
+            expect(created(fake.calls)).toEqual([]);
+            return;
+          }
+          expect(yield* create).toMatchObject({ status: "created", headBranch: "topic" });
+          expect(created(fake.calls)).toEqual([
+            { baseRefName: "main", headSelector: "contributor:topic" },
+          ]);
+          expect(
+            (yield* runGit(upstream, ["--git-dir=.", "for-each-ref", "--format=%(refname)"]))
+              .stdout,
+          ).toBe(kind === "tracked" ? "refs/heads/topic\n" : "");
+          if (kind === "tracked") {
+            expect(gitCommands.some((command) => command.startsWith("push "))).toBe(false);
+          }
+          expect(
+            (yield* runGit(fork, ["--git-dir=.", "for-each-ref", "--format=%(refname)"])).stdout,
+          ).toBe("refs/heads/topic\n");
+        }).pipe(Effect.provideService(HostProcess.Environment, transport));
+      }),
   );
 
   it.effect.each([

@@ -3744,6 +3744,7 @@ export const make = Effect.gen(function* () {
         const [host] = selected.repositoryKey.split("/", 1);
         const remote = yield* verifiedPullRequestRemote(input.cwd, pushTarget.remoteName);
         if (
+          host === undefined ||
           remote.repositoryKey === null ||
           remote.fetchUrl === null ||
           !remote.repositoryKey.startsWith(`${host}/`) ||
@@ -3753,6 +3754,25 @@ export const make = Effect.gen(function* () {
             input.cwd,
             "Set this branch's push remote to the selected repository or its fork. Nothing was pushed.",
           );
+        }
+        if (remote.repositoryKey !== selected.repositoryKey) {
+          const fail = (cause?: unknown) =>
+            pullRequestPushFailure(
+              input.cwd,
+              `Could not verify that the push repository is a fork of ${selected.repository}. Set this branch's push remote to the selected repository or a verified fork. Nothing was pushed.`,
+              cause,
+            );
+          const verified = yield* (
+            selected.provider
+              .isChangeRequestFork?.({
+                cwd: input.cwd,
+                host: selected.host,
+                repository: selected.repository,
+                fork: remote.repositoryKey.slice(host.length + 1),
+              })
+              .pipe(Effect.mapError(fail)) ?? Effect.succeed(false)
+          );
+          if (!verified) return yield* fail();
         }
         source = { fetchUrl: remote.fetchUrl, repositoryKey: remote.repositoryKey };
       }
