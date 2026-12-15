@@ -262,3 +262,89 @@ it.effect.each([
     assert.deepStrictEqual(requests[0], ["api", "projects/:fullpath"]);
   }),
 );
+
+it.effect.each([false, true])("pins the selected GitLab project and host (fork: %s)", (fork) =>
+  Effect.gen(function* () {
+    const requests: string[][] = [];
+    const host = TestSourceControlHost.layer({
+      process: {
+        run: ({ args }) => {
+          requests.push([...args]);
+          if (args.some((arg) => arg.includes("/merge_requests?"))) {
+            return Effect.succeed(processOutput("[]"));
+          }
+          if (args.includes("projects/group%2Fselected")) {
+            return Effect.succeed(
+              processOutput('{"id":42,"path":"selected","default_branch":"release"}'),
+            );
+          }
+          if (args.includes("projects/:fullpath")) {
+            return Effect.succeed(processOutput('{"id":99,"path":"checkout-default"}'));
+          }
+          return Effect.succeed(processOutput("{}"));
+        },
+      },
+    });
+    const provider = yield* GitLabSourceControlProvider.make.pipe(
+      Effect.provide(
+        Layer.merge(
+          host,
+          GitLabCli.layer.pipe(
+            Layer.provide(host),
+            Layer.provide(FileSystem.layerNoop({ readFileString: () => Effect.succeed("Body") })),
+          ),
+        ),
+      ),
+    );
+    const context = {
+      provider: {
+        kind: SourceControlProviderKind.make("gitlab"),
+        name: "GitLab Self-Hosted",
+        baseUrl: "https://gitlab.example.test",
+      },
+      remoteName: "upstream",
+      remoteUrl: "https://gitlab.example.test/group/selected.git",
+      requestedHost: "gitlab.example.test",
+      requestedRepository: "group/selected",
+    };
+    yield* provider.createChangeRequest({
+      cwd: "/repo",
+      context,
+      baseRefName: "main",
+      target: { repository: "group/selected", refName: "release" },
+      headSelector: "topic",
+      ...(fork ? { source: { repository: "contributor/selected", refName: "topic" } } : {}),
+      title: "Pin the target",
+      bodyFile: "/tmp/body.md",
+    });
+    assert.strictEqual(requests.length, fork ? 2 : 1);
+    for (const args of requests) {
+      assert.includeMembers(args, ["--hostname", "gitlab.example.test"]);
+      assert.isFalse(args.some((arg) => arg.includes(":fullpath")));
+    }
+    const post = requests.at(-1) ?? [];
+    assert.includeMembers(post, [
+      `projects/${fork ? "contributor" : "group"}%2Fselected/merge_requests`,
+      "target_branch=release",
+    ]);
+    if (fork) {
+      assert.include(requests[0] ?? [], "projects/group%2Fselected");
+      assert.include(post, "target_project_id=42");
+    }
+    assert.strictEqual(yield* provider.getDefaultBranch({ cwd: "/repo", context }), "release");
+    yield* provider.listChangeRequests({
+      cwd: "/repo",
+      context,
+      repository: context.requestedRepository,
+      headSelector: "topic",
+      state: "open",
+    });
+    assert.includeMembers(requests.at(-2) ?? [], [
+      "--hostname",
+      context.requestedHost,
+      "projects/group%2Fselected",
+    ]);
+    assert.includeMembers(requests.at(-1) ?? [], ["--hostname", context.requestedHost]);
+    assert.match(requests.at(-1)?.at(-1) ?? "", /^projects\/group%2Fselected\/merge_requests\?/u);
+  }),
+);

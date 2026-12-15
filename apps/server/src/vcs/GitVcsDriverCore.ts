@@ -75,6 +75,7 @@ import {
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import * as ServerConfig from "../config.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import { pullRequestPushRepositoryKey, requiresGitHubFork } from "../git/pullRequestPushPolicy.ts";
 
 const CHECKPOINT_REFS_PREFIX_SLASH = `${CHECKPOINT_REFS_PREFIX}/`;
 
@@ -5427,6 +5428,35 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       : null;
   });
 
+  const requirePullRequestPushRemote: GitVcsDriver.GitVcsDriver["Service"]["requirePullRequestPushRemote"] =
+    Effect.fn("GitVcsDriver.requirePullRequestPushRemote")(
+      function* (cwd, remoteName, repositoryKey) {
+        const args = ["remote", "get-url", "--push", "--all", "--", remoteName];
+        const result = yield* executeGit("GitVcsDriver.requirePullRequestPushRemote", cwd, args);
+        const fail = (detail: string) =>
+          new GitCommandError({
+            ...gitCommandContext({
+              operation: "GitVcsDriver.pushCurrentBranch",
+              cwd,
+              args: ["push"],
+            }),
+            detail: `${detail} Nothing was pushed.`,
+          });
+        if (result.stdoutTruncated || !result.stdout.endsWith("\n")) {
+          return yield* fail("Could not verify the branch's push URLs.");
+        }
+        const keys = result.stdout.slice(0, -1).split("\n").map(pullRequestPushRepositoryKey);
+        if (keys.some(requiresGitHubFork)) {
+          return yield* fail("This repository requires a GitHub fork as the push destination.");
+        }
+        if (repositoryKey !== undefined && (keys.length !== 1 || keys[0] !== repositoryKey)) {
+          return yield* fail(
+            "The push remote must have one URL for the selected repository or its fork.",
+          );
+        }
+      },
+    );
+
   const pushCurrentBranch: GitVcsDriver.GitVcsDriver["Service"]["pushCurrentBranch"] = Effect.fn(
     "pushCurrentBranch",
   )(function* (cwd, fallbackBranch, options) {
@@ -5461,6 +5491,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // Callers pass exact Git remote names; trim() would strip Unicode whitespace Git allows.
     const requestedRemoteName = options?.remoteName || null;
     if (requestedRemoteName) {
+      if (options?.pullRequest !== undefined) {
+        yield* requirePullRequestPushRemote(
+          cwd,
+          requestedRemoteName,
+          options.pullRequest.repositoryKey,
+        );
+      }
       const publishBranch = resolvePublishBranchName(branch, requestedRemoteName);
       yield* executeGitWithStableDiagnostics(
         "GitVcsDriver.pushCurrentBranch.pushWithRequestedRemote",
@@ -5478,34 +5515,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     const hasNoLocalDelta = details.aheadCount === 0 && details.behindCount === 0;
     const destination = yield* resolvePushDestination(cwd, branch, details.hasUpstream);
-    if (options?.pushRepositoryKey !== undefined) {
-      const pushUrls =
-        destination === null
-          ? ""
-          : yield* runGitStdout("GitVcsDriver.pushCurrentBranch.pushUrls", cwd, [
-              "remote",
-              "get-url",
-              "--push",
-              "--all",
-              "--",
-              destination.remoteName,
-            ]);
-      const url = pushUrls.endsWith("\n") ? pushUrls.slice(0, -1) : "";
-      if (
-        !url ||
-        url.includes("\n") ||
-        sourceControlDefinitions.repositoryKeyFromRemote(url) !== options.pushRepositoryKey
-      ) {
+    if (options?.pullRequest !== undefined) {
+      if (destination === null) {
         return yield* new GitCommandError({
           ...gitCommandContext({
             operation: "GitVcsDriver.pushCurrentBranch",
             cwd,
             args: ["push"],
           }),
-          detail:
-            "The push remote must have one URL for the selected repository or its fork. Nothing was pushed.",
+          detail: `Could not resolve where to push ${branch}. Nothing was pushed.`,
         });
       }
+      yield* requirePullRequestPushRemote(
+        cwd,
+        destination.remoteName,
+        options.pullRequest.repositoryKey,
+      );
     }
     if (hasNoLocalDelta && details.hasUpstream) {
       if (!destination?.pushRemote) {
@@ -10239,6 +10264,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }),
     pushHooks,
     resolvePushTarget,
+    requirePullRequestPushRemote,
     pushCurrentBranch: Effect.fnUntraced(function* (cwd, fallbackBranch, options) {
       return yield* withListRefsInvalidation(cwd, pushCurrentBranch(cwd, fallbackBranch, options));
     }),

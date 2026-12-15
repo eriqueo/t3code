@@ -1246,6 +1246,11 @@ describe("source control tools", () => {
       // The PR would open upstream, not in the fork named.
       { case: "only a fork", repository: "eriqueo/datax", folders: ["datax", "dx-mcp"] },
       { case: "two checkouts", repository: "ContractorCTO/datax", folders: ["datax", "copy"] },
+      {
+        case: "an unidentified checkout",
+        repository: "ContractorCTO/datax",
+        folders: ["datax", "missing"],
+      },
     ])("writes nothing when the repository named has $case", ({ repository, folders }) =>
       Effect.gen(function* () {
         const harness = yield* makeHarness({
@@ -1257,9 +1262,27 @@ describe("source control tools", () => {
           .call("pull_request_create", { repository, title: "Fix", body: "Fixes." })
           .pipe(Effect.flip);
         expect(error).toMatchObject({ _tag: "PullRequestForgeError" });
-        expect(error.message).toContain(repository);
+        expect(error.message).toContain(
+          folders.includes("missing") ? "/workspace/project/missing" : repository,
+        );
         expect(yield* Ref.get(harness.commands)).toEqual([]);
       }),
+    );
+
+    it.effect.each([
+      {
+        input: { repository: "ContractorCTO/other", number: 7 },
+        message: "No checkout of ContractorCTO/other",
+      },
+      { input: { number: 7 }, message: "Pass repository and number" },
+    ])(
+      "gives usable arguments when a read cannot identify a checkout ($message)",
+      ({ input, message }) =>
+        Effect.gen(function* () {
+          const harness = yield* makeHarness({ project: several(["datax", "dx-mcp"]), checkouts });
+          const error = yield* harness.call("pull_request_read", input).pipe(Effect.flip);
+          expect(error.message).toContain(message);
+        }),
     );
 
     it.effect.each([{ repository: "ContractorCTO/datax" }, { repository: "eriqueo/datax" }])(

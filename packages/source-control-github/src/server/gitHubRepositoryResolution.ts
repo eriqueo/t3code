@@ -1,7 +1,11 @@
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
-import { definition } from "../shared/definition.ts";
+import {
+  definition,
+  GITHUB_DOT_COM_SSH_ALIAS,
+  gitHubPublicSshAlias,
+} from "../shared/definition.ts";
 import { isGitHubHost } from "./GitHubCredentials.ts";
 
 export interface GitHubRepositoryLocator {
@@ -154,12 +158,9 @@ export function parsePullRequestReference(
   return { kind: "branch", headSelector: trimmed };
 }
 
-// An additional dot is a real DNS host, never a github.com SSH alias.
-const GITHUB_DOT_COM_SSH_ALIAS = /^github\.com-[a-z0-9_-]+$/u;
-
 function apiHostForSshAlias(host: string): string | null | undefined {
-  if (!host.includes(".")) return host.includes("github") ? "github.com" : null;
-  return GITHUB_DOT_COM_SSH_ALIAS.test(host) ? "github.com" : undefined;
+  if (gitHubPublicSshAlias(host)) return "github.com";
+  return host.includes(".") ? undefined : null;
 }
 
 /** Recognized GitHub SSH aliases use github.com for API requests. */

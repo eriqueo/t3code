@@ -189,6 +189,8 @@ export class SourceControlProvider extends Context.Service<
     }) => Effect.Effect<void>;
     /** True when `createChangeRequest` opens the change request as a draft when asked. */
     readonly createsDraftChangeRequests?: boolean;
+    /** The bound host and repository apply to lookup and creation even with a configured default. */
+    readonly supportsExplicitChangeRequestTarget?: boolean;
     /**
      * The private companion of the checkout's repository, made when it has none. The branch of
      * a private change request is pushed to `url` and never to the repository itself, which

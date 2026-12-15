@@ -3,6 +3,7 @@ import {
   type PullRequestDetail,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 // oxlint-disable effecttsgo/node-builtin-import -- builds real git repositories on disk with synchronous writes and git child processes
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -475,6 +476,7 @@ function createFakeSourceControlProvider(scenario: FakeProviderScenario = {}): {
     service: {
       kind,
       createsDraftChangeRequests: scenario.createsDraftChangeRequests ?? true,
+      supportsExplicitChangeRequestTarget: kind === "github",
       ...(scenario.privateRemote === undefined
         ? {}
         : {
@@ -4110,6 +4112,147 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         );
         expect(yield* heads("origin")).toEqual(["refs/heads/main"]);
       }),
+  );
+
+  it.effect.each([
+    { repository: "datax", upstreamHost: "github.com", selected: false },
+    { repository: "dx-mcp", upstreamHost: "ssh.github.com:443", selected: false },
+    { repository: "datax", upstreamHost: "www.github.com", selected: true },
+    { repository: "dx-mcp", upstreamHost: "github.com-work", selected: false },
+  ])("createPullRequest sends $repository branches only to the fork ($upstreamHost)", (fixture) =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTempDir("t3code-pr-routing-");
+      const upstream = yield* createBareRemote();
+      const fork = yield* createBareRemote();
+      yield* initRepo(cwd);
+      const forkName = `contributor/${fixture.repository}`;
+      const upstreamName = `ContractorCTO/${fixture.repository}`;
+      const upstreamUrl = `ssh://git@${fixture.upstreamHost}/${upstreamName}.git`;
+      const forkUrl = `git@github.com:${forkName}.git`;
+      const transport = NodePath.join(cwd, "fixture-ssh.cjs");
+      NodeFS.writeFileSync(
+        transport,
+        `
+        const { spawnSync } = require("node:child_process");
+        const match = /^(git-(?:upload|receive)-pack) '\\/?([^']+)'$/.exec(process.argv.at(-1));
+        const repos = new Map(${JSON.stringify([
+          [`${upstreamName}.git`, upstream],
+          [`${forkName}.git`, fork],
+        ])});
+        const repo = match && repos.get(match[2]);
+        if (!repo) process.exit(1);
+        process.exit(spawnSync(match[1], [repo], { stdio: "inherit" }).status ?? 1);
+      `,
+      );
+      const environment = yield* HostProcess.Environment;
+      yield* Effect.gen(function* () {
+        yield* runGit(cwd, ["remote", "add", "origin", forkUrl]);
+        yield* runGit(cwd, ["remote", "add", "upstream", upstreamUrl]);
+        yield* runGit(cwd, ["push", "-u", "origin", "main"]);
+        yield* runGit(cwd, ["switch", "-c", "topic"]);
+        yield* runGit(cwd, ["commit", "--allow-empty", "-m", "Topic"]);
+        const { manager, providerCalls } = yield* makeManager();
+        const request = {
+          cwd,
+          projectId: ProjectId.make("project-1"),
+          baseBranch: "main",
+          title: "Topic",
+          body: "Body",
+          ...(fixture.selected
+            ? {
+                repository: {
+                  host: "github.com",
+                  repository: upstreamName,
+                  identity: {
+                    canonicalKey: `${fixture.upstreamHost}/${upstreamName}`,
+                    locator: {
+                      source: "git-remote" as const,
+                      remoteName: "upstream",
+                      remoteUrl: upstreamUrl,
+                    },
+                    origin: { canonicalKey: `github.com/${forkName}`, remoteUrl: forkUrl },
+                  },
+                },
+              }
+            : {}),
+        };
+        // A second push URL would fan out to upstream even though the fetch URL is the fork.
+        yield* runGit(cwd, ["config", "--add", "remote.origin.pushurl", upstreamUrl]);
+        yield* runGit(cwd, ["config", "--add", "remote.origin.pushurl", forkUrl]);
+        const upstreamHeads = () => runGit(upstream, ["--git-dir=.", "for-each-ref", "refs/heads"]);
+        const refused = yield* manager.createPullRequest(request).pipe(Effect.result);
+        expect((yield* upstreamHeads()).stdout).toBe("");
+        expect(Result.isFailure(refused) && refused.failure.message).toContain(
+          "requires a GitHub fork",
+        );
+        expect(created(providerCalls)).toEqual([]);
+
+        yield* runGit(cwd, ["config", "--unset-all", "remote.origin.pushurl"]);
+        yield* runGit(cwd, ["config", "branch.topic.pushRemote", "upstream"]);
+        const direct = yield* manager.createPullRequest(request).pipe(Effect.result);
+        expect((yield* upstreamHeads()).stdout).toBe("");
+        expect(Result.isFailure(direct) && direct.failure.message).toContain("fork");
+        expect(created(providerCalls)).toEqual([]);
+
+        yield* runGit(cwd, ["config", "branch.topic.pushRemote", "origin"]);
+        expect(yield* manager.createPullRequest(request)).toMatchObject({ status: "created" });
+        expect(
+          (yield* runGit(fork, ["--git-dir=.", "log", "-1", "--format=%s", "topic"])).stdout,
+        ).toBe("Topic\n");
+        expect((yield* upstreamHeads()).stdout).toBe("");
+        expect(created(providerCalls)).toEqual([
+          {
+            baseRefName: "main",
+            headSelector: fixture.selected ? "contributor:topic" : "topic",
+          },
+        ]);
+      }).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          ...environment,
+          GIT_ALLOW_PROTOCOL: "file:ssh",
+          GIT_CONFIG_GLOBAL: NodePath.join(cwd, "fixture-global-config"),
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_SSH_COMMAND: `"${process.execPath}" "${transport}"`,
+          GIT_SSH_VARIANT: "ssh",
+        }),
+      );
+    }),
+  );
+
+  it.effect("refuses an explicit forge target before pushing when the provider cannot pin it", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTempDir("t3code-pr-target-");
+      const remote = yield* createBareRemote();
+      yield* initRepo(cwd);
+      const remoteUrl = "https://dev.azure.com/org/project/_git/repo";
+      yield* configureVisibleRemoteUrlWithLocalRewrite(cwd, "origin", remoteUrl, remote);
+      yield* runGit(cwd, ["switch", "-c", "topic"]);
+      yield* runGit(cwd, ["commit", "--allow-empty", "-m", "Topic"]);
+      const { manager, providerCalls } = yield* makeManager({
+        providerScenario: { kind: "azure-devops" },
+      });
+      const error = yield* manager
+        .createPullRequest({
+          cwd,
+          projectId: ProjectId.make("project-1"),
+          title: "Topic",
+          body: "Body",
+          repository: {
+            host: "dev.azure.com",
+            repository: "org/project/_git/repo",
+            identity: {
+              canonicalKey: "dev.azure.com/org/project/_git/repo",
+              locator: { source: "git-remote", remoteName: "origin", remoteUrl },
+            },
+          },
+        })
+        .pipe(Effect.flip);
+      expect(error.message).toContain("Nothing was pushed");
+      expect((yield* runGit(remote, ["--git-dir=.", "for-each-ref", "refs/heads"])).stdout).toBe(
+        "",
+      );
+      expect(providerCalls).toEqual([]);
+    }),
   );
 
   it.effect("createPullRequest pushes to the push remote and never to the base branch", () =>

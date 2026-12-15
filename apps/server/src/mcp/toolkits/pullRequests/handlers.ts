@@ -543,6 +543,7 @@ const make = Effect.gen(function* () {
     project: OrchestrationProjectShell,
     repository: string,
     repositoriesOf: (identity: RepositoryIdentity) => ReturnType<typeof ownPullRequestRepositories>,
+    forCreate = false,
   ) {
     const own = thread.worktreePath ?? project.workspaceRoot;
     const paths = new Set([
@@ -552,9 +553,18 @@ const make = Effect.gen(function* () {
     const matches = yield* Effect.forEach(
       paths,
       (cwd) =>
-        repositoryIdentities.resolve(cwd, { refresh: true }).pipe(
-          Effect.map((identity) => {
-            if (identity === null) return [];
+        repositoryIdentities.resolve(cwd, { refresh: forCreate }).pipe(
+          Effect.flatMap((identity) => {
+            if (identity === null) {
+              return forCreate
+                ? Effect.fail(
+                    new PullRequestForgeError({
+                      local: "project-unreadable",
+                      detail: `Could not identify the remote for ${cwd}. Check its Git configuration or open the intended checkout as a single-repo project. Nothing was pushed.`,
+                    }),
+                  )
+                : Effect.succeed([]);
+            }
             const wanted = pullRequestSyncKey(
               { projectId: project.id, repository, number: 1 },
               identity,
@@ -562,7 +572,7 @@ const make = Effect.gen(function* () {
             const found = repositoriesOf(identity).find(
               ({ key }) => key.host === wanted?.host && key.repository === wanted.repository,
             );
-            return found === undefined ? [] : [{ cwd, ...found.key, identity }];
+            return Effect.succeed(found === undefined ? [] : [{ cwd, ...found.key, identity }]);
           }),
         ),
       { concurrency: 4 },
@@ -576,7 +586,7 @@ const make = Effect.gen(function* () {
     project: OrchestrationProjectShell,
     repository: string,
   ) {
-    const matches = yield* checkoutsOf(thread, project, repository, baseRepository);
+    const matches = yield* checkoutsOf(thread, project, repository, baseRepository, true);
     const [match, ...others] = matches;
     if (match === undefined) {
       return yield* new PullRequestForgeError({
@@ -852,10 +862,32 @@ const make = Effect.gen(function* () {
         detail: `Checkouts on several hosts are named ${named.repository}, so which PR is meant is unclear.`,
       });
     }
-    const target = yield* resolveTarget(
+    const resolved = resolveTarget(
       named,
       checkout === undefined ? project : { ...project, repositoryIdentity: checkout.identity },
     );
+    const target = yield* options.searchCheckouts === true
+      ? resolved.pipe(
+          Effect.catchTags({
+            PullRequestTargetIncompleteError: () =>
+              new PullRequestForgeError({
+                local: "repository-unmatched",
+                detail: "Pass repository and number for a PR in one of this thread's checkouts.",
+              }),
+            PullRequestHostRequiredError: () =>
+              new PullRequestForgeError({
+                local: "repository-unmatched",
+                detail: `No checkout of ${named.repository} with a recognised remote was found. Check the repository name or read from a thread in that checkout.`,
+              }),
+            PullRequestUrlUnavailableError: () =>
+              new PullRequestForgeError({
+                local: "unknown-host",
+                detail:
+                  "T3 could not identify the forge for this repository. Check its remote and the source control connection, then retry with repository and number.",
+              }),
+          }),
+        )
+      : resolved;
     const ref: PullRequestRef = {
       projectId: project.id,
       host: target.host,

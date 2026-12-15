@@ -313,6 +313,7 @@ export const make = Effect.gen(function* () {
     kind: SourceControlProviderKind.make("gitcafe"),
     repositoryNameFromRemoteUrl: (url) => GitCafeHosts.parseGitCafeRemote(url)?.repository ?? null,
     getChangeRequest: getPull,
+    supportsExplicitChangeRequestTarget: true,
     listChangeRequests: Effect.fn("GitCafeSourceControlProvider.listChangeRequests")(
       function* (input) {
         const target = yield* resolveTarget("listChangeRequests", input);

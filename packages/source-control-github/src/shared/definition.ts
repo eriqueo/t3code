@@ -32,9 +32,18 @@ const REPOSITORY_PAGE_PATH = /^\/([^/]+\/[^/]+)\/(?:tree|blob)\/[^/]/u;
 
 const KIND = SourceControlProviderKind.make("github");
 
+const PUBLIC_HOST = /^(?:ssh\.|www\.)?github\.com\.?(?::\d+)?$/iu;
+
+// An additional dot is a DNS host, even when the name starts with github.com.
+export const GITHUB_DOT_COM_SSH_ALIAS = /^github\.com-[a-z0-9_-]+$/u;
+
+export function gitHubPublicSshAlias(host: string): boolean {
+  return host.includes(".") ? GITHUB_DOT_COM_SSH_ALIAS.test(host) : host.includes("github");
+}
+
 function isGitHubHost(hostname: string): boolean {
   const host = hostname.toLowerCase();
-  return host === "github.com" || host.endsWith(".ghe.com") || host.split(".").includes("github");
+  return PUBLIC_HOST.test(host) || host.endsWith(".ghe.com") || host.split(".").includes("github");
 }
 
 function isRepositoryPath(repository: string): boolean {
@@ -148,6 +157,11 @@ export const definition = defineSourceControl({
   checkoutCommandArgument: (input) => CHECKOUT_COMMAND.exec(input)?.[1]?.trim() ?? null,
   isChangeRequestReference: (url) => CHANGE_REQUEST_REFERENCE.test(url),
   checkoutChangeRequestHost: (identity) => projectChangeRequestHost(identity, KIND),
+  canonicalRepositoryKey: (key) => {
+    const slash = key.indexOf("/");
+    if (slash === -1 || !PUBLIC_HOST.test(key.slice(0, slash))) return null;
+    return `github.com${key.slice(slash)}`.toLowerCase();
+  },
   changeRequestHeadRef: (number) => `refs/pull/${number}/head`,
   // `*.ghe.com` is GitHub Enterprise Cloud with data residency, one subdomain per enterprise.
   recognizeRemote: ({ host, hostname }) =>

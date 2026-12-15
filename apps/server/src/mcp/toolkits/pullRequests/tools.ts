@@ -773,7 +773,7 @@ const UpdateNames = Schema.Array(TrimmedNonEmptyString).check(
 );
 
 const CreatePullRequestTool = Tool.make("pull_request_create", {
-  description: "Push this branch or `head`. Open or reuse its PR and link it.",
+  description: "Push this branch or checked-out `head`, open or reuse its PR, and link it.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     repository: Schema.optional(TrimmedNonEmptyString).annotate({
@@ -785,7 +785,7 @@ const CreatePullRequestTool = Tool.make("pull_request_create", {
     base: Schema.optional(TrimmedNonEmptyString),
     draft: Schema.optional(Schema.Boolean),
     private: Schema.optional(Schema.Boolean).annotate({
-      description: "Writers only. Pushes to a private companion where supported.",
+      description: "Writers only. Requires a private companion.",
     }),
     labels: Schema.optional(UpdateNames),
   }),

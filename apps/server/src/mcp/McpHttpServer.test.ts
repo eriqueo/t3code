@@ -1546,6 +1546,13 @@ it.effect(
         const create = listedParent.find(({ name }) => name === "pull_request_create");
         expect(create?.inputSchema.properties?.repository).toMatchObject({ type: "string" });
         expect(create?.inputSchema.required).not.toContain("repository");
+        const read = listedParent.find(({ name }) => name === "pull_request_read");
+        expect(read?.inputSchema.properties).toMatchObject({
+          repository: { type: "string" },
+          number: { type: "integer" },
+        });
+        expect(read?.inputSchema.properties).not.toHaveProperty("host");
+        expect(read?.inputSchema.properties).not.toHaveProperty("url");
         const parentTools = listedParent.map(({ name }) => name);
         const childTools = (yield* listedTools("childToken")).map(({ name }) => name);
         expect(parentTools).toEqual(

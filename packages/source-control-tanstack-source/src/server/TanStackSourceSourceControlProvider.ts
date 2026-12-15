@@ -413,6 +413,7 @@ export const make = Effect.gen(function* () {
       },
     ),
     createsDraftChangeRequests: true,
+    supportsExplicitChangeRequestTarget: true,
     privateChangeRequestRemote: Effect.fn(
       "TanStackSourceSourceControlProvider.privateChangeRequestRemote",
     )(function* (input) {

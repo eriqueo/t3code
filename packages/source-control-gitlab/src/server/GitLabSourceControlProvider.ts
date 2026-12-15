@@ -269,6 +269,7 @@ export const make = Effect.gen(function* () {
             state: input.state,
             ...(input.limit !== undefined ? { limit: input.limit } : {}),
             ...(input.repository !== undefined ? { repository: input.repository } : {}),
+            host: input.context?.requestedHost,
           })
           .pipe(
             Effect.map((items) => items.map(toChangeRequest)),
@@ -308,8 +309,7 @@ export const make = Effect.gen(function* () {
         ),
       );
     }),
-    // `createChangeRequest` posts to the project glab resolves `:fullpath` to: GITLAB_REPO, else
-    // glab's pick among the checkout's remotes, which prefers upstream over origin.
+    // Without an explicit target, glab resolves `:fullpath` from GITLAB_REPO or the checkout.
     createsChangeRequestsIn: Effect.fn("GitLabSourceControlProvider.createsChangeRequestsIn")(
       function* ({ cwd, repository }) {
         if (repository === null) return true;
@@ -329,12 +329,14 @@ export const make = Effect.gen(function* () {
       },
     ),
     createsDraftChangeRequests: true,
+    supportsExplicitChangeRequestTarget: true,
     createChangeRequest: Effect.fn("GitLabSourceControlProvider.createChangeRequest")(
       function (input) {
         const source = SourceControlProvider.sourceControlRefFromInput(input);
         return gitlab
           .createMergeRequest({
             cwd: input.cwd,
+            host: input.context?.requestedHost,
             baseBranch: input.baseRefName,
             headSelector: input.headSelector,
             ...(source ? { source } : {}),
@@ -400,19 +402,25 @@ export const make = Effect.gen(function* () {
       );
     }),
     getDefaultBranch: Effect.fn("GitLabSourceControlProvider.getDefaultBranch")(function (input) {
-      return gitlab.getDefaultBranch(input).pipe(
-        Effect.mapError(
-          (error) =>
-            new SourceControlProviderError({
-              provider: SourceControlProviderKind.make("gitlab"),
-              operation: "getDefaultBranch",
-              command: error.command,
-              cwd: input.cwd,
-              detail: error.detail,
-              cause: error,
-            }),
-        ),
-      );
+      return gitlab
+        .getDefaultBranch({
+          cwd: input.cwd,
+          host: input.context?.requestedHost,
+          repository: input.context?.requestedRepository,
+        })
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new SourceControlProviderError({
+                provider: SourceControlProviderKind.make("gitlab"),
+                operation: "getDefaultBranch",
+                command: error.command,
+                cwd: input.cwd,
+                detail: error.detail,
+                cause: error,
+              }),
+          ),
+        );
     }),
     checkoutChangeRequest: Effect.fn("GitLabSourceControlProvider.checkoutChangeRequest")(
       function (input) {
