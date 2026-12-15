@@ -1690,7 +1690,7 @@ const make = Effect.gen(function* () {
     ),
     ci_logs: McpToolAccess.reads((input) =>
       Effect.gen(function* () {
-        const { target, ref } = yield* locate(input);
+        const { target, ref } = yield* locate(input, { searchCheckouts: true });
         const checks = yield* pullRequests
           .checkLogs({
             ...ref,
