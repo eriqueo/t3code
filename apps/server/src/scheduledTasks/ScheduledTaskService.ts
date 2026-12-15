@@ -1,3 +1,4 @@
+import * as ReleaseAdmission from "../releaseAdmission.ts";
 import {
   CommandId,
   MessageId,
@@ -1210,7 +1211,7 @@ export const layer = Layer.effect(
       return result.success.code === 0 ? "passed" : "skipped";
     });
 
-    const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
+    const runAdmittedTask = Effect.fn("ScheduledTaskService.runTask")(function* (
       task: ScheduledTask,
       trigger: "scheduled" | "manual" | "webhook",
       webhook?: {
@@ -1588,6 +1589,11 @@ export const layer = Layer.effect(
             : Effect.void,
       );
     });
+
+    const runTask = (...args: Parameters<typeof runAdmittedTask>) =>
+      ReleaseAdmission.admit(runAdmittedTask(...args), () =>
+        taskError("Release in progress. Retry the unclaimed task.", { taskId: args[0].id }),
+      );
 
     const rescheduleMissedRun = Effect.fn("ScheduledTaskService.rescheduleMissedRun")(function* (
       task: ScheduledTask,

@@ -32,6 +32,7 @@ import {
   legacyOwnerStartedBeforeRecord,
   legacyOwnerStartTimeCommand,
 } from "./legacyServerOwner.ts";
+import * as ReleaseAdmission from "./releaseAdmission.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import {
   clearPersistedServerRuntimeState,
@@ -306,6 +307,9 @@ export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(functi
     ),
   );
 
+  if ((yield* HostProcess.Environment).T3CODE_RELEASE_ROOT) {
+    yield* ReleaseAdmission.install(statePath, ownerId);
+  }
   const previous = yield* readPersistedServerRuntimeState(statePath).pipe(
     Effect.orElseSucceed(() => Option.none<PersistedServerRuntimeState>()),
   );

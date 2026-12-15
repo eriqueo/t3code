@@ -1,3 +1,4 @@
+import * as ReleaseAdmission from "../releaseAdmission.ts";
 import { CONTEXT_RENEWAL_PROMPT } from "@t3tools/contracts";
 import { renewalDue } from "./contextRenewal.ts";
 import type {
@@ -19339,7 +19340,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
 
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
-  const dispatchWithReceipt = Effect.fnUntraced(function* (command: DispatchCommand) {
+  const dispatchAdmitted = Effect.fnUntraced(function* (command: DispatchCommand) {
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
     // outside the locks its commit takes, so a fork right after a turn starts from that turn.
     if (
@@ -19423,6 +19424,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ? withSubagentParentLock(command.threadId, dispatch)
       : dispatch;
   });
+
+  const dispatchWithReceipt = (command: DispatchCommand) =>
+    ReleaseAdmission.admit(
+      dispatchAdmitted(command),
+      () =>
+        new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Release admission closed. Retry with the same command ID.",
+        }),
+    );
 
   const interruptRunFollowingRestart: OrchestratorV2Shape["interruptRunFollowingRestart"] =
     Effect.fn("Orchestrator.interruptRunFollowingRestart")(function* (command) {

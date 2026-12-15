@@ -1,3 +1,4 @@
+import * as ReleaseAdmission from "../releaseAdmission.ts";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -450,5 +451,77 @@ it.effect("keeps a quiet dispatch's flag on the run it queues", () =>
         ],
       );
     }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("release checks refuse arrivals before receipt creation and preserve retry IDs", () =>
+  Effect.gen(function* () {
+    const h = yield* nextTurnSelectionHarness("release-admission");
+    const state = h.cwd + "/server-runtime.json";
+    yield* Effect.gen(function* () {
+      const engine = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = ThreadId.make("thread:release-admission");
+      yield* engine.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create"),
+        threadId,
+        projectId: ProjectId.make("project:release-admission"),
+        title: "Admission",
+        modelSelection: runSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: h.cwd,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const first = {
+        type: "message.dispatch",
+        commandId: CommandId.make("first"),
+        threadId,
+        messageId: MessageId.make("first"),
+        text: "one",
+        attachments: [],
+        modelSelection: runSelection,
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      } as const;
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const { db } = yield* ReleaseAdmission.install(state, "earlier");
+          db.exec("UPDATE admission SET phase='checking', operation='release'");
+          for (const kind of ["web", "server"] as const) {
+            for (const systemWake of [false, true]) {
+              const attempt = yield* Effect.result(
+                engine.dispatch({ ...first, creationSource: kind, systemWake }),
+              );
+              assert.equal(attempt._tag, "Failure");
+            }
+          }
+          assert.equal(db.prepare("SELECT veto FROM admission").get()?.veto, 4);
+          assert.lengthOf((yield* engine.getThreadProjection(threadId)).messages, 0);
+          db.exec("UPDATE admission SET phase='sealed'");
+        }),
+      );
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const { db } = yield* ReleaseAdmission.install(state, "replacement");
+          assert.isTrue(ReleaseAdmission.paused());
+          assert.equal((yield* Effect.result(engine.dispatch(first)))._tag, "Failure");
+          assert.isFalse(yield* worker.runOnce());
+          db.exec("UPDATE admission SET phase='open',operation=NULL");
+          yield* engine.dispatch(first);
+          yield* engine.dispatch(first);
+          yield* worker.drain();
+          const after = yield* engine.getThreadProjection(threadId);
+          assert.lengthOf(after.runs, 1);
+          assert.lengthOf(after.messages, 1);
+          assert.lengthOf(h.started, 1);
+          assert.equal(db.prepare("SELECT active FROM admission").get()?.active, 0);
+        }),
+      );
+    }).pipe(Effect.provide(h.layer));
   }),
 );
