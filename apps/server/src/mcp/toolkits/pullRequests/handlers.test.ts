@@ -1372,6 +1372,57 @@ describe("source control tools", () => {
       }),
   );
 
+  it.effect.each([true, false])(
+    "resolves a cross-host mirror with a matching root: %s",
+    (withRoot) =>
+      Effect.gen(function* () {
+        const root = withRoot ? makeProject() : makeProject(null);
+        const repository = "t3tools/t3code";
+        const mirror = `${root.workspaceRoot}/mirror`;
+        const github = `${root.workspaceRoot}/github`;
+        const asked: Array<{ readonly cwd: string; readonly reference: PullRequestRef }> = [];
+        const harness = yield* makeHarness({
+          project: {
+            ...root,
+            trackedFolders: [mirror, github].map((path) => ({
+              name: path,
+              path,
+              discovered: true,
+            })),
+          },
+          checkouts: {
+            [root.workspaceRoot]: root.repositoryIdentity,
+            [mirror]: {
+              canonicalKey: `gitlab.com/${repository}`,
+              displayName: repository,
+              locator: {
+                source: "git-remote",
+                remoteName: "origin",
+                remoteUrl: `git@gitlab.com:${repository}.git`,
+              },
+              provider: SourceControlProviderKind.make("gitlab"),
+            },
+            [github]: makeProject().repositoryIdentity,
+          },
+          pullRequests: { activity: () => Effect.succeed(activity) },
+          git: {
+            pullRequestDetail: (input) =>
+              Effect.sync(() => asked.push(input)).pipe(Effect.as(detail)),
+          },
+        });
+        const read = harness.call("pull_request_read", { repository, number: 7 });
+        if (withRoot) {
+          expect(yield* read).toMatchObject({ host: "github.com", number: 7 });
+          expect(asked).toMatchObject([
+            { cwd: root.workspaceRoot, reference: { host: "github.com", repository, number: 7 } },
+          ]);
+        } else {
+          expect(yield* read.pipe(Effect.flip)).toMatchObject({ local: "several-repositories" });
+          expect(asked).toEqual([]);
+        }
+      }),
+  );
+
   describe("pull_request_create and the repository's push hooks", () => {
     const opened = (title: string) => ({
       status: "created" as const,

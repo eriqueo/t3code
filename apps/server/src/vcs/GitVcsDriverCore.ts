@@ -5500,8 +5500,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             "The push remote must have one URL for the selected repository or its fork.",
           );
         }
+        const effectiveFetchUrl =
+          fetchUrl === undefined || fetchUrl.includes("\n") ? null : fetchUrl;
         const fetchRepositoryKey =
-          fetchUrl === undefined || fetchUrl.includes("\n") ? null : yield* keyOf(fetchUrl);
+          effectiveFetchUrl === null ? null : yield* keyOf(effectiveFetchUrl);
         if (repositoryKey !== undefined && fetchRepositoryKey !== repositoryKey) {
           return yield* fail(
             "The fetch and push URLs must point to the selected repository or its fork.",
@@ -5511,6 +5513,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           named,
           repositoryKey: keys.length === 1 ? (keys[0] ?? null) : null,
           fetchRepositoryKey,
+          fetchUrl: effectiveFetchUrl,
         };
       },
     );

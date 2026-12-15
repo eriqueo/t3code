@@ -70,11 +70,7 @@ import {
   threadPullRequestKeyOf,
 } from "../sourceControl/threadPullRequests.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
-import {
-  isGitHubForkCandidate,
-  pullRequestPushRepositoryKey,
-  requiresGitHubFork,
-} from "./pullRequestPushPolicy.ts";
+import { isGitHubForkCandidate, requiresGitHubFork } from "./pullRequestPushPolicy.ts";
 
 import {
   GitManagerError,
@@ -122,11 +118,17 @@ interface SelectedPullRequestRepository {
 
 interface PinnedPullRequestRepository extends SelectedPullRequestRepository {
   readonly provider: SourceControlProvider.SourceControlProvider["Service"];
+  readonly repositoryKey: string;
 }
 
 type PullRequestDestination = Pick<PinnedPullRequestRepository, "repository" | "provider"> & {
   readonly requiresFork: boolean;
 };
+
+interface PullRequestSource {
+  readonly fetchUrl: string;
+  readonly repositoryKey: string;
+}
 
 export interface GitRunStackedActionOptions {
   readonly actionId?: string;
@@ -936,28 +938,25 @@ export const make = Effect.gen(function* () {
     selected: SelectedPullRequestRepository,
   ) {
     const { remoteName, remoteUrl } = selected.identity.locator;
-    const canonicalKey = sourceControlDefinitions.canonicalRepositoryKey(
+    const repositoryKey = sourceControlDefinitions.canonicalRepositoryKey(
       selected.identity.canonicalKey,
     );
-    const github =
-      canonicalKey.startsWith("github.com/") ||
-      pullRequestPushRepositoryKey(remoteUrl).startsWith("github.com/");
-    const provider = sourceControlDefinitions.recognizeRemote(
-      github ? "https://github.com" : remoteUrl,
-    );
+    const host = repositoryKey.startsWith("github.com/") ? "github.com" : selected.host;
+    const repositoryUrl = `https://${host}/${selected.repository}`;
+    const provider = sourceControlDefinitions.recognizeRemote(repositoryUrl);
     if (provider !== null) {
       const handle = yield* sourceControlProviders.resolveHandle({
         cwd,
         context: {
           provider,
           remoteName,
-          remoteUrl,
-          requestedHost: github ? "github.com" : selected.host,
+          remoteUrl: provider.kind === "unknown" ? repositoryUrl : remoteUrl,
+          requestedHost: host,
           requestedRepository: selected.repository,
         },
       });
       if (handle.provider.supportsExplicitChangeRequestTarget === true) {
-        return { ...selected, provider: handle.provider };
+        return { ...selected, host, repositoryKey, provider: handle.provider };
       }
     }
     return yield* new GitManagerError({
@@ -972,13 +971,9 @@ export const make = Effect.gen(function* () {
     selected?: PinnedPullRequestRepository,
   ): Effect.fn.Return<PullRequestDestination | undefined, SourceControlProviderError> {
     if (selected !== undefined) {
-      const key = pullRequestPushRepositoryKey(selected.identity.locator.remoteUrl);
-      const canonical = sourceControlDefinitions.canonicalRepositoryKey(
-        selected.identity.canonicalKey,
-      );
       return {
         ...selected,
-        requiresFork: requiresGitHubFork(key) || requiresGitHubFork(canonical),
+        requiresFork: requiresGitHubFork(selected.repositoryKey),
       };
     }
     const handle = yield* sourceControlProviders.resolveHandle({ cwd });
@@ -990,7 +985,8 @@ export const make = Effect.gen(function* () {
     const key = sourceControlDefinitions.canonicalRepositoryKey(
       `${target.host}/${target.repository}`.toLowerCase(),
     );
-    const requiresFork = requiresGitHubFork(key);
+    // The default target is needed for fork policy. Ordinary lookups still follow the branch.
+    if (!requiresGitHubFork(key)) return undefined;
     const provider =
       handle.context === null
         ? handle.provider
@@ -998,11 +994,11 @@ export const make = Effect.gen(function* () {
             cwd,
             context: {
               ...handle.context,
-              requestedHost: requiresFork ? "github.com" : target.host,
+              requestedHost: "github.com",
               requestedRepository: target.repository,
             },
           })).provider;
-    return { repository: target.repository, provider, requiresFork };
+    return { repository: target.repository, provider, requiresFork: true };
   });
 
   const pullRequestPushFailure = (cwd: string, detail: string, cause?: unknown) =>
@@ -2288,6 +2284,7 @@ export const make = Effect.gen(function* () {
   const resolveRemoteRepositoryContext = Effect.fn("resolveRemoteRepositoryContext")(function* (
     cwd: string,
     remoteName: string | null,
+    fetchUrl?: string,
   ) {
     if (!remoteName) {
       return {
@@ -2298,7 +2295,7 @@ export const make = Effect.gen(function* () {
       };
     }
 
-    const remoteUrl = yield* readRemoteUrlNullable(cwd, remoteName);
+    const remoteUrl = fetchUrl ?? (yield* readRemoteUrlNullable(cwd, remoteName));
     let repositoryNameWithOwner = parseRepositoryNameWithOwnerFromRemoteUrl(remoteUrl);
     const knownKind =
       remoteUrl === null ? undefined : sourceControlDefinitions.recognizeRemote(remoteUrl)?.kind;
@@ -2328,14 +2325,18 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  const resolveHeadAndOriginContexts = (cwd: string, remoteName: string | null) =>
+  const resolveHeadAndOriginContexts = (
+    cwd: string,
+    remoteName: string | null,
+    fetchUrl?: string,
+  ) =>
     remoteName === "origin"
-      ? resolveRemoteRepositoryContext(cwd, "origin").pipe(
+      ? resolveRemoteRepositoryContext(cwd, "origin", fetchUrl).pipe(
           Effect.map((origin) => [origin, origin] as const),
         )
       : Effect.all(
           [
-            resolveRemoteRepositoryContext(cwd, remoteName),
+            resolveRemoteRepositoryContext(cwd, remoteName, fetchUrl),
             resolveRemoteRepositoryContext(cwd, "origin"),
           ],
           { concurrency: "unbounded" },
@@ -2344,7 +2345,8 @@ export const make = Effect.gen(function* () {
   const resolveBranchHeadContext = Effect.fn("resolveBranchHeadContext")(function* (
     cwd: string,
     details: { branch: string; upstreamRef: string | null; remoteName?: string },
-    selected?: SelectedPullRequestRepository,
+    selected?: PinnedPullRequestRepository,
+    source?: PullRequestSource,
   ) {
     const branchRemote =
       details.remoteName ??
@@ -2361,15 +2363,16 @@ export const make = Effect.gen(function* () {
     const [remoteRepository, originRepository] = yield* resolveHeadAndOriginContexts(
       cwd,
       remoteName,
+      source?.fetchUrl,
     );
-    const selectedKey =
-      selected === undefined
-        ? undefined
-        : pullRequestPushRepositoryKey(selected.identity.locator.remoteUrl);
+    const selectedKey = selected?.repositoryKey;
     const matchesSelected =
       selectedKey !== undefined &&
-      remoteRepository.remoteUrl !== null &&
-      pullRequestPushRepositoryKey(remoteRepository.remoteUrl) === selectedKey;
+      (source?.repositoryKey ??
+        (remoteRepository.remoteUrlKey === null
+          ? null
+          : sourceControlDefinitions.canonicalRepositoryKey(remoteRepository.remoteUrlKey))) ===
+        selectedKey;
 
     // With no origin to compare against, the only remote is the repository change requests
     // are created in unless the host's own configuration names another, so a branch on it is
@@ -3178,6 +3181,7 @@ export const make = Effect.gen(function* () {
     changeRequestLabel: string,
     selected?: PinnedPullRequestRepository,
     requestedBase?: string,
+    source?: PullRequestSource,
   ) {
     const target = yield* gitCore.resolvePushTarget(cwd, status);
     if (!target) return;
@@ -3189,6 +3193,7 @@ export const make = Effect.gen(function* () {
         remoteName: target.remoteName,
       },
       selected,
+      source,
     );
     if (headContext.isCrossRepository) return;
     const baseBranch =
@@ -3279,7 +3284,7 @@ export const make = Effect.gen(function* () {
     routing?: {
       readonly selected: PinnedPullRequestRepository | undefined;
       readonly destination: PullRequestDestination | undefined;
-      readonly forkKey: string | undefined;
+      readonly sourceKey: string | undefined;
     },
   ) {
     const pinned = routing?.destination;
@@ -3313,26 +3318,31 @@ export const make = Effect.gen(function* () {
             : yield* gitCore.resolvePushTarget(cwd, { branch, hasUpstream: false }),
         );
 
+    // The effective fetch URL also identifies a head pushed to a raw URL with no remote config.
+    const sourceKey = routing?.sourceKey;
+    let source: PullRequestSource | undefined;
+    if (sourceKey !== undefined) {
+      const remoteName =
+        headRef?.remoteName ?? (yield* readConfigValueNullable(cwd, `branch.${branch}.remote`));
+      const remote =
+        remoteName === null || remoteName === "."
+          ? null
+          : yield* verifiedPullRequestRemote(cwd, remoteName, sourceKey);
+      if (remote?.fetchUrl == null) {
+        return yield* pullRequestPushFailure(cwd, "Could not verify the published PR head.");
+      }
+      source = { fetchUrl: remote.fetchUrl, repositoryKey: sourceKey };
+    }
     // A separate push remote receives the commits while the branch keeps tracking its upstream.
     const resolvedHead = yield* resolveBranchHeadContext(
       cwd,
       headRef ? { branch, ...headRef } : { branch, upstreamRef: details.upstreamRef },
       routing?.selected,
+      source,
     );
     let headContext = resolvedHead;
-    const forkKey = routing?.forkKey;
-    if (forkKey !== undefined) {
-      const remote =
-        resolvedHead.remoteName === null
-          ? null
-          : yield* verifiedPullRequestRemote(cwd, resolvedHead.remoteName, forkKey);
-      if (remote?.fetchRepositoryKey !== forkKey) {
-        return yield* pullRequestPushFailure(
-          cwd,
-          "Could not verify that the published head is on the approved GitHub fork.",
-        );
-      }
-      const repository = forkKey.slice("github.com/".length);
+    if (pinned?.requiresFork === true && sourceKey !== undefined) {
+      const repository = sourceKey.slice("github.com/".length);
       const owner = parseRepositoryOwnerLogin(repository);
       headContext = {
         ...resolvedHead,
@@ -3713,8 +3723,8 @@ export const make = Effect.gen(function* () {
     yield* requireHeadBranch(input, status.branch);
     const destination = yield* pullRequestDestination(input.cwd, selected);
     const needsPush = yield* createPrNeedsPush(input.cwd, status);
-    let pushRepositoryKey: string | undefined;
     let forkKey: string | undefined;
+    let source: PullRequestSource | undefined;
     if (status.branch !== null && (selected !== undefined || destination?.requiresFork === true)) {
       const pushTarget = yield* gitCore.resolvePushTarget(input.cwd, {
         branch: status.branch,
@@ -3729,16 +3739,14 @@ export const make = Effect.gen(function* () {
       if (destination?.requiresFork === true) {
         const remote = yield* verifiedPullRequestRemote(input.cwd, pushTarget.remoteName);
         forkKey = yield* requireForkSource(input.cwd, destination, remote);
-        pushRepositoryKey = forkKey;
       } else if (selected !== undefined) {
-        const expected = selected.identity.origin?.canonicalKey ?? selected.identity.canonicalKey;
-        const url = selected.identity.origin?.remoteUrl ?? selected.identity.locator.remoteUrl;
-        const canonical = sourceControlDefinitions.canonicalRepositoryKey(expected);
+        // The configured push remote may be a fork under a different name or remote than origin.
+        const [host] = selected.repositoryKey.split("/", 1);
         const remote = yield* verifiedPullRequestRemote(input.cwd, pushTarget.remoteName);
-        const urlKey = pullRequestPushRepositoryKey(url);
         if (
           remote.repositoryKey === null ||
-          (remote.repositoryKey !== canonical && remote.repositoryKey !== urlKey) ||
+          remote.fetchUrl === null ||
+          !remote.repositoryKey.startsWith(`${host}/`) ||
           remote.fetchRepositoryKey !== remote.repositoryKey
         ) {
           return yield* pullRequestPushFailure(
@@ -3746,21 +3754,23 @@ export const make = Effect.gen(function* () {
             "Set this branch's push remote to the selected repository or its fork. Nothing was pushed.",
           );
         }
-        pushRepositoryKey = remote.repositoryKey;
+        source = { fetchUrl: remote.fetchUrl, repositoryKey: remote.repositoryKey };
       }
     }
     if (needsPush && status.branch) {
-      if (forkKey === undefined) {
+      if (destination?.requiresFork !== true) {
         yield* ensurePrHeadIsNotBase(
           input.cwd,
           { ...status, branch: status.branch },
           (yield* changeRequestTermsFor(input.cwd)).shortLabelWithArticle,
           selected,
           input.repository === undefined ? undefined : input.baseBranch,
+          source,
         );
       }
       yield* requireApprovedPushHooks(input.cwd, status.branch);
     }
+    const pushRepositoryKey = forkKey ?? source?.repositoryKey;
     const push = needsPush
       ? yield* pushCurrentBranch(
           input.cwd,
@@ -3808,7 +3818,7 @@ export const make = Effect.gen(function* () {
         input.draft === true,
         () => Effect.succeed({ title: input.title, body: input.body }),
         input.headBranch,
-        { selected, destination, forkKey },
+        { selected, destination, sourceKey: pushRepositoryKey },
       );
       if (!status.branch || (push === null && !status.hasUpstream)) return yield* opened;
       return yield* opened.pipe(

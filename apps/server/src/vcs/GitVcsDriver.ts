@@ -486,6 +486,7 @@ export class GitVcsDriver extends Context.Service<
         readonly named: boolean;
         readonly repositoryKey: string | null;
         readonly fetchRepositoryKey: string | null;
+        readonly fetchUrl: string | null;
       },
       GitCommandError
     >;

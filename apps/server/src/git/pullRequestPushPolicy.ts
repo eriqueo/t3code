@@ -28,7 +28,7 @@ export const resolvePullRequestPushRepositoryKey = (url: string) =>
     }),
   );
 
-export function pullRequestPushRepositoryKey(url: string): string {
+function pullRequestPushRepositoryKey(url: string): string {
   if (isSshRemoteUrl(url)) {
     const remote = parseGitRemoteRepository(url);
     if (remote !== null && gitHubPublicSshAlias(remote.host)) return `github.com/${remote.path}`;

@@ -1,6 +1,7 @@
 import type { RepositoryIdentity, SourceControlProviderError } from "@t3tools/contracts";
 import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
 import { repositoryPathFromRemoteUrl } from "@t3tools/source-control-core/server/SourceControlProvider";
+import { GITHUB_DOT_COM_SSH_ALIAS } from "@t3tools/source-control-github/shared/definition";
 import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
 import { canonicalRepositoryPath, normalizeGitRemoteUrl } from "@t3tools/shared/git";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
@@ -175,8 +176,8 @@ const SSH_HOST_NAME = /^[a-z0-9][a-z0-9.-]*$/u;
 const IPV4 = /^[\d.]+$/u;
 
 // Keys an SSH remote by the host its ssh config alias (`Host github.com-personal`) points at.
-// A dotted host may be a forge whose SSH endpoint has another name, so only a public forge
-// replaces it. `ssh -G` prints the configuration it would use and opens no connection.
+// Preserve a forge's own dotted name when it points at a separate SSH endpoint. GitHub-style
+// aliases such as github.com-work can point at any forge, including private ones.
 export const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshResolvedRemoteUrl")(
   function* (remoteUrl: string) {
     const match = isSshRemoteUrl(remoteUrl) ? SSH_REMOTE.exec(remoteUrl.trim()) : null;
@@ -194,7 +195,13 @@ export const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshRes
         timeoutBehavior: "timedOutResult",
       })
       .pipe(Effect.option);
-    if (result._tag === "None" || result.value.code !== 0) return remoteUrl;
+    if (
+      result._tag === "None" ||
+      result.value.code !== 0 ||
+      result.value.stdoutTruncated ||
+      result.value.stdoutInvalidUtf8
+    )
+      return remoteUrl;
     const hostName = result.value.stdout
       .split("\n")
       .find((line) => line.startsWith("hostname "))
@@ -206,7 +213,9 @@ export const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshRes
       !SSH_HOST_NAME.test(hostName) ||
       IPV4.test(hostName) ||
       hostName === host.toLowerCase() ||
-      (host.includes(".") && !sourceControlDefinitions.findByPublicHost(hostName))
+      (host.includes(".") &&
+        !GITHUB_DOT_COM_SSH_ALIAS.test(host.toLowerCase()) &&
+        !sourceControlDefinitions.findByPublicHost(hostName))
     ) {
       return remoteUrl;
     }
@@ -235,7 +244,7 @@ function buildRepositoryIdentity(input: {
   readonly rootPath: string;
 }): RepositoryIdentity {
   const canonicalKey = sourceControlDefinitions.repositoryKeyFromRemote(input.keyUrl);
-  const sourceControlProvider = sourceControlDefinitions.recognizeRemote(input.remoteUrl);
+  const sourceControlProvider = sourceControlDefinitions.recognizeRemote(input.keyUrl);
   const repositoryPath = repositoryPathOf(canonicalKey, input.remoteUrl);
   const repositoryPathSegments = repositoryPath.split("/").filter((segment) => segment.length > 0);
   const [owner] = repositoryPathSegments;

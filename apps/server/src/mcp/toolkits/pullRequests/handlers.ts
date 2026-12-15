@@ -858,8 +858,10 @@ const make = Effect.gen(function* () {
       named.repository !== undefined
         ? yield* checkoutsOf(thread, project, named.repository, ownPullRequestRepositories)
         : [];
-    const [checkout] = checkouts;
-    if (checkouts.some((other) => other.host !== checkout?.host)) {
+    const own = thread.worktreePath ?? project.workspaceRoot;
+    const rootCheckout = checkouts.find((checkout) => checkout.cwd === own);
+    const checkout = rootCheckout ?? checkouts[0];
+    if (rootCheckout === undefined && checkouts.some((other) => other.host !== checkout?.host)) {
       return yield* new PullRequestForgeError({
         local: "several-repositories",
         detail: `Checkouts on several hosts are named ${named.repository}, so which PR is meant is unclear.`,
@@ -902,7 +904,7 @@ const make = Effect.gen(function* () {
       const summary = yield* pullRequests.summary(ref).pipe(Effect.mapError(forgeFailure));
       if (summary.headBranch !== thread.branch) return yield* new PullRequestBranchHasNoneError();
     }
-    const cwd = checkout?.cwd ?? thread.worktreePath ?? project.workspaceRoot;
+    const cwd = checkout?.cwd ?? own;
     return { thread, project, target, ref, cwd };
   });
 

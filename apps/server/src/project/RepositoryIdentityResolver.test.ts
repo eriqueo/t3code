@@ -53,7 +53,10 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
 
-  it.effect("keys a remote behind an SSH host alias by the host ssh config resolves it to", () =>
+  it.effect.each([
+    { alias: "personal-code", host: "github.com" },
+    { alias: "github.com-work", host: "work.ghe.com" },
+  ])("keys the SSH alias $alias by its resolved host $host", ({ alias, host }) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const aliasDir = yield* fileSystem.makeTempDirectoryScoped({
@@ -64,20 +67,17 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       });
 
       yield* git(aliasDir, ["init"]);
-      const aliasUrl = "git@personal-code:owner/repo.git";
+      const aliasUrl = `git@${alias}:owner/repo.git`;
       yield* git(aliasDir, ["remote", "add", "origin", aliasUrl]);
       yield* git(plainDir, ["init"]);
-      yield* git(plainDir, ["remote", "add", "origin", "git@github.com:owner/repo.git"]);
+      yield* git(plainDir, ["remote", "add", "origin", `git@${host}:owner/repo.git`]);
 
       const runner = yield* ProcessRunner.ProcessRunner;
-      // Stands in for `Host personal-code` / `HostName github.com` in ~/.ssh/config.
       const sshConfig: ProcessRunner.ProcessRunner["Service"] = {
         run: (input) =>
           input.command === "ssh" && input.args.includes("-G")
             ? Effect.succeed({
-                stdout: input.args.some((arg) => arg.includes("personal-code"))
-                  ? "user git\nhostname github.com\nport 22\n"
-                  : `hostname ${input.args.at(-1) ?? ""}\nport 22\n`,
+                stdout: `hostname ${host}\nport 22\n`,
                 stderr: "",
                 code: ChildProcessSpawner.ExitCode(0),
                 timedOut: false,
@@ -95,8 +95,9 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       const aliasIdentity = yield* resolver.resolve(aliasDir);
       const plainIdentity = yield* resolver.resolve(plainDir);
 
-      expect(plainIdentity?.canonicalKey).toBe("github.com/owner/repo");
+      expect(plainIdentity?.canonicalKey).toBe(`${host}/owner/repo`);
       expect(aliasIdentity?.canonicalKey).toBe(plainIdentity?.canonicalKey);
+      expect(aliasIdentity?.provider).toBe("github");
       expect(aliasIdentity?.locator.remoteUrl).toBe(aliasUrl);
       expect(
         yield* resolvePullRequestPushRepositoryKey(aliasUrl).pipe(

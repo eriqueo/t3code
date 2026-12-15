@@ -285,6 +285,28 @@ function createBareRemote(): Effect.Effect<
   });
 }
 
+function localSshTransport(cwd: string, repositories: ReadonlyArray<readonly [string, string]>) {
+  const transport = NodePath.join(cwd, "fixture-ssh.cjs");
+  NodeFS.writeFileSync(
+    transport,
+    `
+    const { spawnSync } = require("node:child_process");
+    const match = /^(git-(?:upload|receive)-pack) '\\/?([^']+)'$/.exec(process.argv.at(-1));
+    const repos = new Map(${JSON.stringify(repositories)});
+    const repo = match && repos.get(match[2]);
+    if (!repo) process.exit(1);
+    process.exit(spawnSync(match[1], [repo], { stdio: "inherit" }).status ?? 1);
+  `,
+  );
+  return {
+    GIT_ALLOW_PROTOCOL: "file:ssh",
+    GIT_CONFIG_GLOBAL: NodePath.join(cwd, "fixture-global-config"),
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_SSH_COMMAND: `"${process.execPath}" "${transport}"`,
+    GIT_SSH_VARIANT: "ssh",
+  };
+}
+
 function configureVisibleRemoteUrlWithLocalRewrite(
   cwd: string,
   remoteName: string,
@@ -4137,21 +4159,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       const upstreamName = `ContractorCTO/${fixture.repository}`;
       const upstreamUrl = `ssh://git@${fixture.upstreamHost}/${upstreamName}.git`;
       const forkUrl = `git@github.com:${forkName}.git`;
-      const transport = NodePath.join(cwd, "fixture-ssh.cjs");
-      NodeFS.writeFileSync(
-        transport,
-        `
-        const { spawnSync } = require("node:child_process");
-        const match = /^(git-(?:upload|receive)-pack) '\\/?([^']+)'$/.exec(process.argv.at(-1));
-        const repos = new Map(${JSON.stringify([
-          [`${upstreamName}.git`, upstream],
-          [`${forkName}.git`, fork],
-        ])});
-        const repo = match && repos.get(match[2]);
-        if (!repo) process.exit(1);
-        process.exit(spawnSync(match[1], [repo], { stdio: "inherit" }).status ?? 1);
-      `,
-      );
+      const transport = localSshTransport(cwd, [
+        [`${upstreamName}.git`, upstream],
+        [`${forkName}.git`, fork],
+      ]);
       const environment = yield* HostProcess.Environment;
       yield* Effect.gen(function* () {
         yield* runGit(cwd, ["remote", "add", "origin", forkUrl]);
@@ -4272,103 +4283,174 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }).pipe(
         Effect.provideService(HostProcess.Environment, {
           ...environment,
-          GIT_ALLOW_PROTOCOL: "file:ssh",
-          GIT_CONFIG_GLOBAL: NodePath.join(cwd, "fixture-global-config"),
-          GIT_CONFIG_NOSYSTEM: "1",
-          GIT_SSH_COMMAND: `"${process.execPath}" "${transport}"`,
-          GIT_SSH_VARIANT: "ssh",
+          ...transport,
         }),
       );
     }),
   );
 
-  it.effect.each([
-    "https://gitlab.com/group/subgroup/project.git",
-    "ssh://git@altssh.gitlab.com:443/group/subgroup/project.git",
-  ])("pins the project and web host in the GitLab create flow from %s", (remoteUrl) =>
+  it.effect.each(["named", "raw"])("opens an explicit PR from a %s fork push remote", (kind) =>
     Effect.gen(function* () {
-      const cwd = yield* makeTempDir("t3code-gitlab-target-");
-      const remote = yield* createBareRemote();
+      const cwd = yield* makeTempDir("t3code-pr-fork-");
+      const upstream = yield* createBareRemote();
+      const fork = yield* createBareRemote();
+      const upstreamUrl = "git@github.com:upstream/project.git";
+      const forkUrl = "git@github.com:contributor/renamed.git";
+      const transport = localSshTransport(cwd, [
+        ["upstream/project.git", upstream],
+        ["contributor/renamed.git", fork],
+      ]);
       yield* initRepo(cwd);
-      yield* runGit(cwd, ["remote", "add", "origin", remote]);
-      yield* runGit(cwd, ["switch", "-c", "topic"]);
-      yield* runGit(cwd, ["push", "-u", "origin", "topic"]);
-      yield* runGit(cwd, ["remote", "set-url", "origin", remoteUrl]);
+      yield* Effect.gen(function* () {
+        const targetRemote = kind === "raw" ? "upstream" : "origin";
+        yield* runGit(cwd, ["remote", "add", targetRemote, upstreamUrl]);
+        yield* runGit(cwd, ["remote", "add", kind === "raw" ? "origin" : "personal", forkUrl]);
+        yield* runGit(cwd, ["switch", "-c", "topic"]);
+        yield* runGit(cwd, [
+          "config",
+          "branch.topic.pushRemote",
+          kind === "named" ? "personal" : forkUrl,
+        ]);
+        const { manager, providerCalls } = yield* makeManager();
 
-      const requests: Array<ReadonlyArray<string>> = [];
-      const host = TestSourceControlHost.layer({
-        process: {
-          run: (input) =>
-            Effect.sync(() => {
-              requests.push(input.args);
-              return TestSourceControlHost.processOutput(
-                input.args.includes("POST")
-                  ? ""
-                  : input.args.some((arg) => arg.includes("merge_requests?"))
-                    ? "[]"
-                    : '{"default_branch":"main"}',
-              );
-            }),
-        },
-      });
-      const { sourceControl: provider, discovery } = yield* gitLabDriver.make.pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            host,
-            FeatureFlags.layerTest(),
-            SourceControlRateLimit.layer,
-            Layer.succeed(
-              HttpClient.HttpClient,
-              HttpClient.make(() => Effect.die("unexpected GitLab HTTP request")),
+        expect(
+          yield* manager.createPullRequest({
+            cwd,
+            projectId: ProjectId.make("project-1"),
+            title: "Topic",
+            body: "Body",
+            baseBranch: "main",
+            repository: {
+              host: "github.com",
+              repository: "upstream/project",
+              identity: {
+                canonicalKey: "github.com/upstream/project",
+                locator: { source: "git-remote", remoteName: targetRemote, remoteUrl: upstreamUrl },
+                ...(kind === "raw"
+                  ? {
+                      origin: {
+                        canonicalKey: "github.com/contributor/renamed",
+                        remoteUrl: forkUrl,
+                      },
+                    }
+                  : {}),
+              },
+            },
+          }),
+        ).toMatchObject({ status: "created", headBranch: "topic" });
+        expect(created(providerCalls)).toEqual([
+          { baseRefName: "main", headSelector: "contributor:topic" },
+        ]);
+        expect(
+          (yield* runGit(upstream, ["--git-dir=.", "for-each-ref", "refs/heads"])).stdout,
+        ).toBe("");
+        expect(
+          (yield* runGit(fork, ["--git-dir=.", "for-each-ref", "--format=%(refname)"])).stdout,
+        ).toBe("refs/heads/topic\n");
+      }).pipe(Effect.provideService(HostProcess.Environment, transport));
+    }),
+  );
+
+  it.effect.each([
+    { remoteUrl: "https://gitlab.com/group/subgroup/project.git", webHost: "gitlab.com" },
+    {
+      remoteUrl: "ssh://git@altssh.gitlab.com:443/group/subgroup/project.git",
+      webHost: "gitlab.com",
+    },
+    { remoteUrl: "git@github.com-work:group/subgroup/project.git", webHost: "gitlab.work.example" },
+  ])(
+    "pins the project and web host in the GitLab create flow from $remoteUrl",
+    ({ remoteUrl, webHost }) =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir("t3code-gitlab-target-");
+        const remote = yield* createBareRemote();
+        yield* initRepo(cwd);
+        yield* runGit(cwd, ["remote", "add", "origin", remote]);
+        yield* runGit(cwd, ["switch", "-c", "topic"]);
+        yield* runGit(cwd, ["push", "-u", "origin", "topic"]);
+        const gitLabUrl = `https://${webHost}/group/subgroup/project.git`;
+        const aliased = remoteUrl.includes("github.com-work");
+        yield* runGit(cwd, ["remote", "set-url", "origin", aliased ? gitLabUrl : remoteUrl]);
+        if (aliased) yield* runGit(cwd, ["remote", "add", "upstream", remoteUrl]);
+
+        const requests: Array<ReadonlyArray<string>> = [];
+        const host = TestSourceControlHost.layer({
+          process: {
+            run: (input) =>
+              Effect.sync(() => {
+                requests.push(input.args);
+                return TestSourceControlHost.processOutput(
+                  input.args.includes("POST")
+                    ? ""
+                    : input.args.some((arg) => arg.includes("merge_requests?"))
+                      ? "[]"
+                      : '{"default_branch":"main"}',
+                );
+              }),
+          },
+        });
+        const { sourceControl: provider, discovery } = yield* gitLabDriver.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              host,
+              FeatureFlags.layerTest(),
+              SourceControlRateLimit.layer,
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make(() => Effect.die("unexpected GitLab HTTP request")),
+              ),
             ),
           ),
-        ),
-      );
-      const registry = yield* SourceControlProviderRegistry.makeWithProviders([
-        {
-          kind: provider.kind,
-          provider,
-          discovery,
-        },
-      ]).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            host,
-            ServerSettings.layerTest({}),
-            ServerConfig.layerTest(cwd, { prefix: "t3-gitlab-target-test-" }),
-            Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({}),
-          ),
-        ),
-      );
-      const { manager } = yield* makeManager({ sourceControlRegistry: registry });
-      const repository = "group/subgroup/project";
-      expect(
-        yield* manager.createPullRequest({
-          cwd,
-          projectId: ProjectId.make("project-1"),
-          title: "Topic",
-          body: "Body",
-          repository: {
-            host: "gitlab.com",
-            repository,
-            identity: {
-              canonicalKey: `gitlab.com/${repository}`,
-              locator: { source: "git-remote", remoteName: "origin", remoteUrl },
-            },
+        );
+        const registry = yield* SourceControlProviderRegistry.makeWithProviders([
+          {
+            kind: provider.kind,
+            provider,
+            discovery,
           },
-        }),
-      ).toMatchObject({ status: "created", baseBranch: "main", headBranch: "topic" });
-      const posts = requests.filter((args) => args.includes("POST"));
-      expect(posts).toHaveLength(1);
-      expect(posts[0]?.slice(0, 6)).toEqual([
-        "api",
-        "--hostname",
-        "gitlab.com",
-        "--method",
-        "POST",
-        "projects/group%2Fsubgroup%2Fproject/merge_requests",
-      ]);
-    }).pipe(Effect.provideService(HostProcess.Environment, { GIT_ALLOW_PROTOCOL: "file" })),
+        ]).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              host,
+              ServerSettings.layerTest({}),
+              ServerConfig.layerTest(cwd, { prefix: "t3-gitlab-target-test-" }),
+              Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({}),
+            ),
+          ),
+        );
+        const { manager } = yield* makeManager({ sourceControlRegistry: registry });
+        const repository = "group/subgroup/project";
+        expect(
+          yield* manager.createPullRequest({
+            cwd,
+            projectId: ProjectId.make("project-1"),
+            title: "Topic",
+            body: "Body",
+            repository: {
+              host: webHost,
+              repository,
+              identity: {
+                canonicalKey: `${webHost}/${repository}`,
+                locator: {
+                  source: "git-remote",
+                  remoteName: aliased ? "upstream" : "origin",
+                  remoteUrl,
+                },
+              },
+            },
+          }),
+        ).toMatchObject({ status: "created", baseBranch: "main", headBranch: "topic" });
+        const posts = requests.filter((args) => args.includes("POST"));
+        expect(posts).toHaveLength(1);
+        expect(posts[0]?.slice(0, 6)).toEqual([
+          "api",
+          "--hostname",
+          webHost,
+          "--method",
+          "POST",
+          "projects/group%2Fsubgroup%2Fproject/merge_requests",
+        ]);
+      }).pipe(Effect.provideService(HostProcess.Environment, { GIT_ALLOW_PROTOCOL: "file" })),
   );
 
   it.effect("refuses an explicit forge target before pushing when the provider cannot pin it", () =>
@@ -4874,6 +4956,63 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(source.calls.map((call) => call.operation)).toContain("getChangeRequest");
       expect(providerCalls).toEqual([]);
     }),
+  );
+
+  it.effect("reuses the branch forge's existing PR when create does not name a repository", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTempDir("t3code-pr-branch-forge-");
+      const companion = yield* createBareRemote();
+      yield* initRepo(cwd);
+      yield* runGit(cwd, ["remote", "add", "origin", "https://github.com/team/project.git"]);
+      yield* runGit(cwd, ["remote", "add", "companion", companion]);
+      yield* runGit(cwd, ["switch", "-c", "topic"]);
+      yield* runGit(cwd, ["push", "-u", "companion", "topic"]);
+      yield* configureVisibleRemoteUrlWithLocalRewrite(
+        cwd,
+        "companion",
+        "https://source.tanstack.com/@team/private.git",
+        companion,
+      );
+      const github = createFakeSourceControlProvider();
+      const url = "https://source.tanstack.com/@team/private/pull/42";
+      const source = createFakeSourceControlProvider({
+        kind: "tanstack-source",
+        prListOtherwise: [
+          {
+            number: 42,
+            url,
+            title: "Existing request",
+            baseRefName: "main",
+            headRefName: "topic",
+            isCrossRepository: true,
+            headRepositoryNameWithOwner: "team/private",
+          },
+        ],
+      });
+      const { manager } = yield* makeManager({
+        sourceControlProvider: {
+          ...github.service,
+          resolveChangeRequestTarget: () =>
+            Effect.succeed({ host: "github.com", repository: "team/project" }),
+        },
+        providersByKind: {
+          "tanstack-source": {
+            ...source.service,
+            repositoryNameFromRemoteUrl: () => "team/private",
+          },
+        },
+      });
+      expect(
+        yield* manager.createPullRequest({
+          cwd,
+          projectId: ProjectId.make("project-1"),
+          title: "Topic",
+          body: "Body",
+          baseBranch: "main",
+        }),
+      ).toMatchObject({ status: "opened_existing", url });
+      expect(github.calls).toEqual([]);
+    }).pipe(Effect.provideService(HostProcess.Environment, { GIT_ALLOW_PROTOCOL: "file" })),
   );
 
   it.effect(
