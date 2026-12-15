@@ -178,6 +178,19 @@ export class SourceControlProvider extends Context.Service<
       readonly context: SourceControlProviderContext;
       readonly repository: string | null;
     }) => Effect.Effect<boolean>;
+    readonly resolveChangeRequestTarget?: (input: {
+      readonly cwd: string;
+      readonly context?: SourceControlProviderContext | undefined;
+    }) => Effect.Effect<
+      { readonly host: string; readonly repository: string },
+      SourceControlProviderError
+    >;
+    readonly isChangeRequestFork?: (input: {
+      readonly cwd: string;
+      readonly host: string;
+      readonly repository: string;
+      readonly fork: string;
+    }) => Effect.Effect<boolean, SourceControlProviderError>;
     /**
      * Told when T3 records `baseBranch`, a branch name on the host, as the base `branch` was cut
      * from, for a host whose own tools keep that in git config of their own.

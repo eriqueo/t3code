@@ -554,26 +554,29 @@ const make = Effect.gen(function* () {
       paths,
       (cwd) =>
         repositoryIdentities.resolve(cwd, { refresh: forCreate }).pipe(
-          Effect.flatMap((identity) => {
-            if (identity === null) {
-              return forCreate
-                ? Effect.fail(
-                    new PullRequestForgeError({
-                      local: "project-unreadable",
-                      detail: `Could not identify the remote for ${cwd}. Check its Git configuration or open the intended checkout as a single-repo project. Nothing was pushed.`,
-                    }),
-                  )
-                : Effect.succeed([]);
-            }
-            const wanted = pullRequestSyncKey(
-              { projectId: project.id, repository, number: 1 },
-              identity,
-            );
-            const found = repositoriesOf(identity).find(
-              ({ key }) => key.host === wanted?.host && key.repository === wanted.repository,
-            );
-            return Effect.succeed(found === undefined ? [] : [{ cwd, ...found.key, identity }]);
-          }),
+          Effect.flatMap(
+            Effect.fnUntraced(function* (identity) {
+              if (identity === null) {
+                if (
+                  !forCreate ||
+                  (yield* repositoryIdentities.hasOnlyLocalRemotes?.(cwd) ?? Effect.succeed(false))
+                )
+                  return [];
+                return yield* new PullRequestForgeError({
+                  local: "project-unreadable",
+                  detail: `Could not identify the remote for ${cwd}. Check its Git configuration or open the intended checkout as a single-repo project. Nothing was pushed.`,
+                });
+              }
+              const wanted = pullRequestSyncKey(
+                { projectId: project.id, repository, number: 1 },
+                identity,
+              );
+              const found = repositoriesOf(identity).find(
+                ({ key }) => key.host === wanted?.host && key.repository === wanted.repository,
+              );
+              return found === undefined ? [] : [{ cwd, ...found.key, identity }];
+            }),
+          ),
         ),
       { concurrency: 4 },
     );
@@ -848,10 +851,10 @@ const make = Effect.gen(function* () {
           ? null
           : { number: branchPullRequest.number, repository: branchPullRequest.repository };
     if (named === null) return yield* new PullRequestBranchHasNoneError();
-    // A project folder with no remote cannot place a repository; a checkout of it can.
+    const explicitRead = input.repository !== undefined && input.number !== undefined;
     const checkouts =
       options.searchCheckouts === true &&
-      project.repositoryIdentity == null &&
+      (explicitRead || project.repositoryIdentity == null) &&
       named.repository !== undefined
         ? yield* checkoutsOf(thread, project, named.repository, ownPullRequestRepositories)
         : [];
@@ -863,7 +866,7 @@ const make = Effect.gen(function* () {
       });
     }
     const resolved = resolveTarget(
-      named,
+      checkout === undefined ? named : { ...named, host: checkout.host },
       checkout === undefined ? project : { ...project, repositoryIdentity: checkout.identity },
     );
     const target = yield* options.searchCheckouts === true

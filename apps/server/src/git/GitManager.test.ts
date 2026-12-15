@@ -4,6 +4,7 @@ import {
   SourceControlProviderKind,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 // oxlint-disable effecttsgo/node-builtin-import -- builds real git repositories on disk with synchronous writes and git child processes
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -25,6 +26,7 @@ import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import * as Clock from "effect/Clock";
+import { HttpClient } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 import { expect } from "vite-plus/test";
 import type {
@@ -65,6 +67,9 @@ import type {
   SourceControlProvider,
   SourceControlRefSelector,
 } from "@t3tools/source-control-core/server/SourceControlProvider";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import { driver as gitLabDriver } from "@t3tools/source-control-gitlab/server/driver";
+import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -642,6 +647,7 @@ function preparePullRequestThread(
 
 function makeManager(input?: {
   providerScenario?: FakeProviderScenario;
+  sourceControlRegistry?: SourceControlProviderRegistry.SourceControlProviderRegistry["Service"];
   pullRequests?: Partial<PullRequestService.PullRequestService["Service"]>;
   sourceControlProvider?: SourceControlProvider["Service"];
   /** Other forges, reached by kind, beside the one the checkout's remotes resolve to. */
@@ -740,22 +746,24 @@ function makeManager(input?: {
         }
       );
     }).pipe(
-      Effect.map((provider) =>
-        SourceControlProviderRegistry.SourceControlProviderRegistry.of({
-          resolveLink: (input) => Effect.succeed(provider.resolveLink?.(input)),
-          get: (kind) => Effect.succeed(input?.providersByKind?.[kind] ?? provider),
-          resolveHandle: (handleInput) => {
-            const kind = handleInput.context?.provider.kind;
-            const other = kind === undefined ? undefined : input?.providersByKind?.[kind];
-            return Effect.succeed(
-              other === undefined
-                ? { provider, context: null }
-                : { provider: other, context: handleInput.context ?? null },
-            );
-          },
-          resolve: () => Effect.succeed(provider),
-          discover: Effect.succeed([]),
-        }),
+      Effect.map(
+        (provider) =>
+          input?.sourceControlRegistry ??
+          SourceControlProviderRegistry.SourceControlProviderRegistry.of({
+            resolveLink: (input) => Effect.succeed(provider.resolveLink?.(input)),
+            get: (kind) => Effect.succeed(input?.providersByKind?.[kind] ?? provider),
+            resolveHandle: (handleInput) => {
+              const kind = handleInput.context?.provider.kind;
+              const other = kind === undefined ? undefined : input?.providersByKind?.[kind];
+              return Effect.succeed(
+                other === undefined
+                  ? { provider, context: null }
+                  : { provider: other, context: handleInput.context ?? null },
+              );
+            },
+            resolve: () => Effect.succeed(provider),
+            discover: Effect.succeed([]),
+          }),
       ),
     ),
   );
@@ -4151,7 +4159,17 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         yield* runGit(cwd, ["push", "-u", "origin", "main"]);
         yield* runGit(cwd, ["switch", "-c", "topic"]);
         yield* runGit(cwd, ["commit", "--allow-empty", "-m", "Topic"]);
-        const { manager, providerCalls } = yield* makeManager();
+        const fake = createFakeSourceControlProvider();
+        const { manager } = yield* makeManager({
+          sourceControlProvider: {
+            ...fake.service,
+            resolveChangeRequestTarget: () =>
+              Effect.succeed({ host: "github.com", repository: upstreamName }),
+            isChangeRequestFork: ({ repository, fork }) =>
+              Effect.succeed(repository === upstreamName && fork === forkName),
+          },
+        });
+        const providerCalls = fake.calls;
         const request = {
           cwd,
           projectId: ProjectId.make("project-1"),
@@ -4194,8 +4212,24 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect(Result.isFailure(direct) && direct.failure.message).toContain("fork");
         expect(created(providerCalls)).toEqual([]);
 
-        yield* runGit(cwd, ["config", "branch.topic.pushRemote", "origin"]);
-        expect(yield* manager.createPullRequest(request)).toMatchObject({ status: "created" });
+        const namedFork = "personal";
+        yield* runGit(cwd, ["remote", "rename", "origin", namedFork]);
+        yield* runGit(cwd, ["config", "branch.topic.pushRemote", namedFork]);
+        const namesUpstream = request.repository;
+        const namedRequest =
+          namesUpstream === undefined
+            ? request
+            : {
+                ...request,
+                repository: {
+                  ...namesUpstream,
+                  identity: {
+                    canonicalKey: namesUpstream.identity.canonicalKey,
+                    locator: namesUpstream.identity.locator,
+                  },
+                },
+              };
+        expect(yield* manager.createPullRequest(namedRequest)).toMatchObject({ status: "created" });
         expect(
           (yield* runGit(fork, ["--git-dir=.", "log", "-1", "--format=%s", "topic"])).stdout,
         ).toBe("Topic\n");
@@ -4203,9 +4237,38 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect(created(providerCalls)).toEqual([
           {
             baseRefName: "main",
-            headSelector: fixture.selected ? "contributor:topic" : "topic",
+            headSelector: "contributor:topic",
           },
         ]);
+
+        // A branch already up to date with its fork still needs authorization to open a PR.
+        yield* runGit(cwd, ["config", "--unset", "branch.topic.pushRemote"]);
+        const denied = createFakeSourceControlProvider();
+        const { manager: deniedManager } = yield* makeManager({
+          sourceControlProvider: {
+            ...denied.service,
+            resolveChangeRequestTarget: () =>
+              Effect.succeed({ host: "github.com", repository: upstreamName }),
+            isChangeRequestFork: () => Effect.succeed(false),
+          },
+        });
+        const deniedResult = yield* deniedManager.createPullRequest(namedRequest).pipe(Effect.flip);
+        expect(deniedResult.message).toContain("requires a GitHub fork");
+        expect(denied.calls).toEqual([]);
+        expect((yield* upstreamHeads()).stdout).toBe("");
+
+        if (fixture.selected) {
+          yield* runGit(cwd, ["switch", "-c", "raw-topic"]);
+          yield* runGit(cwd, ["config", "branch.raw-topic.pushRemote", forkUrl]);
+          expect(yield* manager.createPullRequest(namedRequest)).toMatchObject({
+            status: "created",
+          });
+          expect(created(providerCalls).at(-1)?.headSelector).toBe("contributor:raw-topic");
+          expect(
+            (yield* runGit(cwd, ["config", "--get", "branch.raw-topic.remote"], true)).stdout,
+          ).toBe("");
+          expect((yield* upstreamHeads()).stdout).toBe("");
+        }
       }).pipe(
         Effect.provideService(HostProcess.Environment, {
           ...environment,
@@ -4217,6 +4280,95 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         }),
       );
     }),
+  );
+
+  it.effect.each([
+    "https://gitlab.com/group/subgroup/project.git",
+    "ssh://git@altssh.gitlab.com:443/group/subgroup/project.git",
+  ])("pins the project and web host in the GitLab create flow from %s", (remoteUrl) =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTempDir("t3code-gitlab-target-");
+      const remote = yield* createBareRemote();
+      yield* initRepo(cwd);
+      yield* runGit(cwd, ["remote", "add", "origin", remote]);
+      yield* runGit(cwd, ["switch", "-c", "topic"]);
+      yield* runGit(cwd, ["push", "-u", "origin", "topic"]);
+      yield* runGit(cwd, ["remote", "set-url", "origin", remoteUrl]);
+
+      const requests: Array<ReadonlyArray<string>> = [];
+      const host = TestSourceControlHost.layer({
+        process: {
+          run: (input) =>
+            Effect.sync(() => {
+              requests.push(input.args);
+              return TestSourceControlHost.processOutput(
+                input.args.includes("POST")
+                  ? ""
+                  : input.args.some((arg) => arg.includes("merge_requests?"))
+                    ? "[]"
+                    : '{"default_branch":"main"}',
+              );
+            }),
+        },
+      });
+      const { sourceControl: provider, discovery } = yield* gitLabDriver.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            host,
+            FeatureFlags.layerTest(),
+            SourceControlRateLimit.layer,
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make(() => Effect.die("unexpected GitLab HTTP request")),
+            ),
+          ),
+        ),
+      );
+      const registry = yield* SourceControlProviderRegistry.makeWithProviders([
+        {
+          kind: provider.kind,
+          provider,
+          discovery,
+        },
+      ]).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            host,
+            ServerSettings.layerTest({}),
+            ServerConfig.layerTest(cwd, { prefix: "t3-gitlab-target-test-" }),
+            Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({}),
+          ),
+        ),
+      );
+      const { manager } = yield* makeManager({ sourceControlRegistry: registry });
+      const repository = "group/subgroup/project";
+      expect(
+        yield* manager.createPullRequest({
+          cwd,
+          projectId: ProjectId.make("project-1"),
+          title: "Topic",
+          body: "Body",
+          repository: {
+            host: "gitlab.com",
+            repository,
+            identity: {
+              canonicalKey: `gitlab.com/${repository}`,
+              locator: { source: "git-remote", remoteName: "origin", remoteUrl },
+            },
+          },
+        }),
+      ).toMatchObject({ status: "created", baseBranch: "main", headBranch: "topic" });
+      const posts = requests.filter((args) => args.includes("POST"));
+      expect(posts).toHaveLength(1);
+      expect(posts[0]?.slice(0, 6)).toEqual([
+        "api",
+        "--hostname",
+        "gitlab.com",
+        "--method",
+        "POST",
+        "projects/group%2Fsubgroup%2Fproject/merge_requests",
+      ]);
+    }).pipe(Effect.provideService(HostProcess.Environment, { GIT_ALLOW_PROTOCOL: "file" })),
   );
 
   it.effect("refuses an explicit forge target before pushing when the provider cannot pin it", () =>

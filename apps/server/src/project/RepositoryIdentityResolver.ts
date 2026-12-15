@@ -38,6 +38,7 @@ export class RepositoryIdentityResolver extends Context.Service<
       cwd: string,
       options?: { readonly refresh?: boolean },
     ) => Effect.Effect<RepositoryIdentity | null>;
+    readonly hasOnlyLocalRemotes?: (cwd: string) => Effect.Effect<boolean>;
   }
 >()("t3/project/RepositoryIdentityResolver") {}
 
@@ -176,7 +177,7 @@ const IPV4 = /^[\d.]+$/u;
 // Keys an SSH remote by the host its ssh config alias (`Host github.com-personal`) points at.
 // A dotted host may be a forge whose SSH endpoint has another name, so only a public forge
 // replaces it. `ssh -G` prints the configuration it would use and opens no connection.
-const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshResolvedRemoteUrl")(
+export const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshResolvedRemoteUrl")(
   function* (remoteUrl: string) {
     const match = isSshRemoteUrl(remoteUrl) ? SSH_REMOTE.exec(remoteUrl.trim()) : null;
     if (!match) return remoteUrl;
@@ -452,7 +453,38 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
     },
   );
 
-  return RepositoryIdentityResolver.of({ resolve });
+  const hasOnlyLocalRemotes = Effect.fn("RepositoryIdentityResolver.hasOnlyLocalRemotes")(
+    function* (cwd: string) {
+      const repository = yield* Cache.get(repositoryRootCache, cwd);
+      if (repository === null) return false;
+      const result = yield* processRunner
+        .run({
+          command: "git",
+          args: [
+            "-C",
+            repository.rootPath,
+            ...(repository.isBare ? ["--git-dir=."] : []),
+            "remote",
+            "-v",
+          ],
+          env: gitEnv(yield* HostProcess.Platform),
+          timeout: Duration.seconds(5),
+        })
+        .pipe(Effect.option);
+      if (result._tag === "None" || result.value.code !== 0 || result.value.stdoutInvalidUtf8) {
+        return false;
+      }
+      return result.value.stdout
+        .split("\n")
+        .filter(Boolean)
+        .every((line) => {
+          const url = /^[^\t]+\t(.+) \((?:fetch|push)\)(?:\s+\[[^\]]+\])?$/u.exec(line)?.[1];
+          return url !== undefined && isLocalRemoteUrl(url);
+        });
+    },
+  );
+
+  return RepositoryIdentityResolver.of({ resolve, hasOnlyLocalRemotes });
 });
 
 export const layer = Layer.effect(RepositoryIdentityResolver, make()).pipe(

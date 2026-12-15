@@ -481,7 +481,14 @@ export class GitVcsDriver extends Context.Service<
       cwd: string,
       remoteName: string,
       repositoryKey?: string,
-    ) => Effect.Effect<void, GitCommandError>;
+    ) => Effect.Effect<
+      {
+        readonly named: boolean;
+        readonly repositoryKey: string | null;
+        readonly fetchRepositoryKey: string | null;
+      },
+      GitCommandError
+    >;
     /** The hooks a push from `cwd` would run now; null when it would run none. */
     readonly pushHooks: (cwd: string) => Effect.Effect<PushHooks | null, GitCommandError>;
     /** Where `pushCurrentBranch` would push the checked-out branch; null with no remote or when Git picks. */

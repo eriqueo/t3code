@@ -463,6 +463,9 @@ const RawRepositorySchema = Schema.Struct({
   html_url: TrimmedNonEmptyString,
   ssh_url: TrimmedNonEmptyString,
   default_branch: Schema.optional(Schema.NullOr(Schema.String)),
+  fork: Schema.optional(Schema.Boolean),
+  parent: Schema.optional(Schema.NullOr(Schema.Struct({ full_name: TrimmedNonEmptyString }))),
+  source: Schema.optional(Schema.NullOr(Schema.Struct({ full_name: TrimmedNonEmptyString }))),
 });
 const decodeRawRepository = decodeJsonResult(RawRepositorySchema);
 const decodeRepositoryId = decodeJsonResult(Schema.Struct({ id: Schema.Number }));
@@ -1221,6 +1224,30 @@ export const make = Effect.gen(function* () {
     }),
     createsDraftChangeRequests: true,
     supportsExplicitChangeRequestTarget: true,
+    resolveChangeRequestTarget: Effect.fn("GitHubSourceControlProvider.resolveChangeRequestTarget")(
+      function* (input) {
+        const locator = yield* resolveRepository(input);
+        return { host: locator.host, repository: `${locator.owner}/${locator.name}` };
+      },
+      (effect, input) =>
+        effect.pipe(Effect.mapError(providerError("resolveRepository", input.cwd))),
+    ),
+    isChangeRequestFork: Effect.fn("GitHubSourceControlProvider.isChangeRequestFork")(
+      function* (input) {
+        const locator = parseGitHubRepositorySelector(input.fork, input.host);
+        if (locator === null) return false;
+        const fork = yield* readRepository(locator);
+        const repository = input.repository.toLowerCase();
+        return (
+          fork.full_name.toLowerCase() === input.fork.toLowerCase() &&
+          fork.fork === true &&
+          [fork.parent, fork.source].some(
+            (upstream) => upstream?.full_name.toLowerCase() === repository,
+          )
+        );
+      },
+      (effect, input) => effect.pipe(Effect.mapError(providerError("verifyFork", input.cwd))),
+    ),
     createChangeRequest: Effect.fn("GitHubSourceControlProvider.createChangeRequest")(
       function* (input) {
         const locator = yield* resolveRepository(input);

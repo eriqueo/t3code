@@ -1134,3 +1134,43 @@ it.effect.each([{ envRepository: "" }, { envRepository: "other.example.test/othe
     );
   },
 );
+
+it.effect("verifies the fork against the resolved GitHub target using repository metadata", () => {
+  const requests: Array<GitHubRest.GitHubRestInput> = [];
+  const { layer } = harness({
+    remotes: "",
+    api: {
+      rest: (input) =>
+        Effect.sync(() => {
+          requests.push(input);
+          return restResponse({
+            full_name: "me/web",
+            html_url: "https://github.com/me/web",
+            ssh_url: "git@github.com:me/web.git",
+            fork: true,
+            parent: { full_name: "another-fork/web" },
+            source: { full_name: "acme/web" },
+          });
+        }),
+    },
+  });
+  return Effect.gen(function* () {
+    const provider = yield* GitHubSourceControlProvider.make;
+    const cwd = "/repo";
+    const target = yield* provider.resolveChangeRequestTarget!({ cwd });
+    assert.deepStrictEqual(target, { host: "github.com", repository: "acme/web" });
+    const verify = provider.isChangeRequestFork!;
+    assert.isTrue(yield* verify({ cwd, ...target, fork: "me/web" }));
+    assert.isFalse(yield* verify({ cwd, ...target, repository: "other/web", fork: "me/web" }));
+    assert.deepStrictEqual(
+      requests.map(({ host, path, method }) => ({ host, path, method })),
+      [
+        { host: "github.com", path: "repos/me/web", method: undefined },
+        { host: "github.com", path: "repos/me/web", method: undefined },
+      ],
+    );
+  }).pipe(
+    Effect.provide(layer),
+    Effect.provideService(HostProcess.Environment, { GH_REPO: "acme/web" }),
+  );
+});

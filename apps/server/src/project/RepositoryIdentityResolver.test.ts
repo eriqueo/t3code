@@ -8,6 +8,7 @@ import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProcessRunner from "../processRunner.ts";
+import { resolvePullRequestPushRepositoryKey } from "../git/pullRequestPushPolicy.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 
 const normalizePathSeparators = (value: string) => value.replaceAll("\\", "/");
@@ -63,30 +64,32 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       });
 
       yield* git(aliasDir, ["init"]);
-      yield* git(aliasDir, ["remote", "add", "origin", "git@github.com-personal:owner/repo.git"]);
+      const aliasUrl = "git@personal-code:owner/repo.git";
+      yield* git(aliasDir, ["remote", "add", "origin", aliasUrl]);
       yield* git(plainDir, ["init"]);
       yield* git(plainDir, ["remote", "add", "origin", "git@github.com:owner/repo.git"]);
 
       const runner = yield* ProcessRunner.ProcessRunner;
-      // Stands in for `Host github.com-personal` / `HostName github.com` in ~/.ssh/config.
+      // Stands in for `Host personal-code` / `HostName github.com` in ~/.ssh/config.
+      const sshConfig: ProcessRunner.ProcessRunner["Service"] = {
+        run: (input) =>
+          input.command === "ssh" && input.args.includes("-G")
+            ? Effect.succeed({
+                stdout: input.args.some((arg) => arg.includes("personal-code"))
+                  ? "user git\nhostname github.com\nport 22\n"
+                  : `hostname ${input.args.at(-1) ?? ""}\nport 22\n`,
+                stderr: "",
+                code: ChildProcessSpawner.ExitCode(0),
+                timedOut: false,
+                stdoutTruncated: false,
+                stderrTruncated: false,
+                stdoutInvalidUtf8: false,
+                stderrInvalidUtf8: false,
+              })
+            : runner.run(input),
+      };
       const resolver = yield* RepositoryIdentityResolver.make().pipe(
-        Effect.provideService(ProcessRunner.ProcessRunner, {
-          run: (input) =>
-            input.command === "ssh" && input.args.includes("-G")
-              ? Effect.succeed({
-                  stdout: input.args.some((arg) => arg.includes("github.com-personal"))
-                    ? "user git\nhostname github.com\nport 22\n"
-                    : `hostname ${input.args.at(-1) ?? ""}\nport 22\n`,
-                  stderr: "",
-                  code: ChildProcessSpawner.ExitCode(0),
-                  timedOut: false,
-                  stdoutTruncated: false,
-                  stderrTruncated: false,
-                  stdoutInvalidUtf8: false,
-                  stderrInvalidUtf8: false,
-                })
-              : runner.run(input),
-        }),
+        Effect.provideService(ProcessRunner.ProcessRunner, sshConfig),
       );
 
       const aliasIdentity = yield* resolver.resolve(aliasDir);
@@ -94,8 +97,34 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
 
       expect(plainIdentity?.canonicalKey).toBe("github.com/owner/repo");
       expect(aliasIdentity?.canonicalKey).toBe(plainIdentity?.canonicalKey);
-      expect(aliasIdentity?.locator.remoteUrl).toBe("git@github.com-personal:owner/repo.git");
+      expect(aliasIdentity?.locator.remoteUrl).toBe(aliasUrl);
+      expect(
+        yield* resolvePullRequestPushRepositoryKey(aliasUrl).pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, sshConfig),
+        ),
+      ).toBe(plainIdentity?.canonicalKey);
     }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  it.effect("distinguishes local-only checkouts from unreadable and network checkouts", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const { hasOnlyLocalRemotes = () => Effect.die("missing Git checkout inspection") } =
+        yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+      expect(yield* hasOnlyLocalRemotes(cwd)).toBe(false);
+      yield* git(cwd, ["init"]);
+      // Use a new lookup after init because a missing repository is cached.
+      const initialized = yield* RepositoryIdentityResolver.make().pipe(
+        Effect.provide(ProcessRunner.layer),
+      );
+      const inspect = initialized.hasOnlyLocalRemotes!;
+      expect(yield* inspect(cwd)).toBe(true);
+      yield* git(cwd, ["remote", "add", "origin", "../local-repo"]);
+      expect(yield* inspect(cwd)).toBe(true);
+      yield* git(cwd, ["remote", "set-url", "--push", "origin", "git@example.test:owner/repo.git"]);
+      expect(yield* inspect(cwd)).toBe(false);
+    }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
 
   it.effect("keeps a login embedded in a remote URL out of the identity", () =>

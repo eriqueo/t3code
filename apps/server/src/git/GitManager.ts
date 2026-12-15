@@ -70,7 +70,11 @@ import {
   threadPullRequestKeyOf,
 } from "../sourceControl/threadPullRequests.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
-import { pullRequestPushRepositoryKey, requiresGitHubFork } from "./pullRequestPushPolicy.ts";
+import {
+  isGitHubForkCandidate,
+  pullRequestPushRepositoryKey,
+  requiresGitHubFork,
+} from "./pullRequestPushPolicy.ts";
 
 import {
   GitManagerError,
@@ -119,6 +123,10 @@ interface SelectedPullRequestRepository {
 interface PinnedPullRequestRepository extends SelectedPullRequestRepository {
   readonly provider: SourceControlProvider.SourceControlProvider["Service"];
 }
+
+type PullRequestDestination = Pick<PinnedPullRequestRepository, "repository" | "provider"> & {
+  readonly requiresFork: boolean;
+};
 
 export interface GitRunStackedActionOptions {
   readonly actionId?: string;
@@ -928,7 +936,15 @@ export const make = Effect.gen(function* () {
     selected: SelectedPullRequestRepository,
   ) {
     const { remoteName, remoteUrl } = selected.identity.locator;
-    const provider = sourceControlDefinitions.recognizeRemote(remoteUrl);
+    const canonicalKey = sourceControlDefinitions.canonicalRepositoryKey(
+      selected.identity.canonicalKey,
+    );
+    const github =
+      canonicalKey.startsWith("github.com/") ||
+      pullRequestPushRepositoryKey(remoteUrl).startsWith("github.com/");
+    const provider = sourceControlDefinitions.recognizeRemote(
+      github ? "https://github.com" : remoteUrl,
+    );
     if (provider !== null) {
       const handle = yield* sourceControlProviders.resolveHandle({
         cwd,
@@ -936,11 +952,7 @@ export const make = Effect.gen(function* () {
           provider,
           remoteName,
           remoteUrl,
-          requestedHost:
-            provider.kind === "github" &&
-            pullRequestPushRepositoryKey(remoteUrl).startsWith("github.com/")
-              ? "github.com"
-              : selected.host,
+          requestedHost: github ? "github.com" : selected.host,
           requestedRepository: selected.repository,
         },
       });
@@ -953,6 +965,87 @@ export const make = Effect.gen(function* () {
       cwd,
       detail: `Could not pin PR creation to ${selected.repository} on its forge. Open the repository as a single-repo project and omit repository. Nothing was pushed.`,
     });
+  });
+
+  const pullRequestDestination = Effect.fn("GitManager.pullRequestDestination")(function* (
+    cwd: string,
+    selected?: PinnedPullRequestRepository,
+  ): Effect.fn.Return<PullRequestDestination | undefined, SourceControlProviderError> {
+    if (selected !== undefined) {
+      const key = pullRequestPushRepositoryKey(selected.identity.locator.remoteUrl);
+      const canonical = sourceControlDefinitions.canonicalRepositoryKey(
+        selected.identity.canonicalKey,
+      );
+      return {
+        ...selected,
+        requiresFork: requiresGitHubFork(key) || requiresGitHubFork(canonical),
+      };
+    }
+    const handle = yield* sourceControlProviders.resolveHandle({ cwd });
+    if (handle.provider.resolveChangeRequestTarget === undefined) return undefined;
+    const target = yield* handle.provider.resolveChangeRequestTarget({
+      cwd,
+      context: handle.context ?? undefined,
+    });
+    const key = sourceControlDefinitions.canonicalRepositoryKey(
+      `${target.host}/${target.repository}`.toLowerCase(),
+    );
+    const requiresFork = requiresGitHubFork(key);
+    const provider =
+      handle.context === null
+        ? handle.provider
+        : (yield* sourceControlProviders.resolveHandle({
+            cwd,
+            context: {
+              ...handle.context,
+              requestedHost: requiresFork ? "github.com" : target.host,
+              requestedRepository: target.repository,
+            },
+          })).provider;
+    return { repository: target.repository, provider, requiresFork };
+  });
+
+  const pullRequestPushFailure = (cwd: string, detail: string, cause?: unknown) =>
+    new GitManagerError({
+      operation: "createPullRequest",
+      cwd,
+      reason: "push-failed",
+      detail,
+      ...(cause === undefined ? {} : { cause }),
+    });
+
+  const verifiedPullRequestRemote = (cwd: string, remoteName: string, repositoryKey?: string) =>
+    gitCore
+      .requirePullRequestPushRemote(cwd, remoteName, repositoryKey)
+      .pipe(Effect.mapError((cause) => pullRequestPushFailure(cwd, cause.detail, cause)));
+
+  const requireForkSource = Effect.fn("GitManager.requireForkSource")(function* (
+    cwd: string,
+    target: PullRequestDestination,
+    remote: { readonly repositoryKey: string | null; readonly fetchRepositoryKey: string | null },
+  ) {
+    const key = remote.repositoryKey;
+    const fail = (cause?: unknown) =>
+      pullRequestPushFailure(
+        cwd,
+        `This repository requires a GitHub fork of ${target.repository} as the source. Set the branch's push remote to a fork with matching fetch and push URLs. Nothing was pushed.`,
+        cause,
+      );
+    if (key === null || key !== remote.fetchRepositoryKey || !isGitHubForkCandidate(key)) {
+      return yield* fail();
+    }
+    const verified = yield* (
+      target.provider
+        .isChangeRequestFork?.({
+          cwd,
+          host: "github.com",
+          repository: target.repository,
+          fork: key.slice("github.com/".length),
+        })
+        .pipe(Effect.mapError(fail)) ?? Effect.succeed(false)
+    );
+    if (!verified) return yield* fail();
+    return key;
   });
   // A pull request URL on a forge's own public host (a TanStack Source PR in a checkout whose
   // origin is GitHub) is read by that forge, not the one the checkout's remotes name.
@@ -3183,9 +3276,14 @@ export const make = Effect.gen(function* () {
       readonly headBranch: string;
     }) => Effect.Effect<{ readonly title: string; readonly body: string }, E>,
     expectedBranch?: string,
-    selected?: PinnedPullRequestRepository,
+    routing?: {
+      readonly selected: PinnedPullRequestRepository | undefined;
+      readonly destination: PullRequestDestination | undefined;
+      readonly forkKey: string | undefined;
+    },
   ) {
-    const provider = selected?.provider ?? (yield* sourceControlProvider(cwd));
+    const pinned = routing?.destination;
+    const provider = pinned?.provider ?? (yield* sourceControlProvider(cwd));
     const terms = sourceControlDefinitions.get(provider.kind).changeRequest;
     const details = yield* gitCore.statusDetails(cwd);
     yield* requireHeadBranch({ cwd, headBranch: expectedBranch }, details.branch);
@@ -3216,14 +3314,37 @@ export const make = Effect.gen(function* () {
         );
 
     // A separate push remote receives the commits while the branch keeps tracking its upstream.
-    const headContext = yield* resolveBranchHeadContext(
+    const resolvedHead = yield* resolveBranchHeadContext(
       cwd,
       headRef ? { branch, ...headRef } : { branch, upstreamRef: details.upstreamRef },
-      selected,
+      routing?.selected,
     );
+    let headContext = resolvedHead;
+    const forkKey = routing?.forkKey;
+    if (forkKey !== undefined) {
+      const remote =
+        resolvedHead.remoteName === null
+          ? null
+          : yield* verifiedPullRequestRemote(cwd, resolvedHead.remoteName, forkKey);
+      if (remote?.fetchRepositoryKey !== forkKey) {
+        return yield* pullRequestPushFailure(
+          cwd,
+          "Could not verify that the published head is on the approved GitHub fork.",
+        );
+      }
+      const repository = forkKey.slice("github.com/".length);
+      const owner = parseRepositoryOwnerLogin(repository);
+      headContext = {
+        ...resolvedHead,
+        isCrossRepository: true,
+        headRepositoryNameWithOwner: repository,
+        headRepositoryOwnerLogin: owner,
+        preferredHeadSelector: `${owner}:${resolvedHead.headBranch}`,
+      };
+    }
 
     // A head can have open PRs into several bases; only one into the requested base is this PR.
-    const existing = yield* findOpenPr(cwd, headContext, undefined, requestedBase, selected);
+    const existing = yield* findOpenPr(cwd, headContext, undefined, requestedBase, pinned);
     if (existing) {
       return {
         status: "opened_existing" as const,
@@ -3250,7 +3371,7 @@ export const make = Effect.gen(function* () {
       branch,
       details.upstreamRef,
       headContext,
-      selected?.provider,
+      pinned?.provider,
     );
     const baseBranch = requestedBase ?? resolved.baseBranch;
     const generated = yield* content({
@@ -3284,9 +3405,9 @@ export const make = Effect.gen(function* () {
       .createChangeRequest({
         cwd,
         baseRefName: baseBranch,
-        ...(selected === undefined
+        ...(pinned === undefined
           ? {}
-          : { target: { refName: baseBranch, repository: selected.repository } }),
+          : { target: { refName: baseBranch, repository: pinned.repository } }),
         headSelector: headContext.preferredHeadSelector,
         ...(provider.kind === "gitlab" &&
         headContext.isCrossRepository &&
@@ -3305,7 +3426,7 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.ensuring(fileSystem.remove(bodyFile).pipe(Effect.ignore)));
 
     // The PR already exists at this point, so a failed lookup only loses its metadata.
-    const created = yield* findOpenPr(cwd, headContext, undefined, baseBranch, selected).pipe(
+    const created = yield* findOpenPr(cwd, headContext, undefined, baseBranch, pinned).pipe(
       Effect.catch((error) =>
         Effect.logWarning("GitManager.runPrStep lookup after create failed", {
           provider: provider.kind,
@@ -3590,61 +3711,54 @@ export const make = Effect.gen(function* () {
   ) {
     const status = yield* gitCore.statusDetails(input.cwd);
     yield* requireHeadBranch(input, status.branch);
+    const destination = yield* pullRequestDestination(input.cwd, selected);
+    const needsPush = yield* createPrNeedsPush(input.cwd, status);
     let pushRepositoryKey: string | undefined;
-    if (selected !== undefined && status.branch !== null) {
-      const { identity } = selected;
-      const fork = identity.origin;
-      const upstream = pullRequestPushRepositoryKey(identity.locator.remoteUrl);
-      const forkKey =
-        fork?.remoteUrl === undefined ? undefined : pullRequestPushRepositoryKey(fork.remoteUrl);
-      const upstreamIdentity = sourceControlDefinitions.canonicalRepositoryKey(
-        identity.canonicalKey,
-      );
-      const forkIdentity =
-        fork === undefined
-          ? undefined
-          : sourceControlDefinitions.canonicalRepositoryKey(fork.canonicalKey);
-      if (
-        requiresGitHubFork(forkKey ?? upstream) ||
-        requiresGitHubFork(forkIdentity ?? upstreamIdentity) ||
-        ((requiresGitHubFork(upstream) || requiresGitHubFork(upstreamIdentity)) &&
-          (forkIdentity === undefined ||
-            !forkIdentity.startsWith("github.com/") ||
-            forkIdentity.startsWith("github.com/contractorcto/")))
-      ) {
-        return yield* new GitManagerError({
-          operation: "createPullRequest",
-          cwd: input.cwd,
-          reason: "push-failed",
-          detail: "This repository requires a GitHub fork as origin. Nothing was pushed.",
-        });
-      }
-      const key = fork === undefined ? upstream : forkKey;
-      const target = yield* gitCore.resolvePushTarget(input.cwd, {
+    let forkKey: string | undefined;
+    if (status.branch !== null && (selected !== undefined || destination?.requiresFork === true)) {
+      const pushTarget = yield* gitCore.resolvePushTarget(input.cwd, {
         branch: status.branch,
         hasUpstream: status.hasUpstream,
       });
-      const fetchUrl =
-        target === null ? null : yield* readRemoteUrlNullable(input.cwd, target.remoteName);
-      if (!key || fetchUrl === null || pullRequestPushRepositoryKey(fetchUrl) !== key) {
-        return yield* new GitManagerError({
-          operation: "createPullRequest",
-          cwd: input.cwd,
-          reason: "push-failed",
-          detail: `Set this branch's push remote to the selected checkout's ${fork === undefined ? "repository" : "fork"}. Nothing was pushed.`,
-        });
+      if (pushTarget === null) {
+        return yield* pullRequestPushFailure(
+          input.cwd,
+          "Could not verify the branch's push destination. Nothing was pushed.",
+        );
       }
-      pushRepositoryKey = key;
+      if (destination?.requiresFork === true) {
+        const remote = yield* verifiedPullRequestRemote(input.cwd, pushTarget.remoteName);
+        forkKey = yield* requireForkSource(input.cwd, destination, remote);
+        pushRepositoryKey = forkKey;
+      } else if (selected !== undefined) {
+        const expected = selected.identity.origin?.canonicalKey ?? selected.identity.canonicalKey;
+        const url = selected.identity.origin?.remoteUrl ?? selected.identity.locator.remoteUrl;
+        const canonical = sourceControlDefinitions.canonicalRepositoryKey(expected);
+        const remote = yield* verifiedPullRequestRemote(input.cwd, pushTarget.remoteName);
+        const urlKey = pullRequestPushRepositoryKey(url);
+        if (
+          remote.repositoryKey === null ||
+          (remote.repositoryKey !== canonical && remote.repositoryKey !== urlKey) ||
+          remote.fetchRepositoryKey !== remote.repositoryKey
+        ) {
+          return yield* pullRequestPushFailure(
+            input.cwd,
+            "Set this branch's push remote to the selected repository or its fork. Nothing was pushed.",
+          );
+        }
+        pushRepositoryKey = remote.repositoryKey;
+      }
     }
-    const needsPush = yield* createPrNeedsPush(input.cwd, status);
     if (needsPush && status.branch) {
-      yield* ensurePrHeadIsNotBase(
-        input.cwd,
-        { ...status, branch: status.branch },
-        (yield* changeRequestTermsFor(input.cwd)).shortLabelWithArticle,
-        selected,
-        input.repository === undefined ? undefined : input.baseBranch,
-      );
+      if (forkKey === undefined) {
+        yield* ensurePrHeadIsNotBase(
+          input.cwd,
+          { ...status, branch: status.branch },
+          (yield* changeRequestTermsFor(input.cwd)).shortLabelWithArticle,
+          selected,
+          input.repository === undefined ? undefined : input.baseBranch,
+        );
+      }
       yield* requireApprovedPushHooks(input.cwd, status.branch);
     }
     const push = needsPush
@@ -3670,7 +3784,12 @@ export const make = Effect.gen(function* () {
       : null;
     const result = yield* Effect.gen(function* () {
       // Publishing records the upstream, which the PR step needs to find the head branch.
-      if (!status.hasUpstream && push?.status === "pushed" && push.setUpstream === false) {
+      if (
+        !status.hasUpstream &&
+        push?.status === "pushed" &&
+        push.setUpstream === false &&
+        !("pushRemote" in push)
+      ) {
         return yield* new GitManagerError({
           operation: "createPullRequest",
           cwd: input.cwd,
@@ -3689,7 +3808,7 @@ export const make = Effect.gen(function* () {
         input.draft === true,
         () => Effect.succeed({ title: input.title, body: input.body }),
         input.headBranch,
-        selected,
+        { selected, destination, forkKey },
       );
       if (!status.branch || (push === null && !status.hasUpstream)) return yield* opened;
       return yield* opened.pipe(

@@ -165,6 +165,7 @@ interface HarnessOptions {
   readonly managedPolicy?: Parameters<typeof ServerSettings.layerTest>[1];
   /** What each checkout's remotes resolve to, by its path. */
   readonly checkouts?: Readonly<Record<string, OrchestrationProjectShell["repositoryIdentity"]>>;
+  readonly localOnlyCheckouts?: ReadonlyArray<string>;
 }
 
 const NO_GUIDE: PullRequestReviewGuideResult = { guide: null, run: null, currentHeadSha: "head-1" };
@@ -240,6 +241,8 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
     }),
     Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
       resolve: (cwd) => Effect.succeed(options.checkouts?.[cwd] ?? null),
+      hasOnlyLocalRemotes: (cwd) =>
+        Effect.succeed(options.localOnlyCheckouts?.includes(cwd) ?? false),
     }),
     Layer.succeed(SecureRandom.SecureRandom, testCrypto),
     NodeServices.layer,
@@ -1205,8 +1208,9 @@ describe("source control tools", () => {
         const opened: Array<Parameters<GitManager.GitManager["Service"]["createPullRequest"]>[0]> =
           [];
         const harness = yield* makeHarness({
-          project: several(["datax", "dx-mcp"]),
+          project: several(["datax", "dx-mcp", "local"]),
           checkouts,
+          localOnlyCheckouts: ["/workspace/project/local"],
           git: {
             createPullRequest: (input) =>
               Effect.sync(() => opened.push(input)).pipe(
@@ -1314,6 +1318,59 @@ describe("source control tools", () => {
         }),
     );
   });
+
+  it.effect(
+    "routes an explicit read to the nested forge and keeps the default branch read at the root",
+    () =>
+      Effect.gen(function* () {
+        const root = makeProject();
+        const path = `${root.workspaceRoot}/api`;
+        const asked: Array<{ readonly cwd: string; readonly reference: PullRequestRef }> = [];
+        const harness = yield* makeHarness({
+          project: { ...root, trackedFolders: [{ name: "api", path, discovered: true }] },
+          thread: {
+            ...makeThread([]),
+            branch: "topic",
+            branchPullRequest: { ...makeLink(3), projectId: PROJECT_ID },
+          },
+          checkouts: {
+            [root.workspaceRoot]: root.repositoryIdentity,
+            [path]: {
+              canonicalKey: "gitlab.com/group/api",
+              displayName: "group/api",
+              locator: {
+                source: "git-remote",
+                remoteName: "origin",
+                remoteUrl: "git@gitlab.com:group/api.git",
+              },
+              provider: SourceControlProviderKind.make("gitlab"),
+            },
+          },
+          pullRequests: { activity: () => Effect.succeed(activity) },
+          git: {
+            pullRequestDetail: (input) =>
+              Effect.sync(() => asked.push(input)).pipe(Effect.as(detail)),
+          },
+        });
+        expect(
+          yield* harness.call("pull_request_read", { repository: "group/api", number: 7 }),
+        ).toMatchObject({
+          host: "gitlab.com",
+          url: "https://gitlab.com/group/api/-/merge_requests/7",
+        });
+        expect(yield* harness.call("pull_request_read", {})).toMatchObject({
+          host: "github.com",
+          number: 3,
+        });
+        expect(asked).toMatchObject([
+          { cwd: path, reference: { host: "gitlab.com", repository: "group/api", number: 7 } },
+          {
+            cwd: root.workspaceRoot,
+            reference: { host: "github.com", repository: "t3tools/t3code", number: 3 },
+          },
+        ]);
+      }),
+  );
 
   describe("pull_request_create and the repository's push hooks", () => {
     const opened = (title: string) => ({
