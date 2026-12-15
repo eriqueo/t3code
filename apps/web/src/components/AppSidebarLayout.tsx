@@ -41,7 +41,6 @@ import {
 } from "../panelAnimations";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
-import { MobileBottomNav } from "./MobileBottomNav";
 import ThreadSidebar from "./Sidebar";
 import { ThreadPlacementPicker } from "./ThreadPlacementPicker";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
@@ -479,7 +478,7 @@ export function AppSidebarLayout({
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
       <SidebarProvider
         openOnMobileSwipe={showSidebar}
-        className="h-full! min-h-0!"
+        className="h-dvh! min-h-0!"
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
         storageKey="chat_thread_sidebar_open"
         style={sidebarProviderStyle}
@@ -511,10 +510,7 @@ export function AppSidebarLayout({
             </Sidebar>
           </>
         ) : null}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <div className="flex min-h-0 min-w-0 flex-1">{children}</div>
-          {showSidebar ? <MobileBottomNav /> : null}
-        </div>
+        {children}
         <BackgroundThreadAnnouncer />
         <SidebarControl showSidebar={showSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}

@@ -4669,7 +4669,7 @@ export default function ChatView(props: ChatViewProps) {
                       className={
                         phoneKeyboardOpen
                           ? "h-1"
-                          : "h-2 md:h-[calc(env(safe-area-inset-bottom)+1.25rem)]"
+                          : "h-[calc(env(safe-area-inset-bottom)+0.375rem)] sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]"
                       }
                     />
                   </div>

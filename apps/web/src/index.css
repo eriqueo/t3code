@@ -1874,14 +1874,6 @@ body {
   overscroll-behavior: none;
 }
 
-@media (display-mode: standalone) {
-  html,
-  body {
-    height: 100dvh;
-    min-height: 100dvh;
-  }
-}
-
 body {
   height: 100%;
   overflow: hidden;
