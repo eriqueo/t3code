@@ -3236,6 +3236,7 @@ const make = Effect.gen(function* () {
     }),
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
       const title = firstLineTitle(input.title);
+      const { worktreeBase } = input;
       const environmentId =
         input.target === undefined
           ? undefined
@@ -3243,6 +3244,9 @@ const make = Effect.gen(function* () {
       if (input.target !== undefined && environmentId !== undefined) {
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
+        if (worktreeBase !== undefined) {
+          return yield* failure("invalid_request", "worktreeBase is only for local delegation.");
+        }
         // The task's child runs as an ordinary thread there; this thread keeps the task.
         const { taskId } = yield* remoteDelegation.delegate(scope, {
           ...input,
@@ -3259,6 +3263,15 @@ const make = Effect.gen(function* () {
         input.target?.projectId !== undefined && input.target.projectId !== parent.thread.projectId
           ? input.target.projectId
           : undefined;
+      if (
+        worktreeBase !== undefined &&
+        (otherProjectId === undefined || input.isolation !== "worktree")
+      ) {
+        return yield* failure(
+          "invalid_request",
+          'worktreeBase requires isolation "worktree" and a different local target.projectId.',
+        );
+      }
       if (otherProjectId !== undefined && input.isolation !== "worktree") {
         return yield* failure(
           "invalid_request",
@@ -3311,8 +3324,7 @@ const make = Effect.gen(function* () {
       );
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
       if (otherProjectId !== undefined) {
-        // The parent's commit belongs to another project; start from that project's checked-out HEAD.
-        workspaceStrategy = { type: "worktree", baseRef: "HEAD" };
+        workspaceStrategy = { type: "worktree", ...(worktreeBase ?? { baseRef: "HEAD" }) };
       } else if (
         input.isolation === "worktree" &&
         !isRetryOfAcceptedDelegation &&

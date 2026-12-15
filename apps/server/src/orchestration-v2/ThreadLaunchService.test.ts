@@ -19,6 +19,7 @@ import {
   CommandId,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  OrchestratorMcpDelegateTaskResult,
   GitCommandError,
   MessageId,
   ProjectId,
@@ -45,6 +46,7 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
+import { McpSchema, McpServer } from "effect/ai";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
@@ -78,11 +80,19 @@ import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as ThreadTitleRegeneration from "./ThreadTitleRegenerationService.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as PermissionRequests from "../tracker/PermissionRequests.ts";
+import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
+import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 const projectId = ProjectId.make("project:launch-test");
 const otherProjectId = ProjectId.make("project:launch-other");
 const encodeThreadProjection = Schema.encodeEffect(OrchestrationV2ThreadProjectionJson);
+const decodeDelegateTaskResult = Schema.decodeUnknownEffect(OrchestratorMcpDelegateTaskResult);
 const dispatchIntakeCommand = (
   command: Parameters<typeof ThreadMessageIntake.dispatchCommand>[0],
 ) => ThreadMessageIntake.dispatchCommand(command, { managesProviders: true });
@@ -135,6 +145,7 @@ const claudeAdapter = {
 } as ProviderAdapter.ProviderAdapterV2["Service"];
 
 interface HarnessOptions {
+  readonly otherWorkspaceRoot?: string;
   readonly databaseLayer?: NonNullable<
     Parameters<typeof ProviderReplayHarness.layerWithRegistry>[2]
   >["databaseLayer"];
@@ -225,7 +236,10 @@ function makeHarness(options: HarnessOptions = {}) {
           id === projectId
             ? Option.some(project)
             : id === otherProjectId
-              ? Option.some(otherProject)
+              ? Option.some({
+                  ...otherProject,
+                  workspaceRoot: options.otherWorkspaceRoot ?? otherProject.workspaceRoot,
+                })
               : Option.none(),
         ),
       getByWorkspaceRoot: () => Effect.succeedSome(project),
@@ -1535,6 +1549,201 @@ it.effect.each(["stable", "upstream/release"])(
       Effect.provide(
         GitVcsDriver.layer.pipe(
           Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "launch-remote-git-" })),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+);
+
+it.live.each(["remote", "unpublished", "no remote"])(
+  "prepares an MCP cross-project delegate from %s",
+  (base) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "mcp-delegate-base-" });
+      const cwd = `${directory}/target`;
+      const publisher = `${directory}/publisher`;
+      const remote = `${directory}/remote.git`;
+      const run = (at: string, ...args: string[]) =>
+        git
+          .execute({ operation: "delegate-base-test", cwd: at, args })
+          .pipe(Effect.map((result) => result.stdout.trim()));
+      yield* fs.makeDirectory(publisher);
+      yield* run(publisher, "init", "-b", "main");
+      yield* run(publisher, "config", "user.name", "Test");
+      yield* run(publisher, "config", "user.email", "test@example.test");
+      yield* run(publisher, "commit", "--allow-empty", "-m", "initial");
+      const staleHead = yield* run(publisher, "rev-parse", "HEAD");
+      yield* run(publisher, "init", "--bare", "-b", "main", remote);
+      yield* run(publisher, "push", remote, "main");
+      yield* run(directory, "clone", remote, cwd);
+      yield* run(publisher, "commit", "--allow-empty", "-m", "remote advance");
+      yield* run(publisher, "push", remote, "main");
+      const [remoteHead = ""] = (yield* run(
+        publisher,
+        "ls-remote",
+        remote,
+        "refs/heads/main",
+      )).split("\t");
+      assert.match(remoteHead, /^[0-9a-f]{40}$/);
+      assert.notEqual(remoteHead, staleHead);
+      assert.equal(yield* run(cwd, "rev-parse", "origin/main"), staleHead);
+
+      let expectedHead = remoteHead;
+      let worktreeBase: { baseRef: string; startFromOrigin: boolean } | undefined = {
+        baseRef: "origin/main",
+        startFromOrigin: true,
+      };
+      if (base === "unpublished") {
+        yield* run(cwd, "config", "user.name", "Test");
+        yield* run(cwd, "config", "user.email", "test@example.test");
+        yield* run(cwd, "switch", "-c", "unpublished");
+        yield* run(cwd, "commit", "--allow-empty", "-m", "local dependency");
+        expectedHead = yield* run(cwd, "rev-parse", "HEAD");
+        yield* run(cwd, "switch", "main");
+        worktreeBase = { baseRef: expectedHead, startFromOrigin: false };
+      } else if (base === "no remote") {
+        yield* run(cwd, "remote", "remove", "origin");
+        expectedHead = staleHead;
+        worktreeBase = undefined;
+      }
+      assert.equal(yield* run(cwd, "rev-parse", "HEAD"), staleHead);
+
+      const harness = makeHarness({
+        otherWorkspaceRoot: cwd,
+        providers: [
+          {
+            instanceId: modelSelection.instanceId,
+            driver: ProviderDriverKind.make("codex"),
+            enabled: true,
+            installed: true,
+            version: "test",
+            status: "ready",
+            auth: { status: "authenticated" },
+            checkedAt: "2026-06-17T00:00:00.000Z",
+            models: [
+              {
+                slug: modelSelection.model,
+                name: modelSelection.model,
+                isCustom: false,
+                capabilities: null,
+              },
+            ],
+            slashCommands: [],
+            skills: [],
+          },
+        ],
+        git: {
+          hasCommit: ({ cwd, refName }) =>
+            git.resolveCommit({ cwd, revision: refName }).pipe(
+              Effect.as(true),
+              Effect.orElseSucceed(() => false),
+            ),
+          resolveWorktreeBaseRemote: git.resolveWorktreeBaseRemote,
+          fetchWorktreeBaseCommit: git.fetchWorktreeBaseCommit,
+          listLocalBranchNames: git.listLocalBranchNames,
+        },
+        createWorktree: (input, options) =>
+          git.createWorktree({ ...input, path: `${directory}/child` }, options),
+      });
+      const layerMcp = McpHttpServer.layerOrchestratorToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(PeerForwarding.PeerForwarding)({}),
+            Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
+            Layer.mock(PeerLinks.PeerLinks)({}),
+            Layer.mock(PermissionRequests.PermissionRequests)({}),
+            Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
+            HandoffTestkit.layerUnused,
+          ),
+        ),
+        Layer.provideMerge(harness.layer),
+      );
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const server = yield* McpServer.McpServer;
+        const parent = yield* launches.launch(
+          launchInput({
+            command: "launch-delegate-parent",
+            thread: "delegate-parent",
+            message: "Start a cross-project delegate.",
+          }),
+        );
+        const result = yield* server
+          .callTool({
+            name: "delegate_task",
+            arguments: {
+              task: "Inspect the target project.",
+              target: { projectId: otherProjectId },
+              isolation: "worktree",
+              ...(worktreeBase === undefined ? {} : { worktreeBase }),
+            },
+          })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, {
+              environmentId: EnvironmentId.make("environment:mcp-launch"),
+              requestNamespace: "mcp-launch",
+              thread: {
+                threadId: parent.threadId,
+                providerSessionId: "mcp-launch",
+                providerInstanceId: modelSelection.instanceId,
+              },
+              client: undefined,
+              capabilities: new Set<"orchestration">(["orchestration"]),
+              issuedAt: 1,
+            }),
+            Effect.provideService(
+              McpSchema.McpServerClient,
+              McpSchema.McpServerClient.of({
+                clientId: 1,
+                protocolVersion: "2025-06-18",
+                clientCapabilities: {},
+                clientInfo: { name: "mcp-launch", version: "1.0.0" },
+                initializePayload: {
+                  protocolVersion: "2025-06-18",
+                  capabilities: {},
+                  clientInfo: { name: "mcp-launch", version: "1.0.0" },
+                },
+                getClient: Effect.die("unused"),
+              }),
+            ),
+          );
+        assert.isFalse(result.isError ?? false, JSON.stringify(result.content));
+        const childTask = yield* decodeDelegateTaskResult(result.structuredContent);
+        const childThreadId = childTask.childThreadId;
+        if (childThreadId === null) return yield* Effect.die("Expected a local child thread");
+        const child = yield* preparationSettled(childThreadId);
+        const worktreePath = `${directory}/child`;
+        const launchError = child.turnItems.find((item) => item.type === "error");
+        assert.equal(child.thread.worktreePath, worktreePath, launchError?.failure.message);
+        assert.equal(yield* run(worktreePath, "rev-parse", "HEAD"), expectedHead);
+        assert.equal(child.runs[0]?.status, "starting");
+        const created = yield* threads.streamStoredEventsFrom({ threadId: childThreadId }).pipe(
+          Stream.map((stored) => stored.event),
+          Stream.filter((event) => event.type === "run.created"),
+          Stream.runHead,
+        );
+        assert.deepEqual(Option.getOrUndefined(created)?.payload.workspacePreparation, {
+          type: "worktree",
+          ...(worktreeBase ?? { baseRef: "HEAD" }),
+        });
+        if (base === "remote") {
+          const preview = yield* git.getReviewDiffPreview({ cwd: worktreePath });
+          assert.equal(
+            preview.sources.find((source) => source.kind === "branch-range")?.baseRef,
+            "origin/main",
+          );
+        }
+      }).pipe(Effect.provide(layerMcp));
+    }).pipe(
+      Effect.provide(
+        GitVcsDriver.layer.pipe(
+          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "mcp-delegate-git-" })),
           Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         ),
       ),

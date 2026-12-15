@@ -200,7 +200,18 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   isolation: Schema.optional(
     Schema.Literals(["shared", "worktree"]).annotate({
       description:
-        "'shared' (default): parent checkout. 'worktree': new prepared checkout from the parent commit, for a separate checkout or PR per child. Uncommitted edits stay out.",
+        "'shared' (default): parent checkout. 'worktree': separate checkout from the parent commit or another local project's HEAD. Use worktreeBase to select a base in that other project. Uncommitted edits stay out.",
+    }),
+  ),
+  worktreeBase: Schema.optional(
+    Schema.Struct({
+      baseRef: GitRefName.annotate({ description: "Branch or commit in the target repository." }),
+      startFromOrigin: Schema.optional(Schema.Boolean).annotate({
+        description:
+          "True to fetch the branch before checkout (for example, baseRef 'origin/main'). Omit or use false for a local branch or unpublished commit.",
+      }),
+    }).annotate({
+      description: "Base for isolation 'worktree' with a different local target.projectId.",
     }),
   ),
   mode: Schema.optional(
