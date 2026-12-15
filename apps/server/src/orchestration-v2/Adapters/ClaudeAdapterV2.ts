@@ -11113,6 +11113,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           messageId: MessageId,
           status: "pending" | "completed" | "cancelled",
           atPromptStart = false,
+          resultEcho = false,
         ) =>
           emitProviderEvent({
             type: "steer.updated",
@@ -11122,6 +11123,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             messageId,
             status,
             ...(atPromptStart ? { atPromptStart: true } : {}),
+            ...(resultEcho ? { resultEcho: true } : {}),
           });
 
         // A held result's usage joins the steered segments once another result settles the turn.
@@ -11168,6 +11170,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               steer.messageId,
               "completed",
               message.type !== "result",
+              message.type === "result",
             );
           }
           // Claude removed the steer before reading it. Its item stays pending, so the orchestrator

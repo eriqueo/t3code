@@ -787,10 +787,18 @@ export const layer: Layer.Layer<
                 itemId: idAllocator.derive.userTurnItem({ messageId: input.event.messageId }),
               });
               // A steered delegated completion or notification is shown as a notification item.
+              // Codex also completes a failed steer. Require an actual prompt
+              // event or Claude's matching UUID echo, regardless of elapsed time.
+              const strict = item?.type === "user_message" && item.strictWakeReceipt !== undefined;
+              const accepted =
+                input.event.status === "completed" &&
+                (input.event.atPromptStart === true ||
+                  (input.event.driver === "claudeAgent" && input.event.resultEcho === true));
               if (
                 (item?.type !== "user_message" && item?.type !== "notification") ||
                 item.runId !== input.event.runId ||
-                item.status === input.event.status ||
+                (strict && item.type === "user_message" && item.strictWakeReceipt === "accepted") ||
+                (item.status === input.event.status && !(strict && accepted)) ||
                 (item.status !== "pending" && item.status !== "completed")
               ) {
                 return [];
@@ -802,6 +810,15 @@ export const layer: Layer.Layer<
                   threadId: item.threadId,
                   payload: {
                     ...item,
+                    ...(strict
+                      ? {
+                          strictWakeReceipt: accepted
+                            ? ("accepted" as const)
+                            : input.event.status === "pending"
+                              ? ("pending" as const)
+                              : ("unconfirmed" as const),
+                        }
+                      : {}),
                     status: input.event.status,
                     completedAt: input.event.status === "pending" ? null : occurredAt,
                     updatedAt: occurredAt,

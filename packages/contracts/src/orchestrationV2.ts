@@ -2425,6 +2425,8 @@ export const OrchestrationV2TurnItem = Schema.Union([
     workflowScript: OrchestrationV2ConversationMessage.fields.workflowScript,
     freshContext: OrchestrationV2Run.fields.freshContext,
     inputIntent: OrchestrationV2UserMessageInputIntent,
+    /** Only a matching provider prompt event or result echo confirms a strict steer. */
+    strictWakeReceipt: Schema.optional(Schema.Literals(["pending", "accepted", "unconfirmed"])),
     text: Schema.String,
     /** Same as the text of message `messageId`. */
     textOmitted: DedupedBodyMarker,
@@ -3516,6 +3518,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     workflowScript: OrchestrationV2ConversationMessage.fields.workflowScript,
     freshContext: OrchestrationV2Run.fields.freshContext,
     inputIntent: OrchestrationV2UserMessageInputIntent,
+    strictWakeReceipt: Schema.optional(Schema.Literals(["pending", "accepted", "unconfirmed"])),
     text: Schema.String,
     context: Schema.optional(OrchestrationMessageContext),
     attachments: Schema.Array(ChatAttachment),
@@ -4367,6 +4370,8 @@ export const OrchestrationV2Command = Schema.Union([
     idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
     /** A machine-to-agent wake clients keep out of the chat timeline (see the message field). */
     systemWake: Schema.optional(Schema.Boolean),
+    /** The sender owns recovery. Never queue, retarget, or restart this wake. */
+    strictSystemWake: Schema.optional(Schema.Literal(true)),
     /** Start a new provider session without the thread's earlier context. Never steers. */
     freshContext: Schema.optional(Schema.Boolean),
     /**

@@ -298,6 +298,7 @@ export const make = Effect.gen(function* () {
       freshContext: true,
       quietRuns: true,
       systemWakes: true,
+      strictSystemWakes: true,
       scheduledTaskThreadModes: true,
       scheduledTaskGateScripts: true,
       npmReleaseLookup: true,
