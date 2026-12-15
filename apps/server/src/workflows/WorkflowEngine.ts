@@ -1,6 +1,7 @@
 // The workflow service on Effect's workflow engine. Loaded only when workflows are enabled: the
 // engine's modules are not worth their load time on a server that registers none.
 import * as Cause from "effect/Cause";
+import * as ReleaseAdmission from "../releaseAdmission.ts";
 import {
   ClusterWorkflowEngine,
   EntityAddress,
@@ -343,7 +344,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     });
   });
 
-  const start: Workflows["Service"]["start"] = Effect.fn("Workflows.start")(
+  const startAdmitted: Workflows["Service"]["start"] = Effect.fn("Workflows.start")(
     function* (name, input, options) {
       // A parent written against one version of a child must not get another one's payload.
       const found =
@@ -434,6 +435,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       return { runId };
     },
   );
+
+  const releaseBusy = new WorkflowInputError({
+    problem: "Release in progress. Retry the same workflow key.",
+  });
+  const start: Workflows["Service"]["start"] = (...args) =>
+    ReleaseAdmission.admit(startAdmitted(...args), () => releaseBusy);
 
   const latestDefinitions = [...new Set(registered.map(([definition]) => definition.name))].map(
     (name) => latest(name)![0],
@@ -630,15 +637,22 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                       ),
                     ),
                     Effect.catchTags({
+                      // Refusal by the release must not permanently skip this
+                      // item or move the trigger beyond its creation time.
                       WorkflowInputError: (error) =>
-                        Effect.andThen(
-                          Effect.sync(() => turnedDown.add(key)),
-                          Effect.logWarning("A workflow turned down an item it was started on", {
-                            trigger: id,
-                            item: entry.url,
-                            error,
-                          }),
-                        ),
+                        error === releaseBusy
+                          ? Effect.fail(error)
+                          : Effect.andThen(
+                              Effect.sync(() => turnedDown.add(key)),
+                              Effect.logWarning(
+                                "A workflow turned down an item it was started on",
+                                {
+                                  trigger: id,
+                                  item: entry.url,
+                                  error,
+                                },
+                              ),
+                            ),
                     }),
                   );
                 }
@@ -752,7 +766,13 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         }
         hookStarts.set(hook.hookId, [...recent, now]);
       }
-      return Option.some(yield* start(hook.workflow, delivery.request, { idempotencyKey }));
+      return Option.some(
+        yield* start(hook.workflow, delivery.request, { idempotencyKey }).pipe(
+          Effect.mapError((error) =>
+            error === releaseBusy ? new WorkflowHookBusyError({ hook: hook.name }) : error,
+          ),
+        ),
+      );
     },
   );
 

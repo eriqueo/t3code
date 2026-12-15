@@ -1,4 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as ReleaseAdmission from "../releaseAdmission.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -1139,7 +1140,7 @@ const harness = Effect.fnUntraced(function* (
       Effect.scoped(Effect.provide(use, engineOf(registered))),
       Effect.forever(Effect.andThen(clock.await, TestClock.adjust("1 second"))),
     );
-  return { counts, failures, latch, boot, agents, forge, clock, database };
+  return { counts, failures, latch, boot, agents, forge, clock, database, directory };
 });
 
 /** The store the engine writes to, for a test to leave what a crash would have left. */
@@ -1165,11 +1166,26 @@ it.effect(
   "a failing step pauses its run, and resuming runs that step again and nothing before it",
   () =>
     Effect.gen(function* () {
-      const { counts, failures, boot, database } = yield* harness();
+      const { counts, failures, boot, database, directory } = yield* harness();
       yield* Ref.set(failures, 2);
       const runId = yield* boot(
         Effect.gen(function* () {
           const workflows = yield* Workflows.Workflows;
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const { db } = yield* ReleaseAdmission.install(
+                directory + "/server-runtime.json",
+                "fixture",
+              );
+              db.exec("UPDATE admission SET phase='checking',operation='release'");
+              const refusal = yield* workflows
+                .start("flaky", { id: "a" }, { idempotencyKey: "a" })
+                .pipe(Effect.flip);
+              assert.include(refusal.message, "Release in progress");
+              assert.equal(db.prepare("SELECT veto FROM admission").get()?.veto, 1);
+              db.exec("UPDATE admission SET phase='open',operation=NULL");
+            }),
+          );
           const { runId } = yield* workflows.start("flaky", { id: "a" }, { idempotencyKey: "a" });
           const again = yield* workflows.start("flaky", { id: "a" }, { idempotencyKey: "a" });
           assert.equal(again.runId, runId);
