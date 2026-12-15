@@ -9,6 +9,7 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
+  RunId,
   ThreadId,
   type ModelSelection,
   type OrchestrationV2DomainEvent,
@@ -187,52 +188,193 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     ProviderAdapterRegistry.layerFromAdapters([adapter, ...extraAdapters]),
     { runEffectWorker: false },
   );
-  const startFirstTurn = Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-    const threadId = ThreadId.make(`thread:${name}`);
-    yield* orchestrator.dispatch({
-      type: "thread.create",
-      commandId: CommandId.make("create"),
-      threadId,
-      projectId: ProjectId.make(`project:${name}`),
-      title: "Steer with changed options",
-      modelSelection: runSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: cwd,
-      createdBy: "user",
-      creationSource: "web",
+  const firstTurn = (strict = false) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = ThreadId.make(`thread:${name}`);
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create"),
+        threadId,
+        projectId: ProjectId.make(`project:${name}`),
+        title: "Steer with changed options",
+        modelSelection: runSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const running = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped,
+      );
+      const first = {
+        type: "message.dispatch",
+        commandId: CommandId.make("first"),
+        threadId,
+        messageId: MessageId.make("message:first"),
+        text: "first",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        ...(strict
+          ? ({ creationSource: "server", systemWake: true, strictSystemWake: true } as const)
+          : ({ creationSource: "web", modelSelection: runSelection } as const)),
+      } as const;
+      yield* orchestrator.dispatch(first);
+      if (strict) yield* orchestrator.dispatch(first);
+      yield* worker.drain();
+      yield* Fiber.join(running);
+      // Ingestion checks turn ownership under this lock after committing the running turn.
+      yield* (yield* ThreadCommandExecutor.ThreadCommandExecutor).withLock(threadId, Effect.void);
+      return threadId;
     });
-    const running = yield* orchestrator.streamDomainEvents.pipe(
-      Stream.filter(
-        (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
-      ),
-      Stream.take(1),
-      Stream.runDrain,
-      Effect.forkScoped,
-    );
-    yield* orchestrator.dispatch({
-      type: "message.dispatch",
-      commandId: CommandId.make("first"),
-      threadId,
-      messageId: MessageId.make("message:first"),
-      text: "first",
-      attachments: [],
-      modelSelection: runSelection,
-      dispatchMode: { type: "start_immediately" },
-      createdBy: "user",
-      creationSource: "web",
-    });
-    yield* worker.drain();
-    yield* Fiber.join(running);
-    // Ingestion checks turn ownership under this lock after committing the running turn.
-    yield* (yield* ThreadCommandExecutor.ThreadCommandExecutor).withLock(threadId, Effect.void);
-    return threadId;
-  });
-  return { cwd, events, started, steered, steeredSelections, interrupted, layer, startFirstTurn };
+  return {
+    cwd,
+    events,
+    started,
+    steered,
+    steeredSelections,
+    interrupted,
+    layer,
+    startFirstTurn: firstTurn(),
+    firstTurn,
+  };
 });
+
+it.effect("a strict wake starts once on an idle thread", () =>
+  Effect.gen(function* () {
+    const h = yield* nextTurnSelectionHarness("strict-idle");
+    yield* Effect.gen(function* () {
+      const engine = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* h.firstTurn(true);
+      const after = yield* engine.getThreadProjection(threadId);
+      assert.lengthOf(h.started, 1);
+      assert.lengthOf(after.runs, 1);
+      assert.equal(after.messages[0]?.systemWake, true);
+      assert.equal(after.messages[0]?.strictSystemWake, true);
+      assert.equal(after.runs[0]?.status, "running");
+      assert.deepEqual(h.interrupted, []);
+    }).pipe(Effect.provide(h.layer));
+  }),
+);
+
+it.effect.each(["supported", "unsupported", "declined", "resultEcho"] as const)(
+  "strict system wakes never queue or restart (%s)",
+  (scenario) =>
+    Effect.gen(function* () {
+      const canSteer = scenario !== "unsupported";
+      const h = yield* nextTurnSelectionHarness(
+        "strict-wake",
+        true,
+        canSteer,
+        Effect.void,
+        true,
+        undefined,
+        (turn) =>
+          scenario === "declined"
+            ? Effect.fail(
+                new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                  driver,
+                  providerThreadId: turn.providerThread.id,
+                  providerTurnId: turn.providerTurnId,
+                }),
+              )
+            : Effect.void,
+      );
+      yield* Effect.gen(function* () {
+        const engine = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = yield* h.startFirstTurn;
+        const run = h.started[0]!;
+        const wake = {
+          type: "message.dispatch",
+          commandId: CommandId.make("guidance"),
+          messageId: MessageId.make("message:guidance"),
+          threadId,
+          text: "Check pending intake",
+          createdBy: "user",
+          creationSource: "server",
+          attachments: [],
+          strictSystemWake: true,
+          systemWake: true,
+          dispatchMode: { type: "steer_active", targetRunId: run.runId },
+        } as const;
+        for (const mode of [
+          { type: "start_immediately" },
+          { type: "steer_active", targetRunId: RunId.make("stale") },
+        ] as const) {
+          yield* engine.dispatch({ ...wake, dispatchMode: mode }).pipe(Effect.flip);
+        }
+        if (canSteer) {
+          yield* engine.dispatch(wake);
+          yield* engine.dispatch(wake);
+        } else {
+          yield* engine.dispatch(wake).pipe(Effect.flip);
+        }
+        yield* worker.drain();
+        const after = yield* engine.getThreadProjection(threadId);
+        assert.deepEqual(
+          after.runs.map((r) => r.id),
+          [run.runId],
+        );
+        assert.deepEqual(h.interrupted, []);
+        assert.deepEqual(h.steered, canSteer ? [wake.text] : []);
+        if (scenario === "supported" || scenario === "resultEcho") {
+          const receipt = Effect.fnUntraced(function* () {
+            const projection = yield* engine.getThreadProjection(threadId);
+            const item = projection.turnItems.find(
+              (i) => i.type === "user_message" && i.messageId === wake.messageId,
+            );
+            return item?.type === "user_message" ? item.strictWakeReceipt : undefined;
+          });
+          assert.equal(yield* receipt(), "pending");
+          for (const expected of ["unconfirmed", "accepted"] as const) {
+            const seen = yield* engine.streamDomainEvents.pipe(
+              Stream.filter(
+                (e) =>
+                  e.type === "turn-item.updated" &&
+                  e.payload.type === "user_message" &&
+                  e.payload.messageId === wake.messageId &&
+                  e.payload.strictWakeReceipt === expected,
+              ),
+              Stream.take(1),
+              Stream.runDrain,
+              Effect.forkScoped,
+            );
+            yield* Queue.offer(h.events, {
+              type: "steer.updated",
+              driver: scenario === "resultEcho" ? ProviderDriverKind.make("claudeAgent") : driver,
+              threadId,
+              runId: run.runId,
+              messageId: wake.messageId,
+              status: "completed",
+              ...(expected !== "accepted"
+                ? {}
+                : scenario === "resultEcho"
+                  ? { resultEcho: true as const }
+                  : { atPromptStart: true as const }),
+            });
+            yield* Fiber.join(seen);
+            assert.equal(yield* receipt(), expected);
+          }
+        }
+        assert.equal(
+          after.messages.filter(
+            (m) => m.id === wake.messageId && m.systemWake && m.runId === run.runId,
+          ).length,
+          canSteer ? 1 : 0,
+        );
+      }).pipe(Effect.provide(h.layer));
+    }),
+);
 
 it.effect.each([
   { creationSource: "server" },

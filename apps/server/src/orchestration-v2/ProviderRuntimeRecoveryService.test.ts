@@ -129,6 +129,7 @@ it.layer(NodeCrypto.layer)("Startup recovery", (it) => {
     "starting-own-request",
     "starting-scheduled",
     "starting-server",
+    "starting-strict-wake",
     "starting-server-wake",
     "starting-system-wake",
     "starting-steered",
@@ -151,6 +152,7 @@ it.layer(NodeCrypto.layer)("Startup recovery", (it) => {
       scenario === "starting-system-wake" ||
       scenario === "running-delegated";
     const terminalized =
+      scenario === "starting-strict-wake" ||
       status === "preparing" ||
       scenario === "starting-own-request" ||
       scenario === "starting-steered" ||
@@ -280,6 +282,9 @@ it.layer(NodeCrypto.layer)("Startup recovery", (it) => {
                   : scenario === "running-resume"
                     ? { createdBy: "agent", creationSource: "server" }
                     : { createdBy: "user" }),
+                ...(scenario === "starting-strict-wake"
+                  ? { creationSource: "server", systemWake: true, strictSystemWake: true }
+                  : {}),
                 ...(scenario === "starting-scheduled" ? { scheduledTaskId: "scheduled-task" } : {}),
                 ...(scenario === "starting-server" || scenario === "starting-server-wake"
                   ? { creationSource: "server" }

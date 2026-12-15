@@ -3977,19 +3977,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         continue;
       }
-      // Stop drops a steer it reached; say so, as the adapter does for steers it still held.
-      if (yield* projectionStore.hasRunInterruptRequest(threadId, run.id)) {
+      const firstSteer = Option.getOrUndefined(
+        yield* effectOutbox.firstSteer(threadId, message.id),
+      )?.request;
+      const steer = firstSteer?.type === "provider-turn.steer" ? firstSteer : undefined;
+      // Strict wakes have an external inbox. Only that sender can retry current work.
+      if (
+        (item.type === "user_message" && item.strictWakeReceipt !== undefined) ||
+        steer?.strictSystemWake ||
+        (yield* projectionStore.hasRunInterruptRequest(threadId, run.id))
+      ) {
         const now = yield* DateTime.now;
+        const cancelled = {
+          type: "turn-item.updated" as const,
+          threadId,
+          runId: run.id,
+          ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          payload: { ...item, status: "cancelled" as const, completedAt: now, updatedAt: now },
+        };
+        if (
+          (item.type === "user_message" && item.strictWakeReceipt !== undefined) ||
+          steer?.strictSystemWake
+        ) {
+          yield* writeSystemEvents([cancelled]);
+          continue;
+        }
         yield* writeSystemEvents([
-          {
-            type: "turn-item.updated",
-            threadId,
-            runId: run.id,
-            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
-            providerInstanceId: run.providerInstanceId,
-            occurredAt: now,
-            payload: { ...item, status: "cancelled" as const, completedAt: now, updatedAt: now },
-          },
+          cancelled,
           {
             type: "turn-item.updated",
             threadId,
@@ -4024,10 +4040,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       // The message's first steer effect recorded which runs were queued before it was sent; a
       // queued message that was promoted also stays behind only the runs queued before its own.
-      const firstSteer = Option.getOrUndefined(
-        yield* effectOutbox.firstSteer(threadId, message.id),
-      )?.request;
-      const steer = firstSteer?.type === "provider-turn.steer" ? firstSteer : undefined;
       const afterRunOrdinal = Math.max(
         0,
         Math.min(
@@ -7493,6 +7505,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: selectionTransition.reason,
       });
     }
+    const strictWake = input.command.type === "message.dispatch" && input.command.strictSystemWake;
     const appendSteeringMessage = Effect.fn("Orchestrator.appendSteeringMessage")(
       function* (messageInput: {
         readonly runId: OrchestrationV2Run["id"];
@@ -7548,10 +7561,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           nativeItemRef: null,
           parentItemId: null,
           ordinal: messageInput.ordinal ?? (yield* nextTurnItemOrdinal(input.projection)),
-          status: "completed",
+          ...(strictWake ? { strictWakeReceipt: "pending" as const } : {}),
+          status: strictWake ? "pending" : "completed",
           title: null,
           startedAt: now,
-          completedAt: now,
+          completedAt: strictWake ? null : now,
           updatedAt: now,
           type: "user_message",
           messageId: input.messageId,
@@ -7609,6 +7623,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }),
     );
 
+    if (
+      strictWake &&
+      (steeringPolicy !== "active_steering" ||
+        (session.providerSession.driver !== "codex" &&
+          session.providerSession.driver !== "claudeAgent") ||
+        session.providerSession.capabilities.turns.activeSteeringInterruptsTools === true)
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: input.command.commandId,
+        commandType: input.command.type,
+        cause: "The provider cannot steer this wake without interrupting the run.",
+      });
+    }
     if (steeringPolicy === "active_steering") {
       yield* refuseAboveDispatchModeLimit(
         input.command,
@@ -7616,7 +7643,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         turnStartedModes(input.projection.attempts, targetRun),
       );
       // An agent's steer never reaches a live question the turn waits on; queued promotions still steer.
-      if (input.command.type === "message.dispatch" && input.creationSource === "mcp") {
+      if (
+        input.command.type === "message.dispatch" &&
+        (input.creationSource === "mcp" || strictWake)
+      ) {
         const requestIds = liveQuestionRequestIds({
           runtimeRequests: input.projection.runtimeRequests,
           providerTurns: [providerTurn],
@@ -7633,7 +7663,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         input.projection.thread.providerInstanceId !== input.modelSelection.instanceId;
       // Only a user's steer carries the picker's selection; the adapter applies it to the live turn.
       const steerCarriesSelection =
-        input.delegatedCompletion === undefined && input.notification === undefined;
+        !strictWake && input.delegatedCompletion === undefined && input.notification === undefined;
       if (
         steerCarriesSelection &&
         (instanceChanged ||
@@ -7680,6 +7710,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: input.command.threadId,
           request: {
             type: "provider-turn.steer",
+            ...(strictWake ? { strictSystemWake: true as const } : {}),
             providerSessionId,
             providerThreadId: providerThread.id,
             providerTurnId: providerTurn.id,
@@ -9040,8 +9071,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             payload: { ...sourcePlan, status: "completed" },
           });
 
+    if (command.strictSystemWake) {
+      const requested = command.dispatchMode;
+      const exactSteer =
+        requested.type === "steer_active" &&
+        dispatchMode.type === "steer_active" &&
+        dispatchMode.targetRunId === requested.targetRunId;
+      const idle =
+        requested.type === "start_immediately" &&
+        dispatchMode.type === "start_immediately" &&
+        !projection.runs.some((run) => isActiveRun(run) || run.status === "queued");
+      if (
+        !command.systemWake ||
+        command.creationSource !== "server" ||
+        command.deliveryIntent !== undefined ||
+        command.freshContext ||
+        command.modelSelection !== undefined ||
+        command.attachments.length > 0 ||
+        (!idle && !exactSteer) ||
+        projection.runs.some((run) => run.status === "queued" && run.queueHeld) ||
+        projection.runtimeRequests.some((request) => request.status === "pending")
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The requested system wake cannot be delivered exactly as addressed.",
+        });
+      }
+    }
     let steerWhenReadyRunId: RunId | undefined;
-    if (dispatchMode.type === "steer_active") {
+    if (!command.strictSystemWake && dispatchMode.type === "steer_active") {
       const targetRunId = dispatchMode.targetRunId;
       const target = projection.runs.find((run) => run.id === targetRunId);
       if (
@@ -9153,6 +9212,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode.type === "start_immediately" ||
       dispatchMode.type === "queue_after_active";
     const shouldQueue = queueBehindRun !== undefined && startsOrQueuesRun;
+    if (command.strictSystemWake && shouldQueue) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "A strict system wake cannot be queued.",
+      });
+    }
     // An explicit pick queued ahead reaches the thread only when its run starts. A goal or
     // restart command that stops the active run goes first, so nothing queued applies before it.
     // Buffered provider wakes drain output their own provider already produced.
@@ -9866,6 +9932,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.senderThreadId === undefined ? {} : { senderThreadId: command.senderThreadId }),
         ...(command.linkedSender === undefined ? {} : { linkedSender: command.linkedSender }),
         ...(command.systemWake === true ? { systemWake: true } : {}),
+        ...(command.strictSystemWake === true ? { strictSystemWake: true } : {}),
         ...(command.idleCompaction === undefined ? {} : { idleCompaction: command.idleCompaction }),
         ...(followsThreadSelection ? { followsThreadSelection: true as const } : {}),
         id: command.messageId,
@@ -10719,6 +10786,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.senderThreadId === undefined ? {} : { senderThreadId: command.senderThreadId }),
       ...(command.linkedSender === undefined ? {} : { linkedSender: command.linkedSender }),
       ...(command.systemWake === true ? { systemWake: true } : {}),
+      ...(command.strictSystemWake === true ? { strictSystemWake: true } : {}),
       ...(command.idleCompaction === undefined ? {} : { idleCompaction: command.idleCompaction }),
       id: command.messageId,
       threadId: command.threadId,
@@ -19044,6 +19112,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // beats the run-end reaction places the ended run's unread steers before it starts anything.
     if (
       command.type === "message.dispatch" &&
+      !command.strictSystemWake &&
       command.restartContinuationOfRunId === undefined &&
       command.steerFollowUpOfRunId === undefined &&
       (command.dispatchMode.type === "start_immediately" ||
@@ -19097,7 +19166,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause._tag === "OrchestratorThreadNotFoundError" ||
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
-            cause._tag === "OrchestratorSteerBlockedByQuestionError"
+            cause._tag === "OrchestratorSteerBlockedByQuestionError" ||
+            // This decision refused a strict wake before any effects committed.
+            // The same logical delivery may retry after a fresh owner/run check.
+            (command.type === "message.dispatch" &&
+              command.strictSystemWake &&
+              cause._tag === "OrchestratorDispatchError")
           ) {
             return yield* cause;
           }

@@ -244,6 +244,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   quietRuns: Schema.optionalKey(Schema.Boolean),
   /** Server keeps `systemWake` on server-sent dispatches; clients leave those prompts out of chat. */
   systemWakes: Schema.optionalKey(Schema.Boolean),
+  strictSystemWakes: Schema.optionalKey(Schema.Boolean),
   /** Server saves and runs scheduled task `threadMode`; older servers ignore it. */
   scheduledTaskThreadModes: Schema.optionalKey(Schema.Boolean),
   /** Server saves and runs scheduled task `gateScript`; older servers ignore it. */

@@ -366,6 +366,9 @@ export const layerExecutor: Layer.Layer<
               );
           }
           case "provider-turn.steer":
+            // On crash recovery the first send might already have reached the adapter.
+            // Leave the external inbox to reconcile it instead of issuing another steer.
+            if (effect.request.strictSystemWake && effect.attemptCount > 1) return Effect.void;
             return providerTurnControl
               .steer({
                 threadId: effect.threadId,
@@ -406,6 +409,8 @@ export const layerExecutor: Layer.Layer<
                     ) {
                       return yield* error;
                     }
+                    // The external inbox owns retries. Never turn a declined steer into a follow-up.
+                    if (effect.request.strictSystemWake) return;
                     const projection = yield* threads.getThreadRecords(
                       effect.threadId,
                       ["messages", "runs"],
