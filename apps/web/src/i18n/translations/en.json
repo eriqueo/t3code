@@ -7406,10 +7406,6 @@
     "."
   ],
   "d71a78d5a0b8045d": "Get help",
-  "f51ea479ad6cc23b": "Primary navigation",
-  "7ab0fd51d4c6ea8b": "Tracker",
-  "957f336e59850b94": "PRs",
-  "91d4bb5c268624f3": "Refresh",
   "b9e49ec03efc8383": "No active thread",
   "fc7b51a6f2a86236": "Pick a thread to continue",
   "7543807a82fa9ccd": "Select an existing thread or create a new one to get started.",
@@ -10417,6 +10413,7 @@
   "3ed9c97f8d57c3ee": "Thread details",
   "b0073270610de088": "Tracker",
   "333740de16d72e06": "Right panel",
+  "91d4bb5c268624f3": "Refresh",
   "cdda050d769e26c1": "Toggle thread details panel",
   "635f510f4af6bde9": ["Toggle thread details (", ["shortcut"], ")"],
   "5dbd0ec36daececc": "Toggle thread details",
@@ -21690,6 +21687,7 @@
   "2fbd421139ce3c29": "Go back",
   "c4828c33d09ed09c": "Go forward",
   "18600b36873c0a35": "T3 Code home",
+  "7ab0fd51d4c6ea8b": "Tracker",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -22461,10 +22459,10 @@
   "80419fbac4ab7747": "Note (optional)",
   "d2ea751cec3cff55": ["Instruction for ", ["title"]],
   "3b93137f87fe4ddc": ["Note for ", ["title"]],
+  "e2409a74e480d0c1": "Blocked",
   "c11b29d38e6959c2": "Needs triage",
   "9f6c523d5c8281ea": "In progress",
   "995abd5358107431": "Fix ready · verifying",
-  "e2409a74e480d0c1": "Blocked",
   "68401e2e78e16228": ["Asked orchestrator about ", ["id"]],
   "74d8cb8fab5b492e": "Could not send ticket question",
   "6f92f19a523e640a": "Fix ready",

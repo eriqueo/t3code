@@ -7479,10 +7479,6 @@
     "."
   ],
   "d71a78d5a0b8045d": "Få hjälp",
-  "f51ea479ad6cc23b": "Primary navigation",
-  "7ab0fd51d4c6ea8b": "Tracker",
-  "957f336e59850b94": "PRs",
-  "91d4bb5c268624f3": "Uppdatera",
   "b9e49ec03efc8383": "Ingen aktiv tråd",
   "fc7b51a6f2a86236": "Välj en tråd att fortsätta i",
   "7543807a82fa9ccd": "Välj en befintlig tråd eller skapa en ny för att komma igång.",
@@ -10530,6 +10526,7 @@
   "3ed9c97f8d57c3ee": "Tråddetaljer",
   "b0073270610de088": "Tracker",
   "333740de16d72e06": "Right panel",
+  "91d4bb5c268624f3": "Uppdatera",
   "cdda050d769e26c1": "Växla panelen med tråddetaljer",
   "635f510f4af6bde9": ["Växla tråddetaljer (", ["shortcut"], ")"],
   "5dbd0ec36daececc": "Växla tråddetaljer",
@@ -21840,6 +21837,7 @@
   "2fbd421139ce3c29": "Gå tillbaka",
   "c4828c33d09ed09c": "Gå framåt",
   "18600b36873c0a35": "T3 Code start",
+  "7ab0fd51d4c6ea8b": "Tracker",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -22612,10 +22610,10 @@
   "80419fbac4ab7747": "Note (optional)",
   "d2ea751cec3cff55": ["Instruction for ", ["title"]],
   "3b93137f87fe4ddc": ["Note for ", ["title"]],
+  "e2409a74e480d0c1": "Blockerad",
   "c11b29d38e6959c2": "Needs triage",
   "9f6c523d5c8281ea": "In progress",
   "995abd5358107431": "Fix ready · verifying",
-  "e2409a74e480d0c1": "Blockerad",
   "68401e2e78e16228": ["Asked orchestrator about ", ["id"]],
   "74d8cb8fab5b492e": "Could not send ticket question",
   "6f92f19a523e640a": "Fix ready",

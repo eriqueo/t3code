@@ -7177,10 +7177,6 @@
     " によって管理されています。"
   ],
   "d71a78d5a0b8045d": "ヘルプを表示",
-  "f51ea479ad6cc23b": "Primary navigation",
-  "7ab0fd51d4c6ea8b": "Tracker",
-  "957f336e59850b94": "PRs",
-  "91d4bb5c268624f3": "更新",
   "b9e49ec03efc8383": "アクティブなスレッドがありません",
   "fc7b51a6f2a86236": "続けるスレッドを選択",
   "7543807a82fa9ccd": "既存のスレッドを選択するか、新しいスレッドを作成して始めましょう。",
@@ -10064,6 +10060,7 @@
   "3ed9c97f8d57c3ee": "スレッドの詳細",
   "b0073270610de088": "Tracker",
   "333740de16d72e06": "Right panel",
+  "91d4bb5c268624f3": "更新",
   "cdda050d769e26c1": "スレッドの詳細パネルの切り替え",
   "635f510f4af6bde9": ["スレッドの詳細の切り替え (", ["shortcut"], ")"],
   "5dbd0ec36daececc": "スレッドの詳細の切り替え",
@@ -21036,6 +21033,7 @@
   "2fbd421139ce3c29": "戻る",
   "c4828c33d09ed09c": "進む",
   "18600b36873c0a35": "T3 Code ホーム",
+  "7ab0fd51d4c6ea8b": "Tracker",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -21777,10 +21775,10 @@
   "80419fbac4ab7747": "Note (optional)",
   "d2ea751cec3cff55": ["Instruction for ", ["title"]],
   "3b93137f87fe4ddc": ["Note for ", ["title"]],
+  "e2409a74e480d0c1": "ブロック中",
   "c11b29d38e6959c2": "Needs triage",
   "9f6c523d5c8281ea": "In progress",
   "995abd5358107431": "Fix ready · verifying",
-  "e2409a74e480d0c1": "ブロック中",
   "68401e2e78e16228": ["Asked orchestrator about ", ["id"]],
   "74d8cb8fab5b492e": "Could not send ticket question",
   "6f92f19a523e640a": "Fix ready",

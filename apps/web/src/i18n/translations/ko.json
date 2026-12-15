@@ -7070,10 +7070,6 @@
     "에서 관리합니다."
   ],
   "d71a78d5a0b8045d": "도움말 보기",
-  "f51ea479ad6cc23b": "Primary navigation",
-  "7ab0fd51d4c6ea8b": "Tracker",
-  "957f336e59850b94": "PRs",
-  "91d4bb5c268624f3": "새로 고침",
   "b9e49ec03efc8383": "활성 스레드 없음",
   "fc7b51a6f2a86236": "계속할 스레드를 선택하세요",
   "7543807a82fa9ccd": "기존 스레드를 선택하거나 새 스레드를 만들어 시작하세요.",
@@ -9955,6 +9951,7 @@
   "3ed9c97f8d57c3ee": "스레드 세부 정보",
   "b0073270610de088": "Tracker",
   "333740de16d72e06": "Right panel",
+  "91d4bb5c268624f3": "새로 고침",
   "cdda050d769e26c1": "스레드 세부 정보 패널 전환",
   "635f510f4af6bde9": ["스레드 세부 정보 전환(", ["shortcut"], ")"],
   "5dbd0ec36daececc": "스레드 세부 정보 전환",
@@ -20875,6 +20872,7 @@
   "2fbd421139ce3c29": "뒤로",
   "c4828c33d09ed09c": "앞으로",
   "18600b36873c0a35": "T3 Code 홈",
+  "7ab0fd51d4c6ea8b": "Tracker",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -21615,10 +21613,10 @@
   "80419fbac4ab7747": "Note (optional)",
   "d2ea751cec3cff55": ["Instruction for ", ["title"]],
   "3b93137f87fe4ddc": ["Note for ", ["title"]],
+  "e2409a74e480d0c1": "차단됨",
   "c11b29d38e6959c2": "Needs triage",
   "9f6c523d5c8281ea": "In progress",
   "995abd5358107431": "Fix ready · verifying",
-  "e2409a74e480d0c1": "차단됨",
   "68401e2e78e16228": ["Asked orchestrator about ", ["id"]],
   "74d8cb8fab5b492e": "Could not send ticket question",
   "6f92f19a523e640a": "Fix ready",

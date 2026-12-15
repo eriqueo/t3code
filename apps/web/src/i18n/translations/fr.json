@@ -7591,10 +7591,6 @@
     "."
   ],
   "d71a78d5a0b8045d": "Obtenir de l’aide",
-  "f51ea479ad6cc23b": "Primary navigation",
-  "7ab0fd51d4c6ea8b": "Tracker",
-  "957f336e59850b94": "PRs",
-  "91d4bb5c268624f3": "Actualiser",
   "b9e49ec03efc8383": "Aucun fil actif",
   "fc7b51a6f2a86236": "Choisissez un fil pour continuer",
   "7543807a82fa9ccd": "Sélectionnez un fil existant ou créez-en un pour commencer.",
@@ -10644,6 +10640,7 @@
   "3ed9c97f8d57c3ee": "Détails du fil",
   "b0073270610de088": "Tracker",
   "333740de16d72e06": "Right panel",
+  "91d4bb5c268624f3": "Actualiser",
   "cdda050d769e26c1": "Afficher/masquer le panneau des détails du fil",
   "635f510f4af6bde9": ["Afficher/masquer les détails du fil (", ["shortcut"], ")"],
   "5dbd0ec36daececc": "Afficher/masquer les détails du fil",
@@ -22067,6 +22064,7 @@
   "2fbd421139ce3c29": "Revenir en arrière",
   "c4828c33d09ed09c": "Avancer",
   "18600b36873c0a35": "Accueil T3 Code",
+  "7ab0fd51d4c6ea8b": "Tracker",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -22846,10 +22844,10 @@
   "80419fbac4ab7747": "Note (optional)",
   "d2ea751cec3cff55": ["Instruction for ", ["title"]],
   "3b93137f87fe4ddc": ["Note for ", ["title"]],
+  "e2409a74e480d0c1": "Bloqué",
   "c11b29d38e6959c2": "Needs triage",
   "9f6c523d5c8281ea": "In progress",
   "995abd5358107431": "Fix ready · verifying",
-  "e2409a74e480d0c1": "Bloqué",
   "68401e2e78e16228": ["Asked orchestrator about ", ["id"]],
   "74d8cb8fab5b492e": "Could not send ticket question",
   "6f92f19a523e640a": "Fix ready",
