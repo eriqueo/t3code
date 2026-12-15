@@ -1369,6 +1369,103 @@ describe("sidebar thread group collapse", () => {
 });
 
 describe("sidebar tracker domains", () => {
+  it("fits both lines of a pinned tracker title in the default card layout", async () => {
+    await using _viewport = await useDesktopViewport();
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+
+    const datax = project("datax");
+    const workId = "gmail-verification";
+    const workTitle = "DATAx Gmail send-only verification video";
+    const pinnedAt = "2026-01-01T00:00:00.000Z";
+    const pinnedThread = (id: string) =>
+      makeThreadFixture({
+        environmentId: datax.environmentId,
+        id: ThreadId.make(id),
+        projectId: datax.id,
+        title: id,
+        pinnedAt,
+      });
+    const tracked = pinnedThread(workId);
+    const key = scopedThreadKey(scopeThreadRef(tracked.environmentId, tracked.id));
+    vi.mocked(useProjects).mockReturnValue([datax]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([tracked, pinnedThread("Other pinned thread")]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    using _records = vi
+      .mocked(useTrackerThreadRecords)
+      .mockReturnValue(
+        new Map([
+          [
+            key,
+            { workId, workTitle, domain: "datax", domainLabel: "DataX", subdomain: "development" },
+          ],
+        ]),
+      );
+    using _portfolio = vi.mocked(useSidebarPortfolio).mockReturnValue({
+      domains: [],
+      works: [
+        {
+          id: workId,
+          title: workTitle,
+          domain: "datax",
+          goal: "",
+          status: "active",
+          state: "you",
+          waitingOnYou: true,
+          overdue: false,
+          openCards: 1,
+          lastWork: null,
+          progress: { done: 0, total: 1 },
+        },
+      ],
+    });
+    using _environments = vi
+      .mocked(useEnvironmentIdentities)
+      .mockReturnValue([{ environmentId: datax.environmentId, label: "hwc-work" }]);
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex w-80 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+    const cards = screen.getByTestId("sidebar-row-card");
+    const card = cards.filter({ hasText: workTitle });
+    const title = card.getByText(workTitle, { exact: true });
+    await expect.element(title).toBeVisible();
+    const titleElement = title.element();
+    const titleLine = titleElement.parentElement!;
+    const lineHeight = Number.parseFloat(getComputedStyle(titleElement).lineHeight);
+    const titleBounds = titleElement.getBoundingClientRect();
+    const lineBounds = titleLine.getBoundingClientRect();
+    expect(titleBounds.height).toBe(2 * lineHeight);
+    expect(titleLine.clientHeight).toBeGreaterThanOrEqual(titleElement.scrollHeight);
+    expect(titleBounds.top).toBeGreaterThanOrEqual(lineBounds.top);
+    expect(titleBounds.bottom).toBeLessThanOrEqual(lineBounds.bottom);
+
+    const dot = card.getByRole("img", { name: "Needs you" }).element().getBoundingClientRect();
+    const label = card.getByText("datax·development").element().getBoundingClientRect();
+    expect(dot.right).toBeLessThanOrEqual(titleBounds.left);
+    expect(label.left).toBeGreaterThanOrEqual(titleBounds.right);
+    expect(dot.top + dot.height / 2).toBeCloseTo(titleBounds.top + lineHeight / 2);
+    expect(label.top).toBeGreaterThanOrEqual(titleBounds.top);
+    expect(label.bottom).toBeLessThanOrEqual(titleBounds.top + lineHeight);
+    const metadata = card.getByText("hwc-work").element().getBoundingClientRect();
+    expect(metadata.top).toBeGreaterThanOrEqual(titleBounds.bottom);
+    expect(metadata.bottom).toBeLessThanOrEqual(card.element().getBoundingClientRect().bottom);
+
+    const cardBounds = cards.elements().map((row) => row.getBoundingClientRect());
+    expect(cardBounds).toHaveLength(2);
+    expect(cardBounds[0]!.bottom).toBeLessThanOrEqual(cardBounds[1]!.top);
+  });
+
   it("heads active threads by tracker domain, and keeps folders while no hub has answered", async () => {
     using stack = new DisposableStack();
     const previousSettings = getClientSettings();

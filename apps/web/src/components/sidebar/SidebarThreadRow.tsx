@@ -1302,12 +1302,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         props.layout[line].some((token) => token.id === "title") &&
         props.layout[line].some((token) => token.id === "spacer"),
     );
-  // Cards can let a long title wrap onto a second line; slim and folder rows stay one line.
+  const wrapsTrackerTitle = variant === "card" && Boolean(props.trackerTitle);
   const titleWraps =
     variant === "card" &&
-    (["top", "middle", "bottom"] as const).some((line) =>
-      props.layout[line].some((token) => token.id === "title" && token.form === "wrap"),
-    );
+    (wrapsTrackerTitle ||
+      (["top", "middle", "bottom"] as const).some((line) =>
+        props.layout[line].some((token) => token.id === "title" && token.form === "wrap"),
+      ));
   const title = isRenaming ? (
     <ThreadRenameInput
       title={renamingTitle}
@@ -1349,7 +1350,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       ? "text-muted-foreground"
                       : "text-secondary-label/70",
               ),
-        props.trackerTitle && variant !== "outline" && "line-clamp-2 whitespace-normal leading-4",
+        wrapsTrackerTitle && "leading-4",
       )}
       dir={textDirection(displayTitle)}
     >
@@ -1478,7 +1479,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           <span
             role="img"
             aria-label={gt`Needs you`}
-            className="size-1.5 shrink-0 rounded-full bg-warning"
+            className={cn(
+              "size-1.5 shrink-0 rounded-full bg-warning",
+              wrapsTrackerTitle && "mt-1.25 self-start",
+            )}
           />
         }
       />
@@ -1486,7 +1490,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
 
   const trackerLinkIndicator = props.trackerGrouped ? (
     props.trackerLabel === null ? null : (
-      <span className="max-w-[40%] shrink-0 truncate text-2xs text-sidebar-muted-foreground">
+      <span
+        className={cn(
+          "max-w-[40%] shrink-0 truncate text-2xs text-sidebar-muted-foreground",
+          wrapsTrackerTitle && "self-start leading-4",
+        )}
+      >
         {props.trackerLabel}
       </span>
     )
