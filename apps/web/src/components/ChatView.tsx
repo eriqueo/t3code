@@ -4586,7 +4586,7 @@ export default function ChatView(props: ChatViewProps) {
                             data-terminal-open={terminalUiState.terminalOpen ? "true" : undefined}
                             className="relative z-0"
                           >
-                            {showComposerContextStrip && (
+                            {!phoneKeyboardOpen && showComposerContextStrip && (
                               <div className="pointer-events-auto">
                                 <BranchToolbar
                                   forceNewWorktree={multipleModelSelections !== null}
@@ -4669,7 +4669,7 @@ export default function ChatView(props: ChatViewProps) {
                       className={
                         phoneKeyboardOpen
                           ? "h-1"
-                          : "h-[calc(env(safe-area-inset-bottom)+0.375rem)] sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]"
+                          : "h-2 md:h-[calc(env(safe-area-inset-bottom)+1.25rem)]"
                       }
                     />
                   </div>

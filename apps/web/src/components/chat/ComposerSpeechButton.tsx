@@ -142,7 +142,7 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
           onPointerEnter={idle ? props.onPrewarm : undefined}
           onFocus={idle ? props.onPrewarm : undefined}
           onClick={onClick}
-          className="shrink-0 max-md:size-11"
+          className="shrink-0"
         />
       }
       label={
@@ -222,7 +222,7 @@ function ComposerSpeechDownload(props: {
             aria-label={gt`Cancel download`}
             onPointerDown={keepFocus}
             onClick={props.onCancel}
-            className="shrink-0 max-md:size-11"
+            className="shrink-0"
           />
         }
         label={gt`Cancel download`}
