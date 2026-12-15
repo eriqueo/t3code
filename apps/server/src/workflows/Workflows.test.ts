@@ -2046,6 +2046,45 @@ it.effect("a stalled cancellation cleanup retry does not stop another run's time
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a running parent can invoke its child during a release check", () =>
+  Effect.gen(function* () {
+    const { boot, directory } = yield* harness();
+    const { db } = yield* ReleaseAdmission.install(directory + "/server-runtime.json", "fixture");
+    const waiting = workflow(
+      "waiting-parent",
+      { version: 1, payload: Schema.Struct({}), returns: Schema.String },
+      () =>
+        Effect.gen(function* () {
+          yield* wait("go", { returns: Schema.String });
+          const result = yield* invoke("child", kid, { mode: "finish" });
+          return result.outcome === "completed" ? result.value : "missing";
+        }),
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start(
+          "waiting-parent",
+          {},
+          { idempotencyKey: "parent" },
+        );
+        yield* workflows.waitFor(runId, status("waiting"));
+        db.exec("UPDATE admission SET phase='checking',operation='fixture' WHERE active=0");
+        assert.isTrue(ReleaseAdmission.paused());
+        yield* workflows.signal({ runId, wait: "go" }, "continue", { id: "one" });
+        const settled = yield* workflows.waitFor(runId, status("completed", "paused"));
+        assert.equal(settled.status, "completed");
+        assert.equal(settled.result, "grown");
+        assert.equal(db.prepare("SELECT veto FROM admission").get()?.veto, 1);
+        db.exec("UPDATE admission SET phase='sealed'");
+        assert.isFalse(ReleaseAdmission.continueWorkflow());
+        db.exec("UPDATE admission SET phase='open',operation=NULL");
+      }),
+      [waiting, kid],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("an invoked run reports how it ended, and cancelling the parent cancels it", () =>
   Effect.gen(function* () {
     const { boot } = yield* harness();

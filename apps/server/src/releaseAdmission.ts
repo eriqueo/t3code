@@ -27,7 +27,9 @@ function open(statePath: string, owner: string) {
       "UPDATE admission SET active=active-1 WHERE id=1 AND owner=? AND active>0",
     );
     const read = db.prepare("SELECT phase FROM admission WHERE id=1 AND version=1 AND owner=?");
-    return { db, owner, enter, leave, read };
+    const child = db.prepare(`UPDATE admission SET veto=veto+(phase='checking')
+      WHERE id=1 AND version=1 AND owner=? AND phase IN ('open','checking')`);
+    return { db, owner, enter, leave, read, child };
   } catch (cause) {
     db.close();
     throw cause;
@@ -51,6 +53,12 @@ export const install = (statePath: string, owner: string) =>
 // Background polling alone is not a new arrival. Claims already in the outbox
 // block a switch via the controller's persisted-work check.
 export const paused = () => gate !== undefined && gate.read.get(gate.owner)?.phase !== "open";
+
+// Only the private workflow step runner can use this path. Its unfinished
+// parent already prevents a switch. Serialize with the seal and veto a
+// concurrent check without pausing the parent or admitting new root runs.
+export const continueWorkflow = () =>
+  gate === undefined || gate.child.run(gate.owner).changes === 1;
 
 // Refuse before receipt creation, task reservation or workspace preparation.
 // A caller can retry the same command id once this controller releases the gate.

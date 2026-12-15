@@ -1518,7 +1518,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         delivery === "already_delivered" ? "delivered" : delivery,
       ),
     signalAll,
-    start,
+    start: (...args) =>
+      Effect.suspend(() =>
+        ReleaseAdmission.continueWorkflow() ? startAdmitted(...args) : Effect.fail(releaseBusy),
+      ),
     ended,
     watchTurn,
     placeAsked: Effect.fn("WorkflowEngine.placeAsked")(function* (place) {
