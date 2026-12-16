@@ -101,7 +101,8 @@ const DelegateTaskTool = Tool.make("delegate_task", {
   success: OrchestratorMcpDelegateTaskResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
-  dependencies,
+  // Past this server's running limit, the refusal names linked environments to send it to.
+  dependencies: linkDependencies,
 })
   .annotate(Tool.Title, "Delegate a child task")
   .annotate(Tool.Destructive, true)

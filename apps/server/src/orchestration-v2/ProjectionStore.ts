@@ -800,6 +800,11 @@ export interface ProjectionStoreV2Shape {
   >;
   /** Threads that are not deleted, archived ones included. */
   readonly countThreads: () => Effect.Effect<number, ProjectionStoreV2Error>;
+  /**
+   * Delegated tasks at work on this server: undeleted threads with a run past the queue that are
+   * a local app-owned task's child or were delegated here from a linked environment.
+   */
+  readonly countRunningDelegatedTasks: () => Effect.Effect<number, ProjectionStoreV2Error>;
   /** Every active thread, in shell order. */
   readonly listActiveShellIndex: () => Effect.Effect<
     ReadonlyArray<ActiveShellIndexEntry>,
@@ -12142,6 +12147,31 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return rows[0]?.count ?? 0;
     }, Effect.mapError(shellSnapshotReadError));
 
+    // Starts from the few live runs. A stopped thread keeps its queued runs for Resume, so only
+    // runs past the queue count; each task's child is matched through the child_thread_id index.
+    const countRunningDelegatedTasks = Effect.fn("ProjectionStore.countRunningDelegatedTasks")(
+      function* () {
+        const rows = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count
+        FROM orchestration_v2_projection_threads t
+        WHERE t.thread_id IN (
+            SELECT r.thread_id FROM orchestration_v2_projection_runs r
+            WHERE r.status IN ('preparing', 'starting', 'running', 'waiting')
+          )
+          AND t.deleted_at IS NULL
+          AND (
+            EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_subagents task
+              WHERE task.child_thread_id = t.thread_id AND task.origin = 'app_owned'
+            )
+            OR ${indexedField("$.delegatedFrom.environmentId")} IS NOT NULL
+          )
+      `;
+        return rows[0]?.count ?? 0;
+      },
+      Effect.mapError(shellSnapshotReadError),
+    );
+
     const listActiveShellIndex = Effect.fn("ProjectionStore.listActiveShellIndex")(function* () {
       const rows = yield* sql<{
         readonly thread_id: string;
@@ -12492,6 +12522,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getPullRequestSnapshot: readOnReader(getPullRequestSnapshot),
       listActiveSubagentThreadIds: readOnReader(listActiveSubagentThreadIds),
       countThreads: readOnReader(countThreads),
+      countRunningDelegatedTasks: readOnReader(countRunningDelegatedTasks),
       listActiveShellIndex: readOnReader(listActiveShellIndex),
       listActiveThreads: readOnReader(listActiveThreads),
       readShellSnapshot: readOnReader(readShellSnapshot),

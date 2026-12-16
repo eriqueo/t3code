@@ -3,6 +3,7 @@ import * as NodeSqlite from "node:sqlite";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  EnvironmentId,
   MessageId,
   EventId,
   NodeId,
@@ -1408,6 +1409,100 @@ it.effect("puts a delegated task in another project only in its own worktree", (
     assert.isNull(child.thread.worktreePath);
     assert.equal(child.thread.lineage.parentThreadId, parentThreadId);
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "counts delegated tasks at work here, local children and linked environments' tasks",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const parentThreadId = ThreadId.make("thread:running-limit-parent");
+      const incomingThreadId = ThreadId.make("thread:running-limit-incoming");
+      const create = (threadId: ThreadId, extra: object = {}) =>
+        orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`create:${threadId}`),
+          threadId,
+          projectId: ProjectId.make("project:running-limit"),
+          title: "Running limit",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+          ...extra,
+        });
+      const start = (threadId: ThreadId) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`start:${threadId}`),
+          threadId,
+          messageId: MessageId.make(`message:${threadId}`),
+          text: "Work",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+      const running = projections.countRunningDelegatedTasks();
+
+      yield* create(parentThreadId);
+      yield* start(parentThreadId);
+      // A thread the user started is not a delegated task.
+      assert.equal(yield* running, 0);
+
+      const parentRun = (yield* projections.getThreadProjection(parentThreadId)).runs[0]!;
+      yield* orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("delegate-running-limit"),
+        parentThreadId,
+        parentRunId: parentRun.id,
+        parentNodeId: parentRun.rootNodeId!,
+        task: "Inspect",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      // The request commits the child's run with the task, so the next count sees it.
+      assert.equal(yield* running, 1);
+
+      yield* create(incomingThreadId, {
+        linkOrigin: { sessionId: "session:running-limit-link", label: "Home" },
+        delegatedFrom: {
+          environmentId: EnvironmentId.make("environment:running-limit-home"),
+          threadId: ThreadId.make("thread:running-limit-home-parent"),
+          title: "Home parent",
+        },
+      });
+      assert.equal(yield* running, 1);
+      yield* start(incomingThreadId);
+      assert.equal(yield* running, 2);
+
+      const now = yield* DateTime.now;
+      const settle = (threadId: ThreadId, status: OrchestrationV2Run["status"]) =>
+        Effect.gen(function* () {
+          const run = (yield* projections.getThreadRecords(threadId, ["runs"])).runs[0]!;
+          yield* projections.apply({
+            id: EventId.make(`event:running-limit:${threadId}:${status}`),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status, completedAt: status === "completed" ? now : null },
+          });
+        });
+      const task = (yield* projections.getThreadProjection(parentThreadId)).subagents[0]!;
+      yield* settle(task.childThreadId!, "completed");
+      assert.equal(yield* running, 1);
+      // A stopped thread keeps its queued runs for Resume; they run nothing.
+      yield* settle(incomingThreadId, "queued");
+      assert.equal(yield* running, 0);
+    }).pipe(Effect.provide(makeTestLayer())),
 );
 
 it.effect("wakes the parent once when its delegated task asks a question", () =>

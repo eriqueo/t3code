@@ -1451,6 +1451,9 @@ const WorkflowSkippedRunsKept = Schema.Int.check(
   Schema.isBetween({ minimum: 0, maximum: MAX_WORKFLOW_SKIPPED_RUNS_KEPT }),
 );
 
+/** Positive: how many delegated tasks may run on this server at once. */
+export const MaxRunningDelegatedTasks = Schema.Int.check(Schema.isGreaterThan(0));
+
 const UsageHistoryRetentionDays = Schema.Union([
   Schema.Int.check(Schema.isGreaterThan(0)),
   Schema.Literal("unlimited"),
@@ -1602,6 +1605,13 @@ export const ServerSettings = Schema.Struct({
   /** Skipped top-level runs kept per workflow; older ones are deleted. */
   workflowSkippedRunsKept: WorkflowSkippedRunsKept.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT)),
+  ),
+  /**
+   * Most delegated tasks that may run on this server at once; `delegate_task` refuses a local task
+   * past it and names the linked environments that answer. Null is unlimited.
+   */
+  maxRunningDelegatedTasks: Schema.NullOr(MaxRunningDelegatedTasks).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
   ),
   /** Claude and Codex predict the next prompt after completed turns. On unless stored false; see `ServerSettingsFullWire`. Codex follows a change at once; open Claude threads after they restart. */
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
@@ -2322,6 +2332,7 @@ export const ServerSettingsPatch = Schema.Struct({
   threadGroupsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),
+  maxRunningDelegatedTasks: Schema.optionalKey(Schema.NullOr(MaxRunningDelegatedTasks)),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   backgroundCompactionEnabled: Schema.optionalKey(Schema.Boolean),
   mcpGatewayEnabled: Schema.optionalKey(Schema.Boolean),

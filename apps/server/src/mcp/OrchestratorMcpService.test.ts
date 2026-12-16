@@ -11,6 +11,7 @@ import {
   NodeId,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   type OrchestratorMcpCapabilitiesResult,
+  OrchestratorMcpFailure,
   OrchestratorMcpListScheduledTasksResult,
   type Project,
   OrchestratorMcpTarget,
@@ -2747,6 +2748,214 @@ describe("OrchestratorMcpService provider resolution", () => {
       }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
     }),
   );
+
+  describe("maxRunningDelegatedTasks", () => {
+    const runningTask = {
+      id: taskId,
+      threadId: parentThreadId,
+      runId: parentRunId,
+      parentNodeId,
+      origin: "app_owned",
+      createdBy: "agent",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: codexInstanceId,
+      providerThreadId: null,
+      childThreadId,
+      nativeTaskRef: null,
+      prompt: "Summarize the diff.",
+      title: null,
+      model: "gpt-5.4",
+      status: "running",
+      result: null,
+      startedAt: null,
+      completedAt: null,
+    };
+    const otherEnvironment = {
+      environmentId: "environment:mcp-providers-home",
+      label: "hwc-home",
+    };
+
+    /**
+     * A server whose running delegated tasks are `running`; each dispatch commits one more after
+     * yielding, so a second caller that counted before the first commit would see a stale count.
+     */
+    const withRunningLimit = <A, E>(
+      limit: number | null,
+      running: Ref.Ref<number>,
+      body: (
+        service: OrchestratorMcpService.OrchestratorMcpServiceShape,
+        dispatched: Ref.Ref<number>,
+        counted: Ref.Ref<number>,
+      ) => Effect.Effect<A, E>,
+    ) =>
+      Effect.gen(function* () {
+        const dispatched = yield* Ref.make(0);
+        const counted = yield* Ref.make(0);
+        const layerDependencies = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            hasReceipt: () => Effect.succeed(false),
+            getThreadRecords: (threadId) =>
+              Ref.get(dispatched).pipe(
+                Effect.map((count) =>
+                  threadId === parentThreadId
+                    ? parentProjection(count > 0 ? [runningTask] : [])
+                    : childProjection,
+                ),
+              ),
+            isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+            assertProviderInstanceEnabled: () => Effect.void,
+            countRunningDelegatedTasks: () =>
+              Ref.update(counted, (count) => count + 1).pipe(Effect.andThen(Ref.get(running))),
+            dispatch: () =>
+              Effect.gen(function* () {
+                for (let turn = 0; turn < 20; turn++) yield* Effect.yieldNow;
+                yield* Ref.update(dispatched, (count) => count + 1);
+                yield* Ref.update(running, (count) => count + 1);
+                return {
+                  sequence: 1,
+                  storedEvents: [
+                    {
+                      sequence: 1,
+                      commandId: null,
+                      event: { type: "subagent.updated", payload: runningTask },
+                    },
+                  ],
+                } as never;
+              }),
+          }),
+          providerRegistryLayer([
+            providerSnapshot({
+              instanceId: codexInstanceId,
+              driver: ProviderDriverKind.make("codex"),
+              model: "gpt-5.4",
+            }),
+          ]),
+          adapterRegistryLayer([codexInstanceId]),
+          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({
+            delegate: () =>
+              Effect.fail(
+                new OrchestratorMcpFailure({ code: "orchestration_error", message: "sent away" }),
+              ),
+          }),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+          ServerSettings.layerTest({ maxRunningDelegatedTasks: limit }),
+        );
+        return yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          return yield* body(service, dispatched, counted);
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
+      });
+
+    const delegate = (
+      service: OrchestratorMcpService.OrchestratorMcpServiceShape,
+      clientRequestId: string,
+      target?: { readonly environmentId: EnvironmentId },
+    ) =>
+      service.delegateTask(
+        scope,
+        {
+          task: "Summarize the diff.",
+          mode: "async",
+          clientRequestId,
+          ...(target === undefined ? {} : { target }),
+        },
+        { reachableEnvironments: Effect.succeed([otherEnvironment]) },
+      );
+
+    it.effect("starts a task below the limit", () =>
+      Effect.gen(function* () {
+        const running = yield* Ref.make(1);
+        yield* withRunningLimit(2, running, (service, dispatched) =>
+          Effect.gen(function* () {
+            const result = yield* delegate(service, "running-limit-below");
+            assert.equal(result.status, "running");
+            assert.equal(yield* Ref.get(dispatched), 1);
+          }),
+        );
+      }),
+    );
+
+    it.effect("refuses a task at the limit and names the linked environments that answer", () =>
+      Effect.gen(function* () {
+        const running = yield* Ref.make(2);
+        yield* withRunningLimit(2, running, (service, dispatched) =>
+          Effect.gen(function* () {
+            const refusal = yield* delegate(service, "running-limit-at").pipe(Effect.flip);
+            assert.equal(refusal.code, "capability_denied");
+            assert.include(refusal.message, "runs 2 delegated tasks");
+            assert.include(refusal.message, "maxRunningDelegatedTasks) is 2");
+            assert.include(refusal.message, "hwc-home (environment:mcp-providers-home)");
+            assert.include(refusal.message, "target.environmentId");
+            assert.equal(yield* Ref.get(dispatched), 0);
+          }),
+        );
+      }),
+    );
+
+    it.effect("says so when no linked environment answers", () =>
+      Effect.sync(() => {
+        const message = OrchestratorMcpService.runningLimitFailure(1, 1, []).message;
+        assert.include(message, "runs 1 delegated task,");
+        assert.include(message, "No linked environment answers now.");
+      }),
+    );
+
+    it.effect("does not count or refuse a task sent to a linked environment", () =>
+      Effect.gen(function* () {
+        const running = yield* Ref.make(5);
+        yield* withRunningLimit(1, running, (service, dispatched, counted) =>
+          Effect.gen(function* () {
+            const failure = yield* delegate(service, "running-limit-remote", {
+              environmentId: EnvironmentId.make(otherEnvironment.environmentId),
+            }).pipe(Effect.flip);
+            // The remote path ran; its own outcome is beside the point here.
+            assert.equal(failure.message, "sent away");
+            assert.equal(yield* Ref.get(counted), 0);
+            assert.equal(yield* Ref.get(dispatched), 0);
+          }),
+        );
+      }),
+    );
+
+    it.effect("is unlimited when null and does not count", () =>
+      Effect.gen(function* () {
+        const running = yield* Ref.make(100);
+        yield* withRunningLimit(null, running, (service, dispatched, counted) =>
+          Effect.gen(function* () {
+            const result = yield* delegate(service, "running-limit-null");
+            assert.equal(result.status, "running");
+            assert.equal(yield* Ref.get(dispatched), 1);
+            assert.equal(yield* Ref.get(counted), 0);
+          }),
+        );
+      }),
+    );
+
+    it.effect("admits only one of two simultaneous callers at the last free slot", () =>
+      Effect.gen(function* () {
+        const running = yield* Ref.make(0);
+        yield* withRunningLimit(1, running, (service, dispatched) =>
+          Effect.gen(function* () {
+            const outcomes = yield* Effect.all(
+              [
+                delegate(service, "running-limit-race-a").pipe(Effect.result),
+                delegate(service, "running-limit-race-b").pipe(Effect.result),
+              ],
+              { concurrency: "unbounded" },
+            );
+            assert.equal(outcomes.filter(Result.isSuccess).length, 1);
+            const refused = outcomes.find(Result.isFailure);
+            assert.include(refused?.failure.message ?? "", "runs 1 delegated task,");
+            assert.equal(yield* Ref.get(dispatched), 1);
+          }),
+        );
+      }),
+    );
+  });
 
   it.effect.each(["async", "wait"] as const)(
     "prepares a delegated child whose %s caller goes away after its run commits",

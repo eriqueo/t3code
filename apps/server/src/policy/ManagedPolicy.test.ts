@@ -57,6 +57,40 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
     }),
   );
 
+  it.effect("sets this server's running delegated task limit", () =>
+    Effect.gen(function* () {
+      const base = { schemaVersion: 1, organization: "HWC" };
+      const policy = yield* loadFrom(
+        JSON.stringify({
+          ...base,
+          settings: { maxRunningDelegatedTasks: { value: 4, locked: false } },
+        }),
+      );
+      assert.deepEqual(policy.summary?.lockedSettings, []);
+      assert.equal(policy.settings.defaults.maxRunningDelegatedTasks, 4);
+      assert.isNull(DEFAULT_SERVER_SETTINGS.maxRunningDelegatedTasks);
+      const unlimited = yield* loadFrom(
+        JSON.stringify({
+          ...base,
+          settings: { maxRunningDelegatedTasks: { value: null, locked: true } },
+        }),
+      );
+      assert.deepEqual(unlimited.summary?.lockedSettings, ["maxRunningDelegatedTasks"]);
+      for (const value of [0, -1, 1.5, "4"]) {
+        const reason = yield* loadFrom(
+          JSON.stringify({
+            ...base,
+            settings: { maxRunningDelegatedTasks: { value, locked: false } },
+          }),
+        ).pipe(
+          Effect.flip,
+          Effect.map((error) => error.reason),
+        );
+        assert.include(reason, "a managed setting has a value of the wrong type");
+      }
+    }),
+  );
+
   it.effect("tells clients which capabilities the policy switches off", () =>
     Effect.gen(function* () {
       const policy = yield* loadFrom(

@@ -39,7 +39,14 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-      return yield* service.delegateTask(scope, input);
+      const forwarding = yield* PeerForwarding.PeerForwarding;
+      return yield* service.delegateTask(scope, input, {
+        // Links off by policy, or a caller that may not list them, leaves nowhere to name.
+        reachableEnvironments: forwarding.links(scope).pipe(
+          Effect.map(({ links }) => links.filter((link) => link.status === "reachable")),
+          Effect.orElseSucceed(() => []),
+        ),
+      });
     }),
   ),
   task_status: McpToolAccess.actsAsCaller(({ taskId }) =>
