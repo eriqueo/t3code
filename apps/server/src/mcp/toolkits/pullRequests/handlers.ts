@@ -543,7 +543,7 @@ const make = Effect.gen(function* () {
     project: OrchestrationProjectShell,
     repository: string,
     repositoriesOf: (identity: RepositoryIdentity) => ReturnType<typeof ownPullRequestRepositories>,
-    operation: "read" | "create" | "rerun" = "read",
+    operation: "read" | "create" | "rerun" | "update" = "read",
   ) {
     const own = thread.worktreePath ?? project.workspaceRoot;
     const paths = new Set([
@@ -564,7 +564,7 @@ const make = Effect.gen(function* () {
                   return [];
                 return yield* new PullRequestForgeError({
                   local: "project-unreadable",
-                  detail: `Could not identify the remote for ${cwd}. Check its Git configuration or open the intended checkout as a single-repo project. ${operation === "create" ? "Nothing was pushed." : "No checks were rerun."}`,
+                  detail: `Could not identify the remote for ${cwd}. Check its Git configuration or open the intended checkout as a single-repo project. ${operation === "create" ? "Nothing was pushed." : operation === "rerun" ? "No checks were rerun." : "Nothing was changed."}`,
                 });
               }
               const wanted = pullRequestSyncKey(
@@ -822,18 +822,25 @@ const make = Effect.gen(function* () {
   /** The thread's checkout, its project, and the PR the input names (default: the branch's). */
   const locate = Effect.fn("PullRequestsToolkit.locate")(function* (
     input: ThreadPullRequestInput,
-    options: { readonly searchCheckouts?: "read" | "rerun" } = {},
+    options: { readonly searchCheckouts?: "read" | "rerun" | "update" } = {},
   ) {
     const thread = yield* requireThread(PullRequestForgeError, undefined);
     const project = yield* projectOf(thread, PullRequestForgeError);
     if (project === undefined) {
       return yield* new PullRequestProjectNotFoundError({ repository: input.repository ?? "" });
     }
-    if (options.searchCheckouts === "rerun" && input.repository !== undefined) {
+    // These writes name their PR by a checkout's current remotes, never by a guessed host. An
+    // edit needs that only when the project has no remote of its own to say which host.
+    const write =
+      options.searchCheckouts === "rerun" ||
+      (options.searchCheckouts === "update" && project.repositoryIdentity == null)
+        ? options.searchCheckouts
+        : undefined;
+    if (write !== undefined && input.repository !== undefined) {
       if (input.number === undefined) {
         return yield* new PullRequestForgeError({
           local: "repository-unmatched",
-          detail: "Pass the PR number when specifying a repository to rerun checks.",
+          detail: `Pass the PR number when specifying a repository to ${write === "rerun" ? "rerun checks" : "edit a PR"}.`,
         });
       }
       // The read path can prefer the root checkout or fall back to the project's host.
@@ -842,7 +849,7 @@ const make = Effect.gen(function* () {
         project,
         input.repository,
         ownPullRequestRepositories,
-        "rerun",
+        write,
       );
       if (checkout === undefined) {
         return yield* new PullRequestForgeError({
@@ -1581,7 +1588,7 @@ const make = Effect.gen(function* () {
             detail: "Pass title, body, ready, state, addLabels, removeLabels, or requestReviewers.",
           });
         }
-        const { target, ref } = yield* locate(input);
+        const { target, ref } = yield* locate(input, { searchCheckouts: "update" });
         if (input.title !== undefined || input.body !== undefined) {
           yield* pullRequests
             .update({

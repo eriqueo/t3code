@@ -1289,6 +1289,95 @@ describe("source control tools", () => {
         }),
     );
 
+    it.effect("edits the PR named by repository and number, then reads it back", () =>
+      Effect.gen(function* () {
+        const updates: Array<
+          Parameters<PullRequestService.PullRequestService["Service"]["update"]>[0]
+        > = [];
+        const harness = yield* makeHarness({
+          project: several(["datax", "dx-mcp"]),
+          checkouts,
+          pullRequests: {
+            update: (input) => Effect.sync(() => void updates.push(input)),
+            activity: () => Effect.succeed(activity),
+          },
+          git: {
+            pullRequestDetail: () =>
+              Effect.sync(() => ({ ...detail, body: updates.at(-1)?.body ?? detail.body })),
+          },
+        });
+        const target = { repository: "ContractorCTO/DataX", number: 7 };
+        expect(
+          yield* harness.call("pull_request_update", { ...target, body: "Edited." }),
+        ).toMatchObject({
+          host: "github.com",
+          repository: "contractorcto/datax",
+          number: 7,
+          url: "https://github.com/contractorcto/datax/pull/7",
+        });
+        expect(updates).toEqual([
+          {
+            projectId: PROJECT_ID,
+            host: "github.com",
+            repository: "contractorcto/datax",
+            number: 7,
+            body: "Edited.",
+          },
+        ]);
+        expect(
+          yield* harness.call("pull_request_read", { ...target, include: ["body"] }),
+        ).toMatchObject({ body: "Edited." });
+      }),
+    );
+
+    it.effect.each([
+      { case: "no checkout", input: { repository: "ContractorCTO/other", number: 7 } },
+      { case: "only a repository", input: { repository: "ContractorCTO/datax" } },
+      { case: "only a number", input: { number: 7 } },
+      {
+        case: "two hosts",
+        input: { repository: "ContractorCTO/datax", number: 7 },
+        folders: ["datax", "mirror"],
+      },
+      {
+        case: "an unidentified checkout",
+        input: { repository: "ContractorCTO/datax", number: 7 },
+        folders: ["datax", "missing"],
+      },
+    ])("edits nothing when the call has $case", ({ input, folders }) =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          project: several(folders ?? ["datax", "dx-mcp"]),
+          thread: {
+            ...makeThread([]),
+            branch: "topic",
+            branchPullRequest: {
+              ...makeLink(3, { repository: "contractorcto/datax" }),
+              projectId: PROJECT_ID,
+            },
+          },
+          checkouts: {
+            ...checkouts,
+            "/workspace/project/mirror": {
+              canonicalKey: "gitlab.com/contractorcto/datax",
+              displayName: "ContractorCTO/datax",
+              locator: {
+                source: "git-remote",
+                remoteName: "origin",
+                remoteUrl: "git@gitlab.com:ContractorCTO/datax.git",
+              },
+              provider: SourceControlProviderKind.make("gitlab"),
+            },
+          },
+          pullRequests: { update: () => Effect.die("must not write") },
+        });
+        const error = yield* harness
+          .call("pull_request_update", { ...input, body: "Edited." })
+          .pipe(Effect.flip);
+        expect(error).toMatchObject({ _tag: expect.stringMatching(/^PullRequest/) });
+      }),
+    );
+
     it.effect.each([{ repository: "ContractorCTO/datax" }, { repository: "eriqueo/datax" }])(
       "reads a PR in $repository by number from that checkout",
       ({ repository }) =>
