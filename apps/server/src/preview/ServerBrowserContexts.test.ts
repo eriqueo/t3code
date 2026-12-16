@@ -53,6 +53,43 @@ const makeBrowser = () => {
   };
 };
 
+/** A persistent context whose pages open and close like Playwright's. */
+const makeProfileContext = () => {
+  const events = new NodeEvents.EventEmitter();
+  const open = new Set<{
+    once: (event: string, listener: () => void) => void;
+    close: () => void;
+  }>();
+  let closed = false;
+  const context = {
+    on: vi.fn((event: string, listener: Parameters<NodeEvents.EventEmitter["on"]>[1]) =>
+      events.on(event, listener),
+    ),
+    pages: vi.fn(() => [...open]),
+    isClosed: () => closed,
+    openPage: () => {
+      const pageEvents = new NodeEvents.EventEmitter();
+      const page = {
+        once: (event: string, listener: () => void) => pageEvents.once(event, listener),
+        close: () => {
+          open.delete(page);
+          pageEvents.emit("close");
+        },
+      };
+      open.add(page);
+      events.emit("page", page);
+      return page;
+    },
+    close: vi.fn(async () => {
+      if (!closed) {
+        closed = true;
+        events.emit("close");
+      }
+    }),
+  };
+  return context;
+};
+
 const options = () => ({
   profilesDir: "/test/profiles",
   executable: vi.fn(async () => "/test/chromium"),
@@ -263,5 +300,91 @@ describe("ServerBrowserContexts", () => {
       expect.objectContaining({ chromiumSandbox: true }),
     );
     await pool.close();
+  });
+
+  it("closes a named profile's browser once it has held no page for the idle period", async () => {
+    vi.useFakeTimers();
+    try {
+      const first = makeProfileContext();
+      const second = makeProfileContext();
+      launches.persistent
+        .mockResolvedValueOnce(first as unknown as BrowserContext)
+        .mockResolvedValueOnce(second as unknown as BrowserContext);
+      const onContextClose = vi.fn();
+      const pool = new ServerBrowserContexts({ ...options(), idleBrowserMs: 10, onContextClose });
+      expect(await pool.contextFor("default")).toBe(first);
+      const tab = first.openPage();
+      await vi.advanceTimersByTimeAsync(50);
+      expect(first.close).not.toHaveBeenCalled();
+      tab.close();
+      await vi.advanceTimersByTimeAsync(9);
+      const popup = first.openPage();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(first.close).not.toHaveBeenCalled();
+      popup.close();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(first.close).toHaveBeenCalledOnce();
+      expect(onContextClose).toHaveBeenCalledExactlyOnceWith(first);
+      expect(await pool.contextFor("default")).toBe(second);
+      expect(launches.persistent).toHaveBeenCalledTimes(2);
+      await pool.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retires a named profile that never opened a page, and keeps it while the pool has no idle period", async () => {
+    vi.useFakeTimers();
+    try {
+      const unused = makeProfileContext();
+      launches.persistent.mockResolvedValueOnce(unused as unknown as BrowserContext);
+      const pool = new ServerBrowserContexts({ ...options(), idleBrowserMs: 10 });
+      await pool.contextFor("default");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(unused.close).toHaveBeenCalledOnce();
+      await pool.close();
+
+      const kept = makeProfileContext();
+      launches.persistent.mockResolvedValueOnce(kept as unknown as BrowserContext);
+      const unbounded = new ServerBrowserContexts(options());
+      await unbounded.contextFor("default");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(kept.close).not.toHaveBeenCalled();
+      await unbounded.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("waits for a retiring profile to release its lock before relaunching or clearing it", async () => {
+    vi.useFakeTimers();
+    try {
+      const retiring = makeProfileContext();
+      const closed = Promise.withResolvers<void>();
+      retiring.close.mockImplementationOnce(() => closed.promise);
+      const next = makeProfileContext();
+      launches.persistent
+        .mockResolvedValueOnce(retiring as unknown as BrowserContext)
+        .mockResolvedValueOnce(next as unknown as BrowserContext);
+      const pool = new ServerBrowserContexts({ ...options(), idleBrowserMs: 10 });
+      await pool.contextFor("default");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(retiring.close).toHaveBeenCalledOnce();
+      const reopened = pool.contextFor("default");
+      const cleared = pool.clearProfile("default");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(launches.persistent).toHaveBeenCalledTimes(1);
+      expect(launches.rm).not.toHaveBeenCalled();
+      closed.resolve();
+      expect(await reopened).toBe(next);
+      await cleared;
+      expect(launches.rm).toHaveBeenCalledExactlyOnceWith("/test/profiles/default", {
+        recursive: true,
+        force: true,
+      });
+      await pool.close();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
