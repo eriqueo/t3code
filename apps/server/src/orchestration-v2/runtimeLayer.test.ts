@@ -1,3 +1,4 @@
+import { sha256 } from "@t3tools/shared/trackerHubProtocol";
 import { FetchHttpClient } from "effect/http";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -4153,6 +4154,104 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const shell = yield* orchestrator.getThreadShell(threadId);
       assert.isDefined(shell?.pullRequests?.[0]?.watch);
       assert.isNull(shell?.settledOverride ?? null);
+    }),
+  );
+
+  it.effect("only cancels an unchanged unheld queued Tracker watch", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projectId = ProjectId.make("project:runtime-layer:watch-guard-settle");
+      const threadId = ThreadId.make("thread:runtime-layer:watch-guard-settle");
+
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-watch-guard-thread"),
+        threadId,
+        projectId,
+        title: "Tracker closed settle",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: "/tmp/runtime-layer-watch-guard-settle",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-watch-guard-msg-1"),
+        threadId,
+        messageId: MessageId.make("runtime-layer-watch-guard-msg-1"),
+        text: "Close the project and settle.",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+
+      const text = "Tracker watch fired";
+      const promptSha256 = yield* Effect.promise(() => sha256(text));
+      for (const test of ["edited", "unchanged", "held"]) {
+        const messageId = MessageId.make("watch-" + test);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "server",
+          commandId: CommandId.make("queue-" + test),
+          threadId,
+          messageId,
+          text,
+          attachments: [],
+          systemWake: true,
+          dispatchMode: { type: "queue_after_active" },
+        });
+        const run = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (r) => r.userMessageId === messageId,
+        );
+        assert.isDefined(run);
+        if (test === "edited") {
+          yield* orchestrator.dispatch({
+            type: "queued-run.edit",
+            commandId: CommandId.make("edit-watch"),
+            threadId,
+            runId: run.id,
+            text: "corrected",
+          });
+        } else if (test === "held") {
+          yield* eventSink.write({
+            commandId: CommandId.make("hold-watch"),
+            events: [
+              {
+                id: EventId.make("hold-watch-event"),
+                type: "run.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: yield* DateTime.now,
+                payload: { ...run, queueHeld: true },
+              },
+            ],
+          });
+        }
+        const commandId = CommandId.make("cancel-watch-" + test);
+        const result = yield* orchestrator
+          .dispatch({
+            type: "queued-run.cancel-watch",
+            threadId,
+            commandId,
+            runId: run.id,
+            messageId,
+            promptSha256,
+          })
+          .pipe(Effect.result);
+        const row = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (r) => r.id === run.id,
+        );
+        assert.equal(row?.status, test === "unchanged" ? "cancelled" : "queued", test);
+        assert.equal(result._tag, test === "unchanged" ? "Success" : "Failure");
+        assert.equal(row?.cancelledByCommandId, test === "unchanged" ? commandId : undefined);
+      }
     }),
   );
 

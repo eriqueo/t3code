@@ -1,3 +1,4 @@
+import { sha256 } from "@t3tools/shared/trackerHubProtocol";
 import * as ReleaseAdmission from "../releaseAdmission.ts";
 import { CONTEXT_RENEWAL_PROMPT } from "@t3tools/contracts";
 import { renewalDue } from "./contextRenewal.ts";
@@ -798,6 +799,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "queued-run.start":
     case "queue.resume":
     case "queued-run.reorder":
+    case "queued-run.cancel-watch":
     case "queued-run.cancel":
     case "queued-run.edit":
     case "runtime-request.respond":
@@ -14319,7 +14321,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   const dispatchQueuedRunCancel = Effect.fn("Orchestrator.dispatchQueuedRunCancel")(function* (
-    command: Extract<OrchestrationV2Command, { readonly type: "queued-run.cancel" }>,
+    command: Extract<
+      OrchestrationV2Command,
+      { readonly type: "queued-run.cancel" | "queued-run.cancel-watch" }
+    >,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     // Settling disposes a cancelled wake's whole cohort, so a sibling's late result cannot unsettle it.
     disposes: "wake" | "cohort" = "wake",
@@ -14346,6 +14351,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const queuedMessage = projection.messages.find(
       (candidate) => candidate.id === queuedRun.userMessageId,
     );
+    // Run under the same thread lock as start, edit, and ordinary cancellation.
+    // A stale relay snapshot must never discard a changed or held user message.
+    if (
+      command.type === "queued-run.cancel-watch" &&
+      (queuedRun.startedAt !== null ||
+        queuedRun.queueHeld ||
+        queuedRun.workStartedAt !== undefined ||
+        queuedRun.steerWhenReadyRunId !== undefined ||
+        queuedRun.restartContinuationOfRunId !== undefined ||
+        queuedRun.manualContinuationOfRunId !== undefined ||
+        queuedRun.usageLimitContinuationOfRunId !== undefined ||
+        queuedMessage === undefined ||
+        queuedMessage.id !== command.messageId ||
+        queuedMessage.runId !== command.runId ||
+        queuedMessage.role !== "user" ||
+        queuedMessage.creationSource !== "server" ||
+        queuedMessage.systemWake !== true ||
+        queuedMessage.attachments.length !== 0 ||
+        queuedMessage.delegatedCompletion !== undefined ||
+        DateTime.toEpochMillis(queuedMessage.createdAt) !==
+          DateTime.toEpochMillis(queuedMessage.updatedAt) ||
+        (yield* Effect.promise(() => sha256(queuedMessage.text))) !== command.promptSha256)
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Watch is no longer an unchanged, unheld queued system wake.",
+      });
+    }
     const now = yield* DateTime.now;
     if (queuedMessage?.delegatedCompletion !== undefined) {
       yield* disposeDelegatedCompletionCohort({
@@ -18917,6 +18951,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "queued-run.reorder":
         yield* dispatchQueuedRunReorder(command, events);
         break;
+      case "queued-run.cancel-watch":
       case "queued-run.cancel":
         yield* dispatchQueuedRunCancel(command, events);
         break;

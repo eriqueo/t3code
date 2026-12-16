@@ -4490,6 +4490,16 @@ export const OrchestrationV2Command = Schema.Union([
     runId: RunId,
     beforeRunId: Schema.NullOr(RunId),
   }),
+  // A separate discriminant makes older servers reject the operation rather
+  // than silently decoding a conditional request as an ordinary cancellation.
+  Schema.Struct({
+    type: Schema.Literal("queued-run.cancel-watch"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
+    messageId: MessageId,
+    promptSha256: Schema.String,
+  }),
   Schema.Struct({
     type: Schema.Literal("queued-run.cancel"),
     commandId: CommandId,
