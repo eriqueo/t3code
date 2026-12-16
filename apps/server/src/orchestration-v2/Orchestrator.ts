@@ -19202,6 +19202,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
             cause._tag === "OrchestratorSteerBlockedByQuestionError" ||
+            // A queue hold can win the race after Tracker reserves a transfer.
+            // Nothing committed. Revalidate the same reservation on retry.
+            (command.type === "queued-run.cancel-watch" &&
+              cause._tag === "OrchestratorDispatchError") ||
             // This decision refused a strict wake before any effects committed.
             // The same logical delivery may retry after a fresh owner/run check.
             (command.type === "message.dispatch" &&

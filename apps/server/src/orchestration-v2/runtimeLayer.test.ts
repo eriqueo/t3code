@@ -4235,22 +4235,41 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           });
         }
         const commandId = CommandId.make("cancel-watch-" + test);
-        const result = yield* orchestrator
-          .dispatch({
+        const cancel = () =>
+          orchestrator.dispatch({
             type: "queued-run.cancel-watch",
             threadId,
             commandId,
             runId: run.id,
             messageId,
             promptSha256,
-          })
-          .pipe(Effect.result);
+          });
+        const result = yield* cancel().pipe(Effect.result);
         const row = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
           (r) => r.id === run.id,
         );
         assert.equal(row?.status, test === "unchanged" ? "cancelled" : "queued", test);
         assert.equal(result._tag, test === "unchanged" ? "Success" : "Failure");
         assert.equal(row?.cancelledByCommandId, test === "unchanged" ? commandId : undefined);
+        if (test === "held") {
+          yield* eventSink.write({
+            commandId: CommandId.make("release-watch"),
+            events: [
+              {
+                id: EventId.make("release-watch-event"),
+                type: "run.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: yield* DateTime.now,
+                payload: { ...run, queueHeld: false },
+              },
+            ],
+          });
+          yield* cancel();
+          yield* cancel();
+          const after = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(after.runs.find((r) => r.id === run.id)?.cancelledByCommandId, commandId);
+        }
       }
     }),
   );
