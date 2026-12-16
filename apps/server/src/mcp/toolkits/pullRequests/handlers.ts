@@ -287,6 +287,36 @@ function projectForPullRequest(
   return projects.find(matches);
 }
 
+/** The entry of a remote's repositories that `repository`, written owner/repo, names there. */
+function repositoryNamed(
+  projectId: OrchestrationProjectShell["id"],
+  identity: RepositoryIdentity | null | undefined,
+  repository: string,
+  repositoriesOf: (identity: RepositoryIdentity) => ReturnType<typeof ownPullRequestRepositories>,
+) {
+  if (!identity) return undefined;
+  const wanted = pullRequestSyncKey({ projectId, repository, number: 1 }, identity);
+  return repositoriesOf(identity).find(
+    ({ key }) => key.host === wanted?.host && key.repository === wanted.repository,
+  );
+}
+
+/** The project as one of its checkouts sees it. A remote on the project's own host runs its forge. */
+function projectAt(
+  project: OrchestrationProjectShell,
+  identity: RepositoryIdentity,
+): OrchestrationProjectShell {
+  const own = project.repositoryIdentity;
+  const inherits =
+    identity.provider === "unknown" &&
+    own?.provider !== undefined &&
+    own.canonicalKey.split("/")[0] === identity.canonicalKey.split("/")[0];
+  return {
+    ...project,
+    repositoryIdentity: inherits ? { ...identity, provider: own.provider } : identity,
+  };
+}
+
 /** Where a checkout's pull requests open: its primary repository, never the fork in `origin`. */
 const baseRepository = ({ origin: _origin, ...identity }: RepositoryIdentity) =>
   ownPullRequestRepositories(identity);
@@ -543,7 +573,7 @@ const make = Effect.gen(function* () {
     project: OrchestrationProjectShell,
     repository: string,
     repositoriesOf: (identity: RepositoryIdentity) => ReturnType<typeof ownPullRequestRepositories>,
-    operation: "read" | "create" | "rerun" | "update" = "read",
+    operation: "read" | "create" | "rerun" | "write" = "read",
   ) {
     const own = thread.worktreePath ?? project.workspaceRoot;
     const paths = new Set([
@@ -567,13 +597,7 @@ const make = Effect.gen(function* () {
                   detail: `Could not identify the remote for ${cwd}. Check its Git configuration or open the intended checkout as a single-repo project. ${operation === "create" ? "Nothing was pushed." : operation === "rerun" ? "No checks were rerun." : "Nothing was changed."}`,
                 });
               }
-              const wanted = pullRequestSyncKey(
-                { projectId: project.id, repository, number: 1 },
-                identity,
-              );
-              const found = repositoriesOf(identity).find(
-                ({ key }) => key.host === wanted?.host && key.repository === wanted.repository,
-              );
+              const found = repositoryNamed(project.id, identity, repository, repositoriesOf);
               return found === undefined ? [] : [{ cwd, ...found.key, identity }];
             }),
           ),
@@ -822,51 +846,67 @@ const make = Effect.gen(function* () {
   /** The thread's checkout, its project, and the PR the input names (default: the branch's). */
   const locate = Effect.fn("PullRequestsToolkit.locate")(function* (
     input: ThreadPullRequestInput,
-    options: { readonly searchCheckouts?: "read" | "rerun" | "update" } = {},
+    intent: "read" | "write" | "rerun",
   ) {
     const thread = yield* requireThread(PullRequestForgeError, undefined);
     const project = yield* projectOf(thread, PullRequestForgeError);
     if (project === undefined) {
       return yield* new PullRequestProjectNotFoundError({ repository: input.repository ?? "" });
     }
-    // These writes name their PR by a checkout's current remotes, never by a guessed host. An
-    // edit needs that only when the project has no remote of its own to say which host.
-    const write =
-      options.searchCheckouts === "rerun" ||
-      (options.searchCheckouts === "update" && project.repositoryIdentity == null)
-        ? options.searchCheckouts
-        : undefined;
-    if (write !== undefined && input.repository !== undefined) {
+    // A write that names a repository goes where pull_request_read shows that PR, or nowhere.
+    // The project's own remote settles that, except for a rerun, which wants a checkout. Anything
+    // else is found among the checkouts' current remotes, never on a guessed host.
+    if (intent !== "read" && input.repository !== undefined) {
       if (input.number === undefined) {
         return yield* new PullRequestForgeError({
           local: "repository-unmatched",
-          detail: `Pass the PR number when specifying a repository to ${write === "rerun" ? "rerun checks" : "edit a PR"}.`,
+          detail: `Pass the PR number when specifying a repository to ${intent === "rerun" ? "rerun checks" : "change a PR"}.`,
         });
       }
-      // The read path can prefer the root checkout or fall back to the project's host.
-      const [checkout, ...others] = yield* checkoutsOf(
-        thread,
-        project,
+      const own = repositoryNamed(
+        project.id,
+        project.repositoryIdentity,
         input.repository,
         ownPullRequestRepositories,
-        write,
       );
-      if (checkout === undefined) {
-        return yield* new PullRequestForgeError({
-          local: "repository-unmatched",
-          detail: `No checkout of ${input.repository} with a recognised remote was found. Check the repository name or retry from a thread in that checkout.`,
-        });
+      if (intent === "rerun" || own === undefined) {
+        const [checkout, ...others] = yield* checkoutsOf(
+          thread,
+          project,
+          input.repository,
+          ownPullRequestRepositories,
+          intent,
+        );
+        if (checkout !== undefined) {
+          const { host, repository, cwd, identity } = checkout;
+          if (others.some((other) => other.host !== host || other.repository !== repository)) {
+            return yield* new PullRequestForgeError({
+              local: "several-repositories",
+              detail: `Several forge repositories match ${input.repository}. Retry from a project with one matching repository.`,
+            });
+          }
+          const named = { host, repository, number: input.number };
+          const target = yield* resolveTarget(named, projectAt(project, identity)).pipe(
+            Effect.catchTags({
+              PullRequestUrlUnavailableError: (cause) =>
+                new PullRequestForgeError({
+                  local: "unknown-host",
+                  detail: `T3 could not identify the forge for ${input.repository}. Check its remote and the source control connection.`,
+                  cause,
+                }),
+            }),
+          );
+          return { thread, project, target, ref: { projectId: project.id, ...named }, cwd };
+        }
+        // A read shows a repository no checkout holds on the project's own host, so an edit,
+        // reply, review or merge goes there too.
+        if (intent === "rerun" || project.repositoryIdentity == null) {
+          return yield* new PullRequestForgeError({
+            local: "repository-unmatched",
+            detail: `No checkout of ${input.repository} with a recognised remote was found. Check the repository name or retry from a thread in that checkout.`,
+          });
+        }
       }
-      const { host, repository, cwd, identity } = checkout;
-      if (others.some((other) => other.host !== host || other.repository !== repository)) {
-        return yield* new PullRequestForgeError({
-          local: "several-repositories",
-          detail: `Several forge repositories match ${input.repository}. Retry from a project with one matching repository.`,
-        });
-      }
-      const named = { host, repository, number: input.number };
-      const target = yield* resolveTarget(named, { ...project, repositoryIdentity: identity });
-      return { thread, project, target, ref: { projectId: project.id, ...named }, cwd };
     }
     // Status sync sets branchPullRequest later, so a PR this thread just opened counts too,
     // unless it is another branch's.
@@ -892,7 +932,7 @@ const make = Effect.gen(function* () {
     if (named === null) return yield* new PullRequestBranchHasNoneError();
     const explicitRead = input.repository !== undefined && input.number !== undefined;
     const checkouts =
-      options.searchCheckouts === "read" &&
+      intent === "read" &&
       (explicitRead || project.repositoryIdentity == null) &&
       named.repository !== undefined
         ? yield* checkoutsOf(thread, project, named.repository, ownPullRequestRepositories)
@@ -908,30 +948,53 @@ const make = Effect.gen(function* () {
     }
     const resolved = resolveTarget(
       checkout === undefined ? named : { ...named, host: checkout.host },
-      checkout === undefined ? project : { ...project, repositoryIdentity: checkout.identity },
+      checkout === undefined ? project : projectAt(project, checkout.identity),
     );
-    const target = yield* options.searchCheckouts === "read"
-      ? resolved.pipe(
-          Effect.catchTags({
-            PullRequestTargetIncompleteError: () =>
-              new PullRequestForgeError({
-                local: "repository-unmatched",
-                detail: "Pass repository and number for a PR in one of this thread's checkouts.",
-              }),
-            PullRequestHostRequiredError: () =>
-              new PullRequestForgeError({
-                local: "repository-unmatched",
-                detail: `No checkout of ${named.repository} with a recognised remote was found. Check the repository name or read from a thread in that checkout.`,
-              }),
-            PullRequestUrlUnavailableError: () =>
-              new PullRequestForgeError({
-                local: "unknown-host",
-                detail:
-                  "T3 could not identify the forge for this repository. Check its remote and the source control connection, then retry with repository and number.",
-              }),
+    const target = yield* resolved.pipe(
+      Effect.catchTags({
+        PullRequestTargetIncompleteError: () =>
+          new PullRequestForgeError({
+            local: "repository-unmatched",
+            detail: "Pass repository and number for a PR in one of this thread's checkouts.",
           }),
+        // Only a read has searched the checkouts by here.
+        PullRequestHostRequiredError: () =>
+          new PullRequestForgeError({
+            local: "repository-unmatched",
+            detail:
+              intent === "read"
+                ? `No checkout of ${named.repository} with a recognised remote was found. Check the repository name or read from a thread in that checkout.`
+                : "Pass repository and number to choose the PR in one of this thread's checkouts.",
+          }),
+        PullRequestUrlUnavailableError: () =>
+          new PullRequestForgeError({
+            local: "unknown-host",
+            detail:
+              "T3 could not identify the forge for this repository. Check its remote and the source control connection, then retry with repository and number.",
+          }),
+      }),
+    );
+    // The thread recorded its branch PR's forge. If a checkout there holds that repository, the
+    // project's host is the wrong place to write.
+    const recordedUrl = thread.branchPullRequest?.url;
+    const link =
+      recordedUrl === undefined
+        ? opened
+        : sourceControlDefinitions.parseChangeRequestUrl(recordedUrl)?.link;
+    if (intent !== "read" && input.number === undefined && link !== undefined) {
+      const recorded = normalizeThreadPullRequestKey(link);
+      if (
+        recorded.host !== target.host &&
+        (yield* checkoutsOf(thread, project, recorded.repository, ownPullRequestRepositories)).some(
+          (other) => other.host === recorded.host,
         )
-      : resolved;
+      ) {
+        return yield* new PullRequestForgeError({
+          local: "repository-unmatched",
+          detail: `This branch's PR is in ${recorded.repository} on ${recorded.host}, not the project's forge. Pass repository and number.`,
+        });
+      }
+    }
     const ref: PullRequestRef = {
       projectId: project.id,
       host: target.host,
@@ -1379,7 +1442,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const cursor =
           input.cursor === undefined ? undefined : yield* readCursors.decode(input.cursor);
-        const { target, ref, cwd } = yield* locate(input, { searchCheckouts: "read" });
+        const { target, ref, cwd } = yield* locate(input, "read");
         // A cursor continues the one section it came from, with that read's options.
         const sections: ReadonlyArray<PullRequestReadSection> =
           cursor === undefined
@@ -1588,7 +1651,7 @@ const make = Effect.gen(function* () {
             detail: "Pass title, body, ready, state, addLabels, removeLabels, or requestReviewers.",
           });
         }
-        const { target, ref } = yield* locate(input, { searchCheckouts: "update" });
+        const { target, ref } = yield* locate(input, "write");
         if (input.title !== undefined || input.body !== undefined) {
           yield* pullRequests
             .update({
@@ -1644,7 +1707,7 @@ const make = Effect.gen(function* () {
             detail: "resolved needs reviewThreadId.",
           });
         }
-        const { target, ref } = yield* locate(input);
+        const { target, ref } = yield* locate(input, "write");
         const reviewThreadId = input.reviewThreadId;
         if (input.body !== undefined) {
           yield* (
@@ -1684,7 +1747,7 @@ const make = Effect.gen(function* () {
               "Approving needs expectedHeadSha: the headSha pull_request_read reported for the commits you reviewed.",
           });
         }
-        const { target, ref } = yield* locate(input);
+        const { target, ref } = yield* locate(input, "write");
         const comments = yield* reviewComments(ref, input.comments ?? []);
         yield* pullRequests
           .submitReview({
@@ -1702,7 +1765,7 @@ const make = Effect.gen(function* () {
     ),
     pull_request_merge: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
-        const { target, ref } = yield* locate(input);
+        const { target, ref } = yield* locate(input, "write");
         const stack = input.stack === true ? yield* stackMergeScope(ref, input) : {};
         yield* pullRequests
           .runAction({
@@ -1729,7 +1792,7 @@ const make = Effect.gen(function* () {
     ),
     ci_logs: McpToolAccess.reads((input) =>
       Effect.gen(function* () {
-        const { target, ref } = yield* locate(input, { searchCheckouts: "read" });
+        const { target, ref } = yield* locate(input, "read");
         const checks = yield* pullRequests
           .checkLogs({
             ...ref,
@@ -1742,7 +1805,7 @@ const make = Effect.gen(function* () {
     ),
     ci_rerun: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
-        const { thread, target, ref } = yield* locate(input, { searchCheckouts: "rerun" });
+        const { thread, target, ref } = yield* locate(input, "rerun");
         const checks = yield* pullRequests
           .rerunChecks({ ...ref, ...(input.check === undefined ? {} : { check: input.check }) })
           .pipe(Effect.mapError(forgeFailure));

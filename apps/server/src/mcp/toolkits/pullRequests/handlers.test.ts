@@ -273,6 +273,53 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   return { commands, guideRequests, call };
 });
 
+/** A fake forge that records the pull request each write reaches. */
+function recordingForge() {
+  const writes: Array<PullRequestRef & { readonly write: string }> = [];
+  const record =
+    (write: string) =>
+    ({ projectId, host, repository, number }: PullRequestRef) =>
+      Effect.sync(() => void writes.push({ write, projectId, host, repository, number }));
+  const pullRequests: HarnessOptions["pullRequests"] = {
+    update: record("update"),
+    comment: record("respond"),
+    submitReview: record("review"),
+    runAction: record("merge"),
+    summary: () => Effect.succeed({ state: "merged" } as never),
+  };
+  return { writes, pullRequests };
+}
+
+type Harness = Effect.Success<ReturnType<typeof makeHarness>>;
+type WriteTarget = { readonly repository?: string; readonly number?: number };
+
+const WRITES = [
+  {
+    write: "update",
+    call: (harness: Harness, target: WriteTarget) =>
+      harness.call("pull_request_update", { ...target, body: "Edited." }),
+  },
+  {
+    write: "respond",
+    call: (harness: Harness, target: WriteTarget) =>
+      harness.call("pull_request_respond", { ...target, body: "Done." }),
+  },
+  {
+    write: "review",
+    call: (harness: Harness, target: WriteTarget) =>
+      harness.call("pull_request_review", { ...target, verdict: "comment", body: "Read." }),
+  },
+  {
+    write: "merge",
+    call: (harness: Harness, target: WriteTarget) =>
+      harness.call("pull_request_merge", { ...target, expectedHeadSha: "c0ffee1" }),
+  },
+];
+
+/** Each write reached the forge once, on the pull request named. */
+const writtenTo = (host: string, repository: string, number: number) =>
+  WRITES.map(({ write }) => ({ write, projectId: PROJECT_ID, host, repository, number }));
+
 describe("pull request toolkit handlers", () => {
   it.effect("refuses a credential without the pull-requests capability", () =>
     Effect.gen(function* () {
@@ -1330,6 +1377,21 @@ describe("source control tools", () => {
       }),
     );
 
+    it.effect("writes the PR named by repository and number, each once", () =>
+      Effect.gen(function* () {
+        const forge = recordingForge();
+        const harness = yield* makeHarness({
+          project: several(["datax", "dx-mcp"]),
+          checkouts,
+          pullRequests: forge.pullRequests,
+        });
+        for (const { call } of WRITES) {
+          yield* call(harness, { repository: "ContractorCTO/DataX", number: 7 });
+        }
+        expect(forge.writes).toEqual(writtenTo("github.com", "contractorcto/datax", 7));
+      }),
+    );
+
     it.effect.each([
       { case: "no checkout", input: { repository: "ContractorCTO/other", number: 7 } },
       { case: "only a repository", input: { repository: "ContractorCTO/datax" } },
@@ -1344,8 +1406,9 @@ describe("source control tools", () => {
         input: { repository: "ContractorCTO/datax", number: 7 },
         folders: ["datax", "missing"],
       },
-    ])("edits nothing when the call has $case", ({ input, folders }) =>
+    ])("writes nothing when the call has $case", ({ input, folders }) =>
       Effect.gen(function* () {
+        const forge = recordingForge();
         const harness = yield* makeHarness({
           project: several(folders ?? ["datax", "dx-mcp"]),
           thread: {
@@ -1369,12 +1432,13 @@ describe("source control tools", () => {
               provider: SourceControlProviderKind.make("gitlab"),
             },
           },
-          pullRequests: { update: () => Effect.die("must not write") },
+          pullRequests: forge.pullRequests,
         });
-        const error = yield* harness
-          .call("pull_request_update", { ...input, body: "Edited." })
-          .pipe(Effect.flip);
-        expect(error).toMatchObject({ _tag: expect.stringMatching(/^PullRequest/) });
+        for (const { call } of WRITES) {
+          const error = yield* call(harness, input).pipe(Effect.flip);
+          expect(error).toMatchObject({ _tag: "PullRequestForgeError" });
+        }
+        expect(forge.writes).toEqual([]);
       }),
     );
 
@@ -1460,6 +1524,202 @@ describe("source control tools", () => {
         ]);
       }),
   );
+
+  describe("a project with its own remote and a nested repository on another forge", () => {
+    const root = makeProject();
+    const checkout = (
+      host: string,
+      repository: string,
+      provider: string,
+    ): OrchestrationProjectShell["repositoryIdentity"] => ({
+      canonicalKey: `${host}/${repository}`,
+      displayName: repository,
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: `git@${host}:${repository}.git`,
+      },
+      provider: SourceControlProviderKind.make(provider),
+    });
+    const branchThread = {
+      ...makeThread([]),
+      branch: "topic",
+      branchPullRequest: { ...makeLink(3), projectId: PROJECT_ID },
+    };
+    const nested = (folders: ReadonlyArray<string>) => ({
+      project: {
+        ...root,
+        trackedFolders: folders.map((name) => ({
+          name,
+          path: `${root.workspaceRoot}/${name}`,
+          discovered: true,
+        })),
+      },
+      thread: branchThread,
+      checkouts: {
+        [root.workspaceRoot]: root.repositoryIdentity,
+        [`${root.workspaceRoot}/api`]: checkout("gitlab.com", "group/api", "gitlab"),
+        [`${root.workspaceRoot}/copy`]: checkout("github.com", "group/api", "github"),
+        [`${root.workspaceRoot}/mirror`]: checkout("gitlab.com", "t3tools/t3code", "gitlab"),
+        [`${root.workspaceRoot}/internal`]: checkout("code.acme.com", "group/internal", "unknown"),
+      },
+    });
+
+    it.effect("writes to the forge pull_request_read shows", () =>
+      Effect.gen(function* () {
+        const forge = recordingForge();
+        const harness = yield* makeHarness({
+          ...nested(["api"]),
+          pullRequests: { ...forge.pullRequests, activity: () => Effect.succeed(activity) },
+          git: { pullRequestDetail: () => Effect.succeed(detail) },
+        });
+        const target = { repository: "group/api", number: 7 };
+        expect(yield* harness.call("pull_request_read", target)).toMatchObject({
+          host: "gitlab.com",
+        });
+        for (const { call } of WRITES) {
+          expect(yield* call(harness, target)).toMatchObject({
+            url: "https://gitlab.com/group/api/-/merge_requests/7",
+          });
+        }
+        expect(forge.writes).toEqual(writtenTo("gitlab.com", "group/api", 7));
+      }),
+    );
+
+    it.effect.each([
+      { case: "the project's repository by name", target: { repository: "T3Tools/T3Code" } },
+      { case: "a number alone", target: {} },
+      // As pull_request_read shows it: no checkout says otherwise.
+      { case: "a repository no checkout holds", target: { repository: "other/repo" } },
+    ])("still writes $case on the project's own forge", ({ target }) =>
+      Effect.gen(function* () {
+        const forge = recordingForge();
+        const harness = yield* makeHarness({
+          ...nested(["api", "mirror"]),
+          pullRequests: forge.pullRequests,
+        });
+        for (const { call } of WRITES) yield* call(harness, { ...target, number: 7 });
+        const repository = target.repository === "other/repo" ? "other/repo" : "t3tools/t3code";
+        expect(forge.writes).toEqual(writtenTo("github.com", repository, 7));
+      }),
+    );
+
+    it.effect("still writes the branch's PR, and its own repository past an unread folder", () =>
+      Effect.gen(function* () {
+        const forge = recordingForge();
+        const harness = yield* makeHarness({
+          ...nested(["api", "missing"]),
+          pullRequests: forge.pullRequests,
+        });
+        for (const { call } of WRITES) yield* call(harness, {});
+        for (const { call } of WRITES) {
+          yield* call(harness, { repository: "t3tools/t3code", number: 7 });
+        }
+        expect(forge.writes).toEqual([
+          ...writtenTo("github.com", "t3tools/t3code", 3),
+          ...writtenTo("github.com", "t3tools/t3code", 7),
+        ]);
+      }),
+    );
+
+    // A custom domain names no forge in a remote; the project's own has been identified.
+    it.effect("writes a nested repository on the project's own self-hosted forge", () =>
+      Effect.gen(function* () {
+        const forge = recordingForge();
+        const own = checkout("code.acme.com", "group/app", "gitlab");
+        const options = nested(["internal"]);
+        const harness = yield* makeHarness({
+          ...options,
+          project: { ...options.project, repositoryIdentity: own },
+          checkouts: { ...options.checkouts, [root.workspaceRoot]: own },
+          pullRequests: { ...forge.pullRequests, activity: () => Effect.succeed(activity) },
+          git: { pullRequestDetail: () => Effect.succeed(detail) },
+        });
+        const target = { repository: "group/internal", number: 7 };
+        const url = "https://code.acme.com/group/internal/-/merge_requests/7";
+        expect(yield* harness.call("pull_request_read", target)).toMatchObject({ url });
+        for (const { call } of WRITES) {
+          expect(yield* call(harness, target)).toMatchObject({ url });
+        }
+        expect(forge.writes).toEqual(writtenTo("code.acme.com", "group/internal", 7));
+      }),
+    );
+
+    it.effect("writes nothing by default when the branch's PR is on another forge", () =>
+      Effect.gen(function* () {
+        const forge = recordingForge();
+        const opened = makeLink(9, {
+          host: "gitlab.com",
+          repository: "group/api",
+          source: "created",
+          headBranch: "topic",
+        });
+        const harness = yield* makeHarness({
+          ...nested(["api"]),
+          thread: { ...makeThread([opened]), branch: "topic" },
+          pullRequests: forge.pullRequests,
+        });
+        for (const { call } of WRITES) {
+          const error = yield* call(harness, {}).pipe(Effect.flip);
+          expect(error.message).toContain("group/api");
+        }
+        expect(forge.writes).toEqual([]);
+        for (const { call } of WRITES) {
+          yield* call(harness, { repository: "group/api", number: 9 });
+        }
+        expect(forge.writes).toEqual(writtenTo("gitlab.com", "group/api", 9));
+      }),
+    );
+
+    // An SSH host name can differ from the web one; no checkout then says the forge differs.
+    it.effect("still writes the branch's PR when the remote spells the host another way", () =>
+      Effect.gen(function* () {
+        const forge = recordingForge();
+        const own = checkout("ssh.acme.com", "t3tools/t3code", "github");
+        const options = nested([]);
+        const harness = yield* makeHarness({
+          ...options,
+          project: { ...options.project, repositoryIdentity: own },
+          checkouts: { [root.workspaceRoot]: own },
+          pullRequests: forge.pullRequests,
+        });
+        for (const { call } of WRITES) yield* call(harness, {});
+        expect(forge.writes).toEqual(writtenTo("ssh.acme.com", "t3tools/t3code", 3));
+      }),
+    );
+
+    it.effect.each([
+      { case: "a repository without a number", target: { repository: "group/api" } },
+      {
+        case: "a repository on two hosts",
+        target: { repository: "group/api", number: 7 },
+        folders: ["api", "copy"],
+      },
+      {
+        case: "an unread folder that may hold it",
+        target: { repository: "group/api", number: 7 },
+        folders: ["api", "missing"],
+      },
+      {
+        case: "a nested forge with no known PR address",
+        target: { repository: "group/internal", number: 7 },
+        folders: ["internal"],
+      },
+    ])("writes nothing for $case", ({ target, folders }) =>
+      Effect.gen(function* () {
+        const forge = recordingForge();
+        const harness = yield* makeHarness({
+          ...nested(folders ?? ["api"]),
+          pullRequests: forge.pullRequests,
+        });
+        for (const { call } of WRITES) {
+          const error = yield* call(harness, target).pipe(Effect.flip);
+          expect(error).toMatchObject({ _tag: "PullRequestForgeError" });
+        }
+        expect(forge.writes).toEqual([]);
+      }),
+    );
+  });
 
   it.effect.each([true, false])(
     "resolves a cross-host mirror with a matching root: %s",
