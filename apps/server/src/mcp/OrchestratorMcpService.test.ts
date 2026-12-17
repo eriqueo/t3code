@@ -2444,6 +2444,10 @@ describe("OrchestratorMcpService provider resolution", () => {
     () =>
       Effect.gen(function* () {
         const appProjectId = ProjectId.make("project:owned-app");
+        const goneProjectId = ProjectId.make("project:gone");
+        const fileSystem = yield* FileSystem.FileSystem;
+        const appRoot = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-mcp-app-" });
+        const goneRoot = `${appRoot}/gone`;
         const commands: Array<unknown> = [];
         const task = {
           id: taskId,
@@ -2459,7 +2463,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           NodeServices.layer,
           NodeCrypto.layer,
           Layer.mock(ThreadManagementService.ThreadManagementService)({
-            hasReceipt: () => Effect.succeed(false),
+            hasReceipt: () => Effect.succeed(commands.length > 0),
             getThreadRecords: (threadId) =>
               Effect.succeed(
                 threadId === parentThreadId
@@ -2489,7 +2493,8 @@ describe("OrchestratorMcpService provider resolution", () => {
               Effect.succeedSome({
                 id,
                 title: id === appProjectId ? "app" : "domain",
-                workspaceRoot: id === appProjectId ? "/work/app" : "/work/domain",
+                workspaceRoot:
+                  id === appProjectId ? appRoot : id === goneProjectId ? goneRoot : "/work/domain",
               } as never),
           }),
           Layer.mock(SecretRequests.SecretRequests)({}),
@@ -2514,6 +2519,22 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.isTrue(Result.isFailure(shared), "a shared child in another project was admitted");
           assert.equal(commands.length, 0);
 
+          const missing = yield* service
+            .delegateTask(scope, {
+              task: "Fix the app.",
+              target: { projectId: goneProjectId },
+              isolation: "worktree",
+              mode: "async",
+              clientRequestId: "other-project-missing-root",
+            })
+            .pipe(Effect.result);
+          assert.equal(commands.length, 0, "a child was created for a project with no folder");
+          assert.isTrue(Result.isFailure(missing));
+          if (Result.isFailure(missing)) {
+            assert.equal(missing.failure.code, "invalid_request");
+            assert.include(missing.failure.message, goneRoot);
+          }
+
           const result = yield* service
             .delegateTask(scope, {
               task: "Fix the app.",
@@ -2530,8 +2551,18 @@ describe("OrchestratorMcpService provider resolution", () => {
           const command = commands[0] as { projectId?: string; workspaceStrategy?: unknown };
           assert.equal(command.projectId, appProjectId);
           assert.deepEqual(command.workspaceStrategy, { type: "worktree", baseRef: "HEAD" });
+
+          // The accepted task still replays after its project folder goes away.
+          yield* fileSystem.remove(appRoot, { recursive: true });
+          yield* service.delegateTask(scope, {
+            task: "Fix the app.",
+            target: { projectId: appProjectId },
+            isolation: "worktree",
+            mode: "async",
+            clientRequestId: "other-project-worktree",
+          });
         }).pipe(Effect.provide(layerService));
-      }),
+      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
   // docs/user/multi-repo-projects.md: each repository starts from the thread's base branch

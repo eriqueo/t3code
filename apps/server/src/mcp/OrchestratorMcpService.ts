@@ -88,6 +88,7 @@ import {
 } from "../sourceControl/threadPullRequests.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as FileSystem from "effect/FileSystem";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -1601,6 +1602,7 @@ const make = Effect.gen(function* () {
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const projects = yield* ProjectService.ProjectService;
+  const fileSystem = yield* FileSystem.FileSystem;
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -3342,6 +3344,19 @@ const make = Effect.gen(function* () {
           operation: "delegate-task",
         });
         const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
+        // Refused here, or the child appears started and then fails to resolve its repository.
+        if (otherProject !== undefined && !isRetryOfAcceptedDelegation) {
+          const isFolder = yield* fileSystem.stat(otherProject.workspaceRoot).pipe(
+            Effect.map((info) => info.type === "Directory"),
+            Effect.orElseSucceed(() => false),
+          );
+          if (!isFolder) {
+            return yield* failure(
+              "invalid_request",
+              `Project "${otherProject.title}" has no readable folder at ${otherProject.workspaceRoot}. Restore that folder, or pass a different target.projectId.`,
+            );
+          }
+        }
         const target = yield* resolveTargetRechecking({
           // Provider enablement and workspace models come from the project the child runs in.
           parent:
@@ -4504,6 +4519,7 @@ export const layer: Layer.Layer<
   | ProviderAdapterRegistry.ProviderAdapterRegistryV2
   | ScheduledTaskService.ScheduledTaskService
   | ProjectService.ProjectService
+  | FileSystem.FileSystem
   | SecretRequests.SecretRequests
   | ServerSettings.ServerSettingsService
   | RemoteDelegation.RemoteDelegation
