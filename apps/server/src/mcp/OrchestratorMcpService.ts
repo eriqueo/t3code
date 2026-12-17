@@ -3346,14 +3346,20 @@ const make = Effect.gen(function* () {
         const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
         // Refused here, or the child appears started and then fails to resolve its repository.
         if (otherProject !== undefined && !isRetryOfAcceptedDelegation) {
-          const isFolder = yield* fileSystem.stat(otherProject.workspaceRoot).pipe(
-            Effect.map((info) => info.type === "Directory"),
+          const readableFolder = yield* fileSystem.stat(otherProject.workspaceRoot).pipe(
+            Effect.flatMap((info) =>
+              info.type === "Directory"
+                ? fileSystem
+                    .access(otherProject.workspaceRoot, { readable: true })
+                    .pipe(Effect.as(true))
+                : Effect.succeed(false),
+            ),
             Effect.orElseSucceed(() => false),
           );
-          if (!isFolder) {
+          if (!readableFolder) {
             return yield* failure(
               "invalid_request",
-              `Project "${otherProject.title}" has no readable folder at ${otherProject.workspaceRoot}. Restore that folder, or pass a different target.projectId.`,
+              `Project "${otherProject.title}" needs a readable folder at ${otherProject.workspaceRoot}. Restore the folder or its permissions, or pass a different target.projectId.`,
             );
           }
         }

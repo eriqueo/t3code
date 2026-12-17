@@ -2448,7 +2448,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         const fileSystem = yield* FileSystem.FileSystem;
         const appRoot = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-mcp-app-" });
         const goneRoot = `${appRoot}/gone`;
-        const commands: Array<unknown> = [];
+        const childCreations = new Map<CommandId, OrchestrationV2ServerCommand>();
         const task = {
           id: taskId,
           threadId: parentThreadId,
@@ -2463,16 +2463,18 @@ describe("OrchestratorMcpService provider resolution", () => {
           NodeServices.layer,
           NodeCrypto.layer,
           Layer.mock(ThreadManagementService.ThreadManagementService)({
-            hasReceipt: () => Effect.succeed(commands.length > 0),
+            hasReceipt: (commandId) => Effect.sync(() => childCreations.has(commandId)),
             getThreadRecords: (threadId) =>
               Effect.succeed(
                 threadId === parentThreadId
-                  ? parentProjection(commands.length > 0 ? [task] : [])
+                  ? parentProjection(childCreations.size > 0 ? [task] : [])
                   : childProjection,
               ),
             dispatch: (command) =>
               Effect.sync(() => {
-                commands.push(command);
+                if (!childCreations.has(command.commandId)) {
+                  childCreations.set(command.commandId, command);
+                }
                 return {
                   sequence: 1,
                   storedEvents: [{ event: { type: "subagent.updated", payload: task } }],
@@ -2517,7 +2519,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             })
             .pipe(Effect.result);
           assert.isTrue(Result.isFailure(shared), "a shared child in another project was admitted");
-          assert.equal(commands.length, 0);
+          assert.equal(childCreations.size, 0);
 
           const missing = yield* service
             .delegateTask(scope, {
@@ -2528,39 +2530,51 @@ describe("OrchestratorMcpService provider resolution", () => {
               clientRequestId: "other-project-missing-root",
             })
             .pipe(Effect.result);
-          assert.equal(commands.length, 0, "a child was created for a project with no folder");
+          assert.equal(childCreations.size, 0, "a child was created for a project with no folder");
           assert.isTrue(Result.isFailure(missing));
           if (Result.isFailure(missing)) {
             assert.equal(missing.failure.code, "invalid_request");
             assert.include(missing.failure.message, goneRoot);
           }
 
-          const result = yield* service
-            .delegateTask(scope, {
-              task: "Fix the app.",
-              target: { projectId: appProjectId },
-              isolation: "worktree",
-              mode: "async",
-              clientRequestId: "other-project-worktree",
-            })
-            .pipe(Effect.result);
-          assert.isTrue(
-            Result.isSuccess(result),
-            `the worktree child was refused: ${Result.isFailure(result) ? result.failure.message : ""}`,
-          );
-          const command = commands[0] as { projectId?: string; workspaceStrategy?: unknown };
-          assert.equal(command.projectId, appProjectId);
-          assert.deepEqual(command.workspaceStrategy, { type: "worktree", baseRef: "HEAD" });
-
-          // The accepted task still replays after its project folder goes away.
-          yield* fileSystem.remove(appRoot, { recursive: true });
-          yield* service.delegateTask(scope, {
+          const input = {
             task: "Fix the app.",
             target: { projectId: appProjectId },
             isolation: "worktree",
             mode: "async",
             clientRequestId: "other-project-worktree",
+          } as const;
+          if (process.getuid !== undefined && process.getuid() !== 0) {
+            yield* fileSystem.chmod(appRoot, 0o000);
+            const unreadable = yield* service
+              .delegateTask(scope, input)
+              .pipe(
+                Effect.result,
+                Effect.ensuring(fileSystem.chmod(appRoot, 0o700).pipe(Effect.orDie)),
+              );
+            assert.equal(childCreations.size, 0, "a child was created for an unreadable folder");
+            assert.isTrue(Result.isFailure(unreadable));
+            if (Result.isFailure(unreadable)) {
+              assert.equal(unreadable.failure.code, "invalid_request");
+              assert.include(unreadable.failure.message, appRoot);
+            }
+          }
+
+          const result = yield* service.delegateTask(scope, input);
+          assert.equal(result.taskId, taskId);
+          assert.equal(result.childThreadId, childThreadId);
+          assert.equal(childCreations.size, 1);
+          assert.deepInclude(childCreations.values().next().value, {
+            projectId: appProjectId,
+            workspaceStrategy: { type: "worktree", baseRef: "HEAD" },
           });
+
+          // The accepted task still replays after its project folder goes away.
+          yield* fileSystem.remove(appRoot, { recursive: true });
+          const retry = yield* service.delegateTask(scope, input);
+          assert.equal(retry.taskId, result.taskId);
+          assert.equal(retry.childThreadId, result.childThreadId);
+          assert.equal(childCreations.size, 1, "a retry created another child thread and task");
         }).pipe(Effect.provide(layerService));
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
