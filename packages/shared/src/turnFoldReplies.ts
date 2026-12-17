@@ -19,6 +19,7 @@ export type TurnFoldReplyEntry =
       readonly text: string;
       readonly phase?: AssistantMessagePhase;
       readonly delivery?: AssistantMessageDelivery;
+      readonly stopHookRejected?: boolean;
     }
   | { readonly kind: "steer" }
   | { readonly kind: "question-answer" }
@@ -144,6 +145,57 @@ function replyBefore(
     return entry.kind === "assistant" ? entry : null;
   }
   return null;
+}
+
+function wordPairs(text: string): ReadonlySet<string> {
+  const words = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  return new Set(words.slice(1).map((word, index) => `${words[index]} ${word}`));
+}
+
+/** Whether `later` reuses at least half of `earlier`'s word pairs, as a reworded resend does. */
+function restates(earlier: string, later: string): boolean {
+  const pairs = wordPairs(earlier);
+  const laterPairs = wordPairs(later);
+  let reused = 0;
+  for (const pair of pairs) if (laterPairs.has(pair)) reused += 1;
+  return pairs.size > 0 && reused * 2 >= pairs.size;
+}
+
+/**
+ * Replies a later one in the same response made redundant: the same text sent
+ * again, or a Stop-hook-rejected answer that the later reply restates. The
+ * rejection mark alone is not enough, since a short sign-off can follow it.
+ * Anything the user did in between keeps the earlier reply.
+ */
+export function selectSupersededTurnFoldAssistantIds(
+  entries: ReadonlyArray<TurnFoldReplyEntry>,
+): ReadonlySet<string> {
+  const superseded = new Set<string>();
+  let laterTexts: string[] = [];
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index]!;
+    if (
+      entry.kind === "steer" ||
+      entry.kind === "question-answer" ||
+      entry.kind === "interactive-pause" ||
+      toolMatches(entry, INTERACTIVE_PAUSE_TOOL_RE)
+    ) {
+      laterTexts = [];
+      continue;
+    }
+    if (entry.kind !== "assistant" || isAsyncAssistantReply(entry)) continue;
+    const text = entry.text.trim();
+    if (text.length === 0) continue;
+    if (
+      laterTexts.some(
+        (later) => later === text || (entry.stopHookRejected === true && restates(text, later)),
+      )
+    ) {
+      superseded.add(entry.id);
+    }
+    laterTexts.push(text);
+  }
+  return superseded;
 }
 
 /**

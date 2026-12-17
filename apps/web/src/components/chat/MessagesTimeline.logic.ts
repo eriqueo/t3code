@@ -2,6 +2,7 @@ import * as DateTime from "effect/DateTime";
 import { msg, plural, part } from "gt-react";
 import {
   selectRetainedTurnFoldAssistantIds,
+  selectSupersededTurnFoldAssistantIds,
   turnItemFoldReplyEntry,
   type TurnFoldReplyEntry,
 } from "@t3tools/client-runtime/turn-fold-replies";
@@ -1290,13 +1291,14 @@ function turnGroupIsStreaming(group: TurnGroup): boolean {
 }
 
 /**
- * Replies the shared fold rules keep visible in settled turns. Pass the entries
- * before tool visibility filtering: hidden tools still count as work.
+ * Replies the shared fold rules keep visible in settled turns, and the resent
+ * ones they fold even when final. Pass the entries before tool visibility
+ * filtering: hidden tools still count as work.
  */
-function deriveFoldRetainedAssistantEntryIds(
+function deriveFoldAssistantEntryIds(
   timelineEntries: ReadonlyArray<TimelineEntry>,
   separateWakeRunIds?: ReadonlySet<RunId>,
-): ReadonlySet<string> {
+): { retained: ReadonlySet<string>; superseded: ReadonlySet<string> } {
   // Cards and events that never fold are still work in the response they sit in.
   const { groupsByRunId } = groupTimelineEntriesByTurn(
     timelineEntries,
@@ -1306,6 +1308,7 @@ function deriveFoldRetainedAssistantEntryIds(
     separateWakeRunIds,
   );
   const retained = new Set<string>();
+  const superseded = new Set<string>();
   for (const group of groupsByRunId.values()) {
     if (turnGroupIsStreaming(group)) continue;
     const steerIndexes = new Set(group.steerSegments.map((segment) => segment.startIndex));
@@ -1317,8 +1320,19 @@ function deriveFoldRetainedAssistantEntryIds(
       if (reply !== null) replies.push(reply);
     }
     for (const id of selectRetainedTurnFoldAssistantIds(replies)) retained.add(id);
+    for (const id of selectSupersededTurnFoldAssistantIds(replies)) superseded.add(id);
   }
-  return retained;
+  return { retained, superseded };
+}
+
+/** Replies a settled turn's fold leaves on screen. */
+function deriveFoldKeptReplyEntryIds(
+  finalReplyIds: ReadonlySet<string>,
+  timelineEntries: ReadonlyArray<TimelineEntry>,
+  separateWakeRunIds: ReadonlySet<RunId>,
+): ReadonlySet<string> {
+  const { retained, superseded } = deriveFoldAssistantEntryIds(timelineEntries, separateWakeRunIds);
+  return new Set([...finalReplyIds, ...retained].filter((id) => !superseded.has(id)));
 }
 
 function deriveStandaloneTrailingWorkEntryIds(input: {
@@ -1805,20 +1819,22 @@ function timelineRowEntries(
     const terminalIds = deriveTerminalAssistantMessageIds(entries);
     const steerAnswerIds = deriveInFlightSteerAnswerIds(entries);
     const retainedReplyIds = retainedAssistantReplyEntryIds(entries);
-    const foldRetainedIds = deriveFoldRetainedAssistantEntryIds(entries);
+    const { retained: foldRetainedIds, superseded: supersededIds } =
+      deriveFoldAssistantEntryIds(entries);
     shown = entries.filter((entry, index) => {
       if (entry.kind !== "message") {
         return workShownAsFinalAnswerOnly(entry, input.pendingApprovalRequestIds);
       }
       const { message } = entry;
+      if (message.role !== "assistant" || message.id === input.revealedMessageId) return true;
+      // While a response is still being answered, a resend drops nothing.
+      const settled =
+        index < answeringFrom && (answeringRunId === null || message.runId !== answeringRunId);
+      if (settled && supersededIds.has(entry.id)) return false;
       return (
-        message.role !== "assistant" ||
-        message.id === input.revealedMessageId ||
         steerAnswerIds.has(message.id) ||
         retainedReplyIds.has(entry.id) ||
-        ((terminalIds.has(message.id) || foldRetainedIds.has(entry.id)) &&
-          index < answeringFrom &&
-          (answeringRunId === null || message.runId !== answeringRunId))
+        (settled && (terminalIds.has(message.id) || foldRetainedIds.has(entry.id)))
       );
     });
   } else if (visibility !== "showAll") {
@@ -1860,13 +1876,11 @@ function deriveTimelineTurnFolds(
     unfoldedRunIds: activeVisualResponseRunIds,
     runlessWorkActive: input.isWorking && input.runlessWorkActive === true,
     liveSubagentEntryIds: liveSubagentCardEntryIds(timelineEntries),
-    retainedAssistantReplyEntryIds: new Set([
-      ...retainedAssistantReplyEntryIds(timelineEntries),
-      ...deriveFoldRetainedAssistantEntryIds(
-        input.timelineEntries,
-        separateSubagentWakeRunIds(input.latestRun ?? null, activeVisualResponseRunIds),
-      ),
-    ]),
+    retainedAssistantReplyEntryIds: deriveFoldKeptReplyEntryIds(
+      retainedAssistantReplyEntryIds(timelineEntries),
+      input.timelineEntries,
+      separateSubagentWakeRunIds(input.latestRun ?? null, activeVisualResponseRunIds),
+    ),
     resolve: m,
   });
 }
@@ -1960,10 +1974,11 @@ export function deriveMessagesTimelineRows(
           unfoldedRunIds: activeVisualResponseRunIds,
           runlessWorkActive,
           liveSubagentEntryIds,
-          retainedAssistantReplyEntryIds: new Set([
-            ...retainedAssistantReplyIds,
-            ...deriveFoldRetainedAssistantEntryIds(input.timelineEntries, separateWakeRunIds),
-          ]),
+          retainedAssistantReplyEntryIds: deriveFoldKeptReplyEntryIds(
+            retainedAssistantReplyIds,
+            input.timelineEntries,
+            separateWakeRunIds,
+          ),
           resolve,
         });
   const standaloneTrailingWorkEntryIds =

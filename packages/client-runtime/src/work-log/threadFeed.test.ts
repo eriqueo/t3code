@@ -645,6 +645,84 @@ describe("buildThreadFeed", () => {
     expect(fold).toMatchObject({ label: "Worked for 1s", createdAt: "2026-06-20T00:00:02.000Z" });
   });
 
+  it("folds only the answers a later reply in the same response sent again", () => {
+    const answer = "The sample report is ready. Both sample checks passed and nothing is pending.";
+    const rewrite = "The sample report is ready. Both sample checks passed, so nothing is waiting.";
+    const rejected = { stopHookFeedback: "" };
+    const reply = (id: string, text = answer, extra: object = {}) => ({
+      ...assistantMessage(),
+      id: TurnItemId.make(id),
+      messageId: MessageId.make(id),
+      phase: "final_answer" as const,
+      text,
+      ...extra,
+    });
+    const steer = {
+      ...userMessage(),
+      id: TurnItemId.make("steer"),
+      messageId: MessageId.make("steer"),
+      inputIntent: "steer" as const,
+    };
+    const shown = (
+      items: ReadonlyArray<OrchestrationV2TurnItem>,
+      toolCallVisibility: "showAll" | "zen" = "showAll",
+      expanded: ReadonlySet<RunId> = new Set(),
+    ) =>
+      deriveThreadFeedPresentation(
+        buildThreadFeed(items.map((item, index) => projected(item, index))),
+        null,
+        expanded,
+        new Set(),
+        null,
+        false,
+        undefined,
+        { toolCallVisibility, revealedMessageId: null },
+      ).flatMap((entry) =>
+        entry.type === "message" && entry.message.role === "assistant" ? [entry.id] : [],
+      );
+    const unclassified = { phase: undefined };
+    const resent = [reply("first"), command(), reply("last", answer, unclassified)];
+    const rewritten = [reply("first", answer, rejected), reply("last", rewrite, unclassified)];
+
+    for (const items of [resent, rewritten]) {
+      expect(shown([userMessage(), ...items])).toEqual(["last"]);
+      expect(shown([userMessage(), ...items], "zen")).toEqual(["last"]);
+      expect(shown([userMessage(), ...items], "showAll", new Set([runId]))).toEqual([
+        "first",
+        "last",
+      ]);
+    }
+
+    for (const items of [
+      // A different answer after more work.
+      [reply("first"), command(), reply("last", "The second sample is also done.")],
+      // A rejected answer the next reply only signs off on.
+      [reply("first", answer, rejected), reply("last", "Noted, the sample is closed.")],
+      // A reply the user steered after.
+      [reply("first"), steer, command(), reply("last")],
+    ]) {
+      expect(shown([userMessage(), ...items])).toEqual(["first", "last"]);
+    }
+
+    const nextRunId = RunId.make("run-2");
+    expect(
+      shown([
+        userMessage(),
+        reply("first"),
+        { ...userMessage(), id: TurnItemId.make("again"), runId: nextRunId },
+        reply("last", answer, { runId: nextRunId }),
+      ]),
+    ).toEqual(["first", "last"]);
+
+    expect(
+      shown([
+        userMessage(),
+        reply("first", answer, rejected),
+        reply("last", rewrite, { streaming: true }),
+      ]),
+    ).toEqual(["first", "last"]);
+  });
+
   it("keeps async answers in question history instead of user bubbles", () => {
     const requestId = RuntimeRequestId.make("question");
     const question: OrchestrationV2TurnItem = {

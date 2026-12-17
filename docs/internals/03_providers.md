@@ -6,8 +6,11 @@ clients read declared capabilities, never provider names.
 
 ## Identity and integration shape
 
-When a Claude Stop hook rejects an answer, the adapter carries its feedback on the assistant
-message. The web timeline folds the rejected answer above the rewrite.
+When a Stop hook rejects an answer, the Claude and Antigravity adapters mark the assistant message,
+and the web timeline folds it into one line. Antigravity infers the rejection from text that arrives
+after a finished reply, so the mark also lands on answers a short sign-off merely follows. Anything
+that hides an answer outright must also see a later reply
+[restate it](../../packages/shared/src/turnFoldReplies.ts).
 
 - **App IDs are primary; provider IDs are refs.** Never match native provider IDs globally without
   provider/session/thread scope, and never let child provider turn completions close a parent run.
