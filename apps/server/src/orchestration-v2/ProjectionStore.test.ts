@@ -15145,6 +15145,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               readonly sizeBytes: number;
             }>;
             readonly delivery?: "async";
+            readonly stopHookFeedback?: string;
           },
         ) =>
           Effect.gen(function* () {
@@ -15199,6 +15200,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
                 messageId,
                 text,
                 ...(options?.delivery === undefined ? {} : { delivery: options.delivery }),
+                ...(options?.stopHookFeedback === undefined
+                  ? {}
+                  : { stopHookFeedback: options.stopHookFeedback }),
                 streaming: false,
                 startedAt: now,
                 completedAt: now,
@@ -15266,6 +15270,19 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           );
           if (firstFoldedReplyId === null) firstFoldedReplyId = reply.itemId;
         }
+        const markedText =
+          "The nightly export now finishes in four minutes because the report query reads one indexed " +
+          "table instead of joining three. Totals match the old output on every sampled account, and " +
+          "the retry path was exercised by stopping the worker halfway through a batch.";
+        const markedReply = yield* addAssistant(
+          longRepliesThread,
+          runLong,
+          nodeLong,
+          ord++,
+          markedText,
+          { stopHookFeedback: "" },
+        );
+        yield* addWork(longRepliesThread, runLong, nodeLong, ord++);
         const finalLongReply = yield* addAssistant(
           longRepliesThread,
           runLong,
@@ -15285,6 +15302,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.isTrue(longVisibleIds.has(`item:${longRepliesThread}:cmd:${anchorOrd}`));
         assert.isTrue(longVisibleIds.has(String(attachedReply.itemId)));
         assert.isTrue(longVisibleIds.has(String(asyncReply.itemId)));
+        assert.isTrue(longVisibleIds.has(String(markedReply.itemId)));
         assert.isTrue(longVisibleIds.has(String(finalLongReply.itemId)));
         assert.isFalse(longVisibleIds.has(String(firstFoldedReplyId!)));
         const longAnchor = longSnap.projection.visibleTurnItems.find(
@@ -15734,6 +15752,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ord++,
           "Checking diff...",
         );
+        const selMarked = yield* addAssistant(indexThread, runSel, nodeSel, ord++, markedText, {
+          stopHookFeedback: "",
+        });
+        yield* addWork(indexThread, runSel, nodeSel, ord++);
         const selSubstantive = yield* addAssistant(
           indexThread,
           runSel,
@@ -15815,6 +15837,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           );
         const foldJumpIds = new Set(foldJump.items.map((row) => String(row.sourceItemId)));
         assert.isTrue(foldJumpIds.has(String(selSubstantive.itemId)));
+        assert.isTrue(foldJumpIds.has(String(selMarked.itemId)));
         assert.isTrue(foldJumpIds.has(String(selSignoff.itemId)));
         assert.isFalse(foldJumpIds.has(String(selIntermediate.itemId)));
         assert.isFalse(foldJump.items.some((row) => row.item.runId === runOld));

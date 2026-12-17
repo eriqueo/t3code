@@ -681,7 +681,7 @@ describe("buildThreadFeed", () => {
         entry.type === "message" && entry.message.role === "assistant" ? [entry.id] : [],
       );
     const unclassified = { phase: undefined };
-    const resent = [reply("first"), command(), reply("last", answer, unclassified)];
+    const resent = [reply("first"), command(), reply("last")];
     const rewritten = [reply("first", answer, rejected), reply("last", rewrite, unclassified)];
 
     for (const items of [resent, rewritten]) {
@@ -701,7 +701,29 @@ describe("buildThreadFeed", () => {
       // A reply the user steered after.
       [reply("first"), steer, command(), reply("last")],
     ]) {
-      expect(shown([userMessage(), ...items])).toEqual(["first", "last"]);
+      for (const visibility of ["showAll", "zen"] as const) {
+        expect(shown([userMessage(), ...items], visibility)).toEqual(["first", "last"]);
+      }
+    }
+
+    const legacyAnswer =
+      "The nightly export now finishes in four minutes because the report query reads one indexed " +
+      "table instead of joining three. Totals match the old output on every sampled account, and " +
+      "the retry path was exercised by stopping the worker halfway through a batch.";
+    const legacyHookItems: OrchestrationV2TurnItem[] = [
+      userMessage(),
+      reply("first", legacyAnswer, { phase: undefined, stopHookFeedback: "File the note." }),
+      {
+        ...base("hook-notice", "2026-06-20T00:00:02.000Z", 2),
+        type: "notification",
+        source: { kind: "system" },
+        outcome: "updated",
+        summary: "Stop hook asked Claude to continue",
+      },
+      reply("last", "Filed the follow-up note. All set."),
+    ];
+    for (const visibility of ["showAll", "zen"] as const) {
+      expect(shown(legacyHookItems, visibility)).toEqual(["first", "last"]);
     }
 
     const nextRunId = RunId.make("run-2");

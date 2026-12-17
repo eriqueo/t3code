@@ -1026,6 +1026,19 @@ describe("MessagesTimeline messages", () => {
   const REWRITE = `${ANSWER} Nothing else changed.`;
   const SIGN_OFF = "Filed the follow-up note. All set.";
   it.each([
+    {
+      name: "an identical final answer after a tool call",
+      later: ANSWER,
+      phase: "final_answer",
+      tool: true,
+      duplicate: true,
+    },
+    {
+      name: "a separate final answer after a tool call",
+      later: "The staging export has also been scheduled for Friday.",
+      phase: "final_answer",
+      tool: true,
+    },
     // Antigravity guesses the mark from later text; older rows have no final-answer phase.
     { name: "an inferred mark before a sign-off", feedback: "", later: SIGN_OFF },
     // A Claude hook can ask for a chore, which the agent answers with a sign-off.
@@ -1061,9 +1074,12 @@ describe("MessagesTimeline messages", () => {
       [
         message("Speed up the export", { runId, inputIntent: "turn_start" }, "prompt"),
         reply("answer", ANSWER, {
-          stopHookFeedback: scenario.feedback,
+          ...("feedback" in scenario ? { stopHookFeedback: scenario.feedback } : {}),
           ...("phase" in scenario ? { phase: scenario.phase } : {}),
         }),
+        ...("tool" in scenario
+          ? [work("check", { runId, itemType: "command_execution", label: "Checked the export" })]
+          : []),
         ...("hookNotice" in scenario
           ? [
               work("hook-notice", {
@@ -1095,6 +1111,9 @@ describe("MessagesTimeline messages", () => {
       expect(affordances).toHaveLength(1);
       await click(screen.button(/Name the totals/));
       expect(screen.text().split(ANSWER.slice(0, 40)).length - 1).toBe(2);
+    } else if ("duplicate" in scenario) {
+      expect(shown).toBe(1);
+      expect(affordances).toHaveLength(0);
     } else {
       expect(affordances).toHaveLength(0);
       expect(screen.text()).toContain(ANSWER);

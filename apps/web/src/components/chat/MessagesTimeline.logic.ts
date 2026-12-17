@@ -3,7 +3,6 @@ import { msg, plural, part } from "gt-react";
 import {
   selectRetainedTurnFoldAssistantIds,
   selectSupersededTurnFoldAssistantIds,
-  TURN_FOLD_MIN_ANSWER_LENGTH,
   turnItemFoldReplyEntry,
   type TurnFoldReplyEntry,
 } from "@t3tools/client-runtime/turn-fold-replies";
@@ -1329,7 +1328,6 @@ function deriveFoldAssistantEntryIds(
       const reply = entry === undefined ? null : timelineEntryToTurnFoldReplyEntry(entry);
       if (reply !== null) replies.push(reply);
     }
-    for (const id of selectRetainedTurnFoldAssistantIds(replies)) retained.add(id);
     // Only exact resends leave the fold; a restated, marked reply stays as its one-line row.
     const unmarked = replies.map((reply) =>
       reply.kind === "assistant" ? { ...reply, stopHookRejected: false } : reply,
@@ -1337,17 +1335,7 @@ function deriveFoldAssistantEntryIds(
     for (const id of selectSupersededTurnFoldAssistantIds(unmarked)) superseded.add(id);
     const restated = selectSupersededTurnFoldAssistantIds(replies);
     for (const id of restated) rewritten.add(id);
-    // Only finished answers get marked, and older ones carry no final-answer phase.
-    for (const reply of replies) {
-      if (
-        reply.kind === "assistant" &&
-        reply.stopHookRejected === true &&
-        !restated.has(reply.id) &&
-        reply.text.trim().length >= TURN_FOLD_MIN_ANSWER_LENGTH
-      ) {
-        retained.add(reply.id);
-      }
-    }
+    for (const id of selectRetainedTurnFoldAssistantIds(replies, restated)) retained.add(id);
   }
   return { retained, superseded, rewritten };
 }

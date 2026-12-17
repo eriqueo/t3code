@@ -1642,8 +1642,9 @@ function deriveFeedFoldAssistantIds(groupsByRunId: ReadonlyMap<RunId, FeedRunGro
       const entry = group.entries[index];
       if (entry !== undefined) replies.push(...feedEntryToTurnFoldReplyEntries(entry));
     }
-    for (const id of selectRetainedTurnFoldAssistantIds(replies)) retained.add(id);
-    for (const id of selectSupersededTurnFoldAssistantIds(replies)) superseded.add(id);
+    const restated = selectSupersededTurnFoldAssistantIds(replies);
+    for (const id of restated) superseded.add(id);
+    for (const id of selectRetainedTurnFoldAssistantIds(replies, restated)) retained.add(id);
   }
   return { retained, superseded };
 }

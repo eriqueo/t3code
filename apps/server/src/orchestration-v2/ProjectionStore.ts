@@ -2828,6 +2828,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       ) THEN 1 ELSE 0 END
     `;
 
+    const assistantHasStopHookFeedbackSql = (itemAlias: Statement.Fragment) => sql`
+      CASE WHEN ${itemAlias}.type = 'assistant_message'
+        AND json_type(${itemAlias}.payload_json, '$.stopHookFeedback') = 'text'
+      THEN 1 ELSE 0 END
+    `;
+
     const isWorkflowSubagentSql = (itemAlias: Statement.Fragment) => sql`
       CASE WHEN ${itemAlias}.type = 'subagent' AND EXISTS (
         SELECT 1 FROM orchestration_v2_projection_subagents AS sub
@@ -2875,6 +2881,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       readonly delivery?: "async";
       readonly streaming?: boolean;
       readonly hasAttachments?: boolean;
+      readonly hasStopHookFeedback?: boolean;
       readonly toolName?: string | null;
       readonly hasQuestionAnswer?: boolean;
       readonly isWorkspacePreparation?: boolean;
@@ -4267,6 +4274,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               readonly assistant_delivery: string | null;
               readonly assistant_streaming: number | null;
               readonly assistant_has_attachments: number;
+              readonly assistant_has_stop_hook_feedback: number;
               readonly is_workflow_subagent: number;
               readonly tool_name: string | null;
               readonly has_question_answer: number;
@@ -4278,7 +4286,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 base.input_intent, base.created_by, base.message_id,
                 ${boundAssistantFoldTextSql(sql`base.assistant_raw_text`)} AS assistant_text,
                 base.assistant_phase, base.assistant_delivery, base.assistant_streaming,
-                base.assistant_has_attachments, base.is_workflow_subagent,
+                base.assistant_has_attachments, base.assistant_has_stop_hook_feedback, base.is_workflow_subagent,
                 base.tool_name, base.has_question_answer, base.is_workspace_preparation
               FROM (
                 SELECT item.turn_item_id, item.run_id, item.parent_item_id, item.type, item.status,
@@ -4292,6 +4300,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   CASE WHEN item.type = 'assistant_message' THEN json_extract(item.payload_json, '$.delivery') END AS assistant_delivery,
                   CASE WHEN item.type = 'assistant_message' THEN json_extract(item.payload_json, '$.streaming') END AS assistant_streaming,
                   ${assistantHasAttachmentsSql(sql`item`)} AS assistant_has_attachments,
+                  ${assistantHasStopHookFeedbackSql(sql`item`)} AS assistant_has_stop_hook_feedback,
                   ${isWorkflowSubagentSql(sql`item`)} AS is_workflow_subagent,
                   CASE WHEN item.type = 'dynamic_tool' THEN json_extract(item.payload_json, '$.toolName') END AS tool_name,
                   CASE WHEN item.type = 'user_input_request' AND json_type(item.payload_json, '$.questionAnswer') IS NOT NULL THEN 1 ELSE 0 END AS has_question_answer,
@@ -4357,6 +4366,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     ? {}
                     : { streaming: row.assistant_streaming === 1 }),
                   ...(row.assistant_has_attachments === 1 ? { hasAttachments: true } : {}),
+                  ...(row.assistant_has_stop_hook_feedback === 1
+                    ? { hasStopHookFeedback: true }
+                    : {}),
                   ...(row.is_workflow_subagent === 1 ? { isWorkflowSubagent: true } : {}),
                   ...(row.tool_name === null ? {} : { toolName: row.tool_name }),
                   ...(row.has_question_answer === 1 ? { hasQuestionAnswer: true } : {}),
@@ -8842,6 +8854,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly assistant_delivery: string | null;
           readonly assistant_streaming: number | null;
           readonly assistant_has_attachments: number;
+          readonly assistant_has_stop_hook_feedback: number;
           readonly is_workflow_subagent: number;
           readonly tool_name: string | null;
           readonly has_question_answer: number;
@@ -8856,6 +8869,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           base.assistant_delivery,
           base.assistant_streaming,
           base.assistant_has_attachments,
+          base.assistant_has_stop_hook_feedback,
           base.is_workflow_subagent,
           base.tool_name,
           base.has_question_answer,
@@ -8870,6 +8884,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             CASE WHEN item.type = 'assistant_message' THEN json_extract(item.payload_json, '$.delivery') END AS assistant_delivery,
             CASE WHEN item.type = 'assistant_message' THEN json_extract(item.payload_json, '$.streaming') END AS assistant_streaming,
             ${assistantHasAttachmentsSql(sql`item`)} AS assistant_has_attachments,
+            ${assistantHasStopHookFeedbackSql(sql`item`)} AS assistant_has_stop_hook_feedback,
             ${isWorkflowSubagentSql(sql`item`)} AS is_workflow_subagent,
             CASE WHEN item.type = 'dynamic_tool' THEN json_extract(item.payload_json, '$.toolName') END AS tool_name,
             CASE WHEN item.type = 'user_input_request' AND json_type(item.payload_json, '$.questionAnswer') IS NOT NULL THEN 1 ELSE 0 END AS has_question_answer,
@@ -8897,6 +8912,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ? {}
               : { streaming: row.assistant_streaming === 1 }),
             ...(row.assistant_has_attachments === 1 ? { hasAttachments: true } : {}),
+            ...(row.assistant_has_stop_hook_feedback === 1 ? { hasStopHookFeedback: true } : {}),
             ...(row.is_workflow_subagent === 1 ? { isWorkflowSubagent: true } : {}),
             ...(row.tool_name === null ? {} : { toolName: row.tool_name }),
             ...(row.has_question_answer === 1 ? { hasQuestionAnswer: true } : {}),

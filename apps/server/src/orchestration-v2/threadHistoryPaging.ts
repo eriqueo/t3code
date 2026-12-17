@@ -133,6 +133,8 @@ type HistoryRow = Pick<
     readonly phase?: AssistantMessagePhase | undefined;
     readonly delivery?: string | undefined;
     readonly streaming?: boolean | undefined;
+    readonly stopHookFeedback?: string | undefined;
+    readonly hasStopHookFeedback?: boolean | undefined;
     readonly attachments?: ReadonlyArray<unknown> | undefined;
     readonly hasAttachments?: boolean | undefined;
     readonly toolName?: string | null | undefined;
@@ -343,6 +345,7 @@ function rowToTurnFoldReplyEntry(row: HistoryRow): TurnFoldReplyEntry | null {
       text: item.text ?? "",
       ...(item.phase === undefined ? {} : { phase: item.phase }),
       ...(item.delivery === "async" ? { delivery: "async" as const } : {}),
+      stopHookRejected: item.hasStopHookFeedback === true || item.stopHookFeedback !== undefined,
     };
   }
   if (

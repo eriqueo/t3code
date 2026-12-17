@@ -38,8 +38,7 @@ const INTERACTIVE_PAUSE_TOOL_RE = /(?:^|[._:/-])(?:askuserquestion|ask_question|
 const HOUSEKEEPING_TOOL_RE =
   /(?:^|[._:/-])(?:watch_pull_request|unwatch_pull_request|link_pull_requests?|link_issue|t3_background_wait|taskstop|manage_task|t3_preview_close|preview_close|device_close|t3_thread_organize)$/i;
 const MAX_HOUSEKEEPING_TOOLS = 4;
-/** A reply this long is an answer rather than a status line. */
-export const TURN_FOLD_MIN_ANSWER_LENGTH = 180;
+const MIN_ANSWER_LENGTH = 180;
 // Trimmed replies longer than this fail isThinReply (<=260) and isShortInterimNarration (<320)
 // and exceed the max 1.5x thin-reply ratio (260 * 1.5 = 390).
 export const TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS = 400;
@@ -202,16 +201,25 @@ export function selectSupersededTurnFoldAssistantIds(
 /**
  * Replies a collapsed turn keeps visible besides its last one: mid-turn async
  * notifications, the reply before an answered question, the reply a steer
- * responded to, and the answer a short sign-off followed.
+ * responded to, and substantial answers followed by a sign-off or marked by a Stop hook.
  */
 export function selectRetainedTurnFoldAssistantIds(
   entries: ReadonlyArray<TurnFoldReplyEntry>,
+  superseded?: ReadonlySet<string>,
 ): ReadonlySet<string> {
   const retained = new Set<string>();
   for (const [index, entry] of entries.entries()) {
     if (isAsyncAssistantReply(entry)) {
       retained.add(entry.id);
       continue;
+    }
+    if (
+      entry.kind === "assistant" &&
+      entry.stopHookRejected === true &&
+      entry.text.trim().length >= MIN_ANSWER_LENGTH &&
+      !superseded?.has(entry.id)
+    ) {
+      retained.add(entry.id);
     }
     if (entry.kind === "question-answer") {
       const reply = replyBefore(
@@ -248,9 +256,7 @@ export function selectRetainedTurnFoldAssistantIds(
   let housekeepingTools = 0;
   const reply = replyBefore(entries, terminalIndex, (skipped) => {
     if (skipped.kind === "assistant") {
-      return (
-        isAsyncAssistantReply(skipped) || skipped.text.trim().length < TURN_FOLD_MIN_ANSWER_LENGTH
-      );
+      return isAsyncAssistantReply(skipped) || skipped.text.trim().length < MIN_ANSWER_LENGTH;
     }
     if (!toolMatches(skipped, HOUSEKEEPING_TOOL_RE)) return false;
     housekeepingTools += 1;
