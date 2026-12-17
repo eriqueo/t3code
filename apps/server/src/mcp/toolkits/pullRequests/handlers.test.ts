@@ -20,16 +20,21 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { McpSchema, type Tool } from "effect/ai";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 
 import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
@@ -39,10 +44,15 @@ import {
 } from "../../../orchestration-v2/testkit/pullRequestFixtures.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../../project/RepositoryIdentityResolver.ts";
+import * as PullRequestFilesViewed from "../../../persistence/PullRequestFilesViewed.ts";
+import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
+import * as PullRequestProviderRegistry from "../../../pullRequest/PullRequestProviderRegistry.ts";
+import * as PullRequestReadCache from "../../../pullRequest/PullRequestReadCache.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
+import * as SourceControlProviderRegistry from "../../../sourceControl/SourceControlProviderRegistry.ts";
 import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -319,6 +329,93 @@ const WRITES = [
 /** Each write reached the forge once, on the pull request named. */
 const writtenTo = (host: string, repository: string, number: number) =>
   WRITES.map(({ write }) => ({ write, projectId: PROJECT_ID, host, repository, number }));
+
+/**
+ * The real PullRequestService over fake GitHub and GitLab transports, which record each write
+ * they receive. Each forge serves a PR at the URL `urlOf` gives it.
+ */
+const realForges = Effect.fn("realForges")(function* (options: {
+  readonly project: OrchestrationProjectShell;
+  readonly checkouts: Readonly<Record<string, OrchestrationProjectShell["repositoryIdentity"]>>;
+  readonly urlOf: (ref: { host: string; repository: string; number: number }) => string;
+}) {
+  const writes: Array<{ write: string; host: string; repository: string; number: number }> = [];
+  const forge = (kind: string) => {
+    const record =
+      (write: string) =>
+      ({ host, repository, number }: { host: string; repository: string; number: number }) =>
+        Effect.sync(() => void writes.push({ write, host, repository, number }));
+    return fakePullRequestProvider(kind, {
+      getChangeRequest: (ref) =>
+        Effect.succeed({
+          number: ref.number,
+          title: `PR ${ref.number}`,
+          url: options.urlOf(ref),
+          author: { login: "octocat", name: null, avatarUrl: null },
+          headBranch: "topic",
+          headSha: "c0ffee1",
+          baseBranch: "main",
+          state: "open",
+          isDraft: false,
+          mergeability: "mergeable",
+          additions: 1,
+          deletions: 0,
+          createdAt: "2026-08-01T00:00:00.000Z",
+          updatedAt: "2026-08-02T00:00:00.000Z",
+          reviewRequestLogins: [],
+          labels: [],
+          body: "Body",
+          changedFiles: 1,
+          mergedAt: null,
+          closedAt: null,
+          reviewers: [],
+          checks: [],
+          mergeCapabilities: { merge: true, squash: true, rebase: true },
+          viewerPermissions: {
+            actions: ["merge"],
+            comment: true,
+            resolve: true,
+            verdicts: ["comment", "approve", "request-changes"],
+            requestReviewers: true,
+          },
+        }),
+      updateChangeRequest: record("update"),
+      comment: record("respond"),
+      submitReview: record("review"),
+      runAction: record("merge"),
+    });
+  };
+  const context = yield* Layer.build(
+    Layer.mergeAll(
+      NodeCrypto.layer,
+      ServerSettings.layerTest({}),
+      Layer.succeed(
+        PullRequestProviderRegistry.PullRequestProviderRegistry,
+        PullRequestProviderRegistry.fromProviders([forge("github"), forge("gitlab")]),
+      ),
+      Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
+        resolveLink: () => Effect.undefined,
+        get: () => Effect.succeed({} as never),
+      }),
+      Layer.mock(ProjectService.ProjectService)({
+        listShells: () => Effect.succeed([options.project]),
+        getShell: () => Effect.succeedSome(options.project),
+        topologyRevision: Effect.succeed(0),
+      }),
+      Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+        resolve: (cwd) => Effect.succeed(options.checkouts[cwd] ?? null),
+      }),
+      SourceControlRateLimit.layer,
+      PullRequestFilesViewed.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+      Layer.effect(PullRequestReadCache.PullRequestReadCache, PullRequestReadCache.make).pipe(
+        Layer.provide(KeyValueStore.layerMemory),
+        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  );
+  const service = yield* Effect.provideContext(PullRequestService.make, context);
+  return { service, writes };
+});
 
 describe("pull request toolkit handlers", () => {
   it.effect("refuses a credential without the pull-requests capability", () =>
@@ -1752,7 +1849,8 @@ describe("source control tools", () => {
       }),
     );
 
-    // A remote can spell the web host another way, by SSH alias or port; the forge is the same.
+    // A remote can spell the web host another way, by SSH alias or port, on the same forge. The
+    // server an SSH alias names confirms it by the address it gives the PR.
     it.effect.each([
       {
         host: "ssh.acme.com",
@@ -1785,7 +1883,10 @@ describe("source control tools", () => {
               projectId: PROJECT_ID,
             },
           },
-          pullRequests: forge.pullRequests,
+          pullRequests: {
+            ...forge.pullRequests,
+            summary: () => Effect.succeed({ state: "merged", url } as never),
+          },
         });
         for (const { call } of WRITES) yield* call(harness, {});
         expect(forge.writes).toEqual(writtenTo(host, "t3tools/t3code", 3));
@@ -1821,6 +1922,190 @@ describe("source control tools", () => {
           expect(error).toMatchObject({ _tag: "PullRequestForgeError" });
         }
         expect(forge.writes).toEqual([]);
+      }),
+    );
+  });
+
+  describe("a PR address recorded elsewhere, through the pull request service", () => {
+    const sshRemote = (
+      host: string,
+      repository: string,
+      provider: string,
+    ): NonNullable<OrchestrationProjectShell["repositoryIdentity"]> => ({
+      canonicalKey: `${host}/${repository}`,
+      displayName: repository,
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: `git@${host}:${repository}.git`,
+      },
+      provider: SourceControlProviderKind.make(provider),
+    });
+    const serve = Effect.fn("serve")(function* (options: {
+      readonly identity: NonNullable<OrchestrationProjectShell["repositoryIdentity"]>;
+      readonly thread: PullRequestTestThread;
+      readonly folders?: Readonly<
+        Record<string, NonNullable<OrchestrationProjectShell["repositoryIdentity"]>>
+      >;
+      readonly urlOf: (ref: { host: string; repository: string; number: number }) => string;
+    }) {
+      const root = makeProject(options.identity);
+      const folders = Object.entries(options.folders ?? {});
+      const project = {
+        ...root,
+        trackedFolders: folders.map(([name]) => ({
+          name,
+          path: `${root.workspaceRoot}/${name}`,
+          discovered: true,
+        })),
+      };
+      const checkouts = {
+        [root.workspaceRoot]: options.identity,
+        ...Object.fromEntries(
+          folders.map(([name, identity]) => [`${root.workspaceRoot}/${name}`, identity]),
+        ),
+      };
+      const { service, writes } = yield* realForges({ project, checkouts, urlOf: options.urlOf });
+      // The fake forges list no checks, so a rerun records the PR the handler asked for.
+      const reruns: Array<PullRequestRef> = [];
+      const harness = yield* makeHarness({
+        project,
+        thread: options.thread,
+        checkouts,
+        pullRequests: {
+          ...service,
+          activity: () => Effect.succeed(activity),
+          rerunChecks: (ref) => Effect.sync(() => void reruns.push(ref)).pipe(Effect.as([])),
+        },
+      });
+      return { harness, writes, reruns };
+    });
+    const pullUrl = ({
+      host,
+      repository,
+      number,
+    }: {
+      host: string;
+      repository: string;
+      number: number;
+    }) => `https://${host}/${repository}/pull/${number}`;
+    const branchThread = (link: ThreadPullRequestLink) => ({
+      ...makeThread([]),
+      branch: "topic",
+      branchPullRequest: { ...link, projectId: PROJECT_ID },
+    });
+
+    // The SSH host names no forge, so only that server's answer says whether it is github.com.
+    it.effect("writes nothing once the remote's SSH host serves another PR by that name", () =>
+      Effect.gen(function* () {
+        const { harness, writes, reruns } = yield* serve({
+          identity: sshRemote("git.acme.com", "t3tools/t3code", "github"),
+          thread: branchThread(makeLink(3)),
+          urlOf: pullUrl,
+        });
+        const reads = [];
+        for (const target of [{}, { number: 3 }, { repository: "t3tools/t3code", number: 3 }]) {
+          for (const { call } of WRITES) yield* call(harness, target).pipe(Effect.exit);
+          yield* harness.call("ci_rerun", target).pipe(Effect.exit);
+          reads.push(yield* harness.call("pull_request_read", target).pipe(Effect.exit));
+        }
+        expect(writes).toEqual([]);
+        // A rerun asks the pull request service for the recorded PR, which it serves or refuses.
+        expect(reruns.map(({ host, number }) => `${host}#${number}`)).toEqual([
+          "github.com#3",
+          "github.com#3",
+          "github.com#3",
+        ]);
+        expect(reads.map(Exit.isFailure)).toEqual([true, true, true]);
+        // A PR the thread never recorded is the remote's own.
+        for (const { call } of WRITES) {
+          yield* call(harness, { repository: "t3tools/t3code", number: 5 });
+        }
+        expect(writes).toEqual(
+          WRITES.map(({ write }) => ({
+            write,
+            host: "git.acme.com",
+            repository: "t3tools/t3code",
+            number: 5,
+          })),
+        );
+      }),
+    );
+
+    it.effect("writes the branch's PR through an SSH alias its server confirms", () =>
+      Effect.gen(function* () {
+        const recordedUrl = "https://code.acme.com/group/app/-/merge_requests/3";
+        const { harness, writes } = yield* serve({
+          identity: sshRemote("ssh.code.acme.com", "group/app", "gitlab"),
+          thread: branchThread(
+            makeLink(3, { host: "code.acme.com", repository: "group/app", url: recordedUrl }),
+          ),
+          urlOf: ({ repository, number }) =>
+            `https://code.acme.com/${repository}/-/merge_requests/${number}`,
+        });
+        yield* harness.call("pull_request_read", {});
+        for (const { call } of WRITES) yield* call(harness, {});
+        expect(writes).toEqual(
+          WRITES.map(({ write }) => ({
+            write,
+            host: "ssh.code.acme.com",
+            repository: "group/app",
+            number: 3,
+          })),
+        );
+      }),
+    );
+
+    const linkedNested = makeThread([
+      makeLink(7, {
+        host: "gitlab.com",
+        repository: "group/api",
+        url: "https://gitlab.com/group/api/-/merge_requests/7",
+      }),
+    ]);
+
+    it.effect.each([
+      { case: "the PR linked there", number: 7 },
+      { case: "another PR of that repository", number: 8 },
+    ])(
+      "writes nothing to the project's forge for $case once the nested checkout is gone",
+      ({ number }) =>
+        Effect.gen(function* () {
+          const { harness, writes } = yield* serve({
+            identity: makeProject().repositoryIdentity!,
+            thread: linkedNested,
+            urlOf: pullUrl,
+          });
+          const target = { repository: "group/api", number };
+          for (const { call } of WRITES) yield* call(harness, target).pipe(Effect.exit);
+          const read = yield* harness.call("pull_request_read", target).pipe(Effect.exit);
+          expect(writes).toEqual([]);
+          expect(Exit.isFailure(read)).toBe(true);
+        }),
+    );
+
+    it.effect("writes the linked nested PR while its checkout is there", () =>
+      Effect.gen(function* () {
+        const { harness, writes } = yield* serve({
+          identity: makeProject().repositoryIdentity!,
+          thread: linkedNested,
+          folders: { api: sshRemote("gitlab.com", "group/api", "gitlab") },
+          urlOf: ({ host, repository, number }) =>
+            `https://${host}/${repository}/-/merge_requests/${number}`,
+        });
+        const target = { repository: "group/api", number: 7 };
+        expect(yield* harness.call("pull_request_read", target)).toMatchObject({
+          host: "gitlab.com",
+        });
+        for (const { call } of WRITES) yield* call(harness, target);
+        expect(writes).toEqual(
+          WRITES.map(({ write }) => ({
+            write,
+            host: "gitlab.com",
+            repository: "group/api",
+            number: 7,
+          })),
+        );
       }),
     );
   });

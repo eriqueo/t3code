@@ -611,7 +611,7 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Whether the branch's recorded PR is on another forge than the project's, so only the record
+   * Whether a PR the thread recorded is on another forge than the project's, so only the record
    * says where it is. An SSH remote may spell the project's own forge's host another way.
    */
   const isOnAnotherForge = Effect.fnUntraced(function* (
@@ -654,7 +654,16 @@ const make = Effect.gen(function* () {
       ownPullRequestRepositories,
       intent,
     );
-    return checkouts.some((checkout) => checkout.host === recorded.host);
+    if (checkouts.some((checkout) => checkout.host === recorded.host)) return true;
+    // A remote that replaced the project's may name another server with the same repository, so
+    // only that server can say its PR is the one recorded.
+    const served = yield* pullRequests
+      .summary({ projectId: project.id, ...spelled })
+      .pipe(Effect.option);
+    const link = Option.isSome(served)
+      ? sourceControlDefinitions.parseChangeRequestUrl(served.value.url)?.link
+      : undefined;
+    return link === undefined || !threadPullRequestKeysEqual(link, recorded);
   });
 
   /** The one checkout a PR for the repository named is pushed from. */
@@ -924,8 +933,6 @@ const make = Effect.gen(function* () {
               : normalizeThreadPullRequestKey(opened)),
             url: canonicalizeGitCafePullRequestUrl(branchPullRequest.url),
           };
-    const namesRecorded =
-      input.number === recorded?.number && input.repository?.toLowerCase() === recorded?.repository;
     const ownNamed =
       input.repository === undefined
         ? undefined
@@ -935,10 +942,45 @@ const make = Effect.gen(function* () {
             input.repository,
             ownPullRequestRepositories,
           );
+    const branchRepository =
+      project.repositoryIdentity == null
+        ? undefined
+        : (sourceControlDefinitions.repositorySelector(project.repositoryIdentity) ?? undefined);
+    // The PRs of the repository named that the thread recorded on another forge than the
+    // project's. Reads and writes of one go to its recorded address, and no other PR of that
+    // repository is placed on the project's forge by guess.
+    const namedRepository = (input.repository ?? branchRepository)?.toLowerCase();
+    const elsewhere: Array<ResolvedTarget> = [];
+    if (input.number !== undefined && namedRepository !== undefined) {
+      const records = [
+        ...(recorded === undefined ? [] : [recorded]),
+        ...threadPullRequestsOf(thread).map((link) => ({
+          ...normalizeThreadPullRequestKey(link),
+          url: canonicalizeGitCafePullRequestUrl(link.url),
+        })),
+      ];
+      for (const record of records) {
+        if (
+          record.repository === namedRepository &&
+          !elsewhere.some((seen) => threadPullRequestKeysEqual(seen, record)) &&
+          (yield* isOnAnotherForge(thread, project, record, intent))
+        ) {
+          elsewhere.push(record);
+        }
+      }
+    }
+    const exact = elsewhere.filter((record) => record.number === input.number);
+    if (exact.length > 1) {
+      return yield* new PullRequestForgeError({
+        local: "several-repositories",
+        detail: `This thread recorded ${input.repository ?? namedRepository} #${input.number} on several hosts (${exact.map((record) => record.host).join(", ")}), so which PR is meant is unclear.`,
+      });
+    }
+    const recordedNamed = exact[0];
     // A write that names a repository goes where pull_request_read shows that PR, or nowhere.
     // The project's own remote settles that, except for a rerun, which wants a checkout. Anything
     // else is found among the checkouts' current remotes, never on a guessed host.
-    if (intent !== "read" && input.repository !== undefined) {
+    if (intent !== "read" && input.repository !== undefined && recordedNamed === undefined) {
       if (input.number === undefined) {
         return yield* new PullRequestForgeError({
           local: "repository-unmatched",
@@ -976,7 +1018,7 @@ const make = Effect.gen(function* () {
         }
         // A read shows a repository no checkout holds on the recorded PR's forge or the project's
         // own host, so an edit, reply, review or merge goes there too.
-        if (intent === "rerun" || (project.repositoryIdentity == null && !namesRecorded)) {
+        if (intent === "rerun" || project.repositoryIdentity == null) {
           return yield* new PullRequestForgeError({
             local: "repository-unmatched",
             detail: `No checkout of ${input.repository} with a recognised remote was found. Check the repository name or retry from a thread in that checkout.`,
@@ -984,10 +1026,6 @@ const make = Effect.gen(function* () {
         }
       }
     }
-    const branchRepository =
-      project.repositoryIdentity == null
-        ? undefined
-        : (sourceControlDefinitions.repositorySelector(project.repositoryIdentity) ?? undefined);
     const named =
       input.number !== undefined
         ? { number: input.number, repository: input.repository ?? branchRepository }
@@ -1001,8 +1039,7 @@ const make = Effect.gen(function* () {
       if (at.host === "unknown") {
         return yield* new PullRequestForgeError({
           local: "repository-unmatched",
-          detail:
-            "The address recorded for this branch's PR could not be read. Pass repository and number.",
+          detail: "The address this thread recorded for that PR could not be read.",
         });
       }
       const checkouts = yield* checkoutsOf(
@@ -1029,24 +1066,18 @@ const make = Effect.gen(function* () {
           detail: `Checkouts on several hosts are named ${named.repository}, so which PR is meant is unclear.`,
         });
       }
-      // No checkout holds the repository, but the thread recorded its forge. Only the PR it
-      // recorded is known to be there.
+      // No checkout holds the repository, but the thread recorded its forge. Only the PRs it
+      // recorded are known to be there.
       if (
         checkout === undefined &&
         input.repository !== undefined &&
-        input.number !== undefined &&
         ownNamed === undefined &&
-        recorded !== undefined &&
-        input.repository.toLowerCase() === recorded.repository &&
-        (yield* isOnAnotherForge(thread, project, recorded, intent))
+        elsewhere.length > 0
       ) {
-        if (!namesRecorded) {
-          return yield* new PullRequestForgeError({
-            local: "repository-unmatched",
-            detail: `No checkout of ${input.repository} was found, and this branch's PR there is on ${recorded.host}, not the project's forge. Retry from a thread in that checkout.`,
-          });
-        }
-        return yield* atRecorded(recorded);
+        return yield* new PullRequestForgeError({
+          local: "repository-unmatched",
+          detail: `No checkout of ${input.repository} was found, and this thread's PRs there are on ${[...new Set(elsewhere.map((record) => record.host))].join(", ")}, not the project's forge. Retry from a thread in that checkout.`,
+        });
       }
       const resolved = resolveTarget(
         checkout === undefined ? named : { ...named, host: checkout.host },
@@ -1080,11 +1111,13 @@ const make = Effect.gen(function* () {
     });
     // A call without a number means the branch's PR, at the address the thread recorded.
     const { target, cwd } =
-      input.number === undefined &&
-      recorded !== undefined &&
-      (yield* isOnAnotherForge(thread, project, recorded, intent))
-        ? yield* atRecorded(recorded)
-        : yield* atNamed;
+      recordedNamed !== undefined
+        ? yield* atRecorded(recordedNamed)
+        : input.number === undefined &&
+            recorded !== undefined &&
+            (yield* isOnAnotherForge(thread, project, recorded, intent))
+          ? yield* atRecorded(recorded)
+          : yield* atNamed;
     const ref: PullRequestRef = {
       projectId: project.id,
       host: target.host,
