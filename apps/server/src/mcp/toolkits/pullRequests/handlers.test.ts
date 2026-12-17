@@ -369,7 +369,16 @@ const realForges = Effect.fn("realForges")(function* (options: {
           mergedAt: null,
           closedAt: null,
           reviewers: [],
-          checks: [],
+          // A rerun is told only its checks, so this one carries the PR it belongs to.
+          checks: [
+            {
+              name: "test",
+              status: "failure",
+              description: null,
+              url: null,
+              nativeId: String(ref.number),
+            },
+          ],
           mergeCapabilities: { merge: true, squash: true, rebase: true },
           viewerPermissions: {
             actions: ["merge"],
@@ -383,6 +392,10 @@ const realForges = Effect.fn("realForges")(function* (options: {
       comment: record("respond"),
       submitReview: record("review"),
       runAction: record("merge"),
+      rerunChecks: ({ host, repository, checks }) =>
+        record("rerun")({ host, repository, number: Number(checks[0]!.nativeId) }).pipe(
+          Effect.as(checks.map(({ name }) => ({ name, rerun: true, detail: null }))),
+        ),
     });
   };
   const context = yield* Layer.build(
@@ -1966,20 +1979,23 @@ describe("source control tools", () => {
         ),
       };
       const { service, writes } = yield* realForges({ project, checkouts, urlOf: options.urlOf });
-      // The fake forges list no checks, so a rerun records the PR the handler asked for.
-      const reruns: Array<PullRequestRef> = [];
       const harness = yield* makeHarness({
         project,
         thread: options.thread,
         checkouts,
-        pullRequests: {
-          ...service,
-          activity: () => Effect.succeed(activity),
-          rerunChecks: (ref) => Effect.sync(() => void reruns.push(ref)).pipe(Effect.as([])),
-        },
+        pullRequests: { ...service, activity: () => Effect.succeed(activity) },
       });
-      return { harness, writes, reruns };
+      return { harness, writes };
     });
+    const SERVICE_WRITES = [
+      ...WRITES,
+      {
+        write: "rerun",
+        call: (harness: Harness, target: WriteTarget) => harness.call("ci_rerun", target),
+      },
+    ];
+    const servedBy = (host: string, repository: string, number: number) =>
+      SERVICE_WRITES.map(({ write }) => ({ write, host, repository, number }));
     const pullUrl = ({
       host,
       repository,
@@ -1998,37 +2014,23 @@ describe("source control tools", () => {
     // The SSH host names no forge, so only that server's answer says whether it is github.com.
     it.effect("writes nothing once the remote's SSH host serves another PR by that name", () =>
       Effect.gen(function* () {
-        const { harness, writes, reruns } = yield* serve({
+        const { harness, writes } = yield* serve({
           identity: sshRemote("git.acme.com", "t3tools/t3code", "github"),
           thread: branchThread(makeLink(3)),
           urlOf: pullUrl,
         });
         const reads = [];
         for (const target of [{}, { number: 3 }, { repository: "t3tools/t3code", number: 3 }]) {
-          for (const { call } of WRITES) yield* call(harness, target).pipe(Effect.exit);
-          yield* harness.call("ci_rerun", target).pipe(Effect.exit);
+          for (const { call } of SERVICE_WRITES) yield* call(harness, target).pipe(Effect.exit);
           reads.push(yield* harness.call("pull_request_read", target).pipe(Effect.exit));
         }
         expect(writes).toEqual([]);
-        // A rerun asks the pull request service for the recorded PR, which it serves or refuses.
-        expect(reruns.map(({ host, number }) => `${host}#${number}`)).toEqual([
-          "github.com#3",
-          "github.com#3",
-          "github.com#3",
-        ]);
         expect(reads.map(Exit.isFailure)).toEqual([true, true, true]);
         // A PR the thread never recorded is the remote's own.
-        for (const { call } of WRITES) {
+        for (const { call } of SERVICE_WRITES) {
           yield* call(harness, { repository: "t3tools/t3code", number: 5 });
         }
-        expect(writes).toEqual(
-          WRITES.map(({ write }) => ({
-            write,
-            host: "git.acme.com",
-            repository: "t3tools/t3code",
-            number: 5,
-          })),
-        );
+        expect(writes).toEqual(servedBy("git.acme.com", "t3tools/t3code", 5));
       }),
     );
 
@@ -2037,21 +2039,29 @@ describe("source control tools", () => {
         const recordedUrl = "https://code.acme.com/group/app/-/merge_requests/3";
         const { harness, writes } = yield* serve({
           identity: sshRemote("ssh.code.acme.com", "group/app", "gitlab"),
-          thread: branchThread(
-            makeLink(3, { host: "code.acme.com", repository: "group/app", url: recordedUrl }),
-          ),
+          thread: {
+            ...branchThread(
+              makeLink(3, { host: "code.acme.com", repository: "group/app", url: recordedUrl }),
+            ),
+            // The same PR under the alias is not a second one.
+            pullRequests: [
+              makeLink(3, {
+                host: "ssh.code.acme.com",
+                repository: "group/app",
+                url: recordedUrl,
+              }),
+            ],
+          },
           urlOf: ({ repository, number }) =>
             `https://code.acme.com/${repository}/-/merge_requests/${number}`,
         });
-        yield* harness.call("pull_request_read", {});
-        for (const { call } of WRITES) yield* call(harness, {});
+        const targets = [{}, { number: 3 }, { repository: "group/app", number: 3 }];
+        for (const target of targets) {
+          yield* harness.call("pull_request_read", target);
+          for (const { call } of SERVICE_WRITES) yield* call(harness, target);
+        }
         expect(writes).toEqual(
-          WRITES.map(({ write }) => ({
-            write,
-            host: "ssh.code.acme.com",
-            repository: "group/app",
-            number: 3,
-          })),
+          targets.flatMap(() => servedBy("ssh.code.acme.com", "group/app", 3)),
         );
       }),
     );
@@ -2077,7 +2087,7 @@ describe("source control tools", () => {
             urlOf: pullUrl,
           });
           const target = { repository: "group/api", number };
-          for (const { call } of WRITES) yield* call(harness, target).pipe(Effect.exit);
+          for (const { call } of SERVICE_WRITES) yield* call(harness, target).pipe(Effect.exit);
           const read = yield* harness.call("pull_request_read", target).pipe(Effect.exit);
           expect(writes).toEqual([]);
           expect(Exit.isFailure(read)).toBe(true);
@@ -2097,16 +2107,75 @@ describe("source control tools", () => {
         expect(yield* harness.call("pull_request_read", target)).toMatchObject({
           host: "gitlab.com",
         });
-        for (const { call } of WRITES) yield* call(harness, target);
-        expect(writes).toEqual(
-          WRITES.map(({ write }) => ({
-            write,
-            host: "gitlab.com",
-            repository: "group/api",
-            number: 7,
-          })),
-        );
+        for (const { call } of SERVICE_WRITES) yield* call(harness, target);
+        expect(writes).toEqual(servedBy("gitlab.com", "group/api", 7));
       }),
+    );
+
+    // One repository and number recorded on the project's forge and on another names two PRs.
+    const twin = (host: "github.com" | "gitlab.com") =>
+      makeLink(7, {
+        host,
+        url: `https://${host}/t3tools/t3code/${host === "github.com" ? "pull" : "-/merge_requests"}/7`,
+      });
+    const twins = [
+      { records: "two links", thread: makeThread([twin("github.com"), twin("gitlab.com")]) },
+      {
+        records: "a branch PR on the project's forge",
+        thread: { ...branchThread(twin("github.com")), pullRequests: [twin("gitlab.com")] },
+        branchHost: "github.com",
+      },
+      {
+        records: "a branch PR on the other forge",
+        thread: { ...branchThread(twin("gitlab.com")), pullRequests: [twin("github.com")] },
+        branchHost: "gitlab.com",
+      },
+    ];
+    const serveTwins = (thread: PullRequestTestThread, nestedCheckout: boolean) =>
+      serve({
+        identity: makeProject().repositoryIdentity!,
+        thread,
+        folders: nestedCheckout
+          ? { mirror: sshRemote("gitlab.com", "t3tools/t3code", "gitlab") }
+          : {},
+        urlOf: (ref) => (ref.host === "gitlab.com" ? twin("gitlab.com").url : pullUrl(ref)),
+      });
+
+    it.effect.each(
+      twins.flatMap((twinned) =>
+        [true, false].map((nestedCheckout) => ({ ...twinned, nestedCheckout })),
+      ),
+    )(
+      "refuses a number recorded on two forges by $records, nested checkout: $nestedCheckout",
+      ({ thread, nestedCheckout }) =>
+        Effect.gen(function* () {
+          const { harness, writes } = yield* serveTwins(thread, nestedCheckout);
+          for (const target of [{ number: 7 }, { repository: "t3tools/t3code", number: 7 }]) {
+            for (const { call } of SERVICE_WRITES) {
+              const error = yield* call(harness, target).pipe(Effect.flip);
+              expect(error).toMatchObject({ local: "several-repositories" });
+            }
+            const read = yield* harness.call("pull_request_read", target).pipe(Effect.flip);
+            expect(read).toMatchObject({ local: "several-repositories" });
+          }
+          expect(writes).toEqual([]);
+          // A number only the project's forge could hold stays unambiguous.
+          for (const { call } of SERVICE_WRITES) yield* call(harness, { number: 8 });
+          expect(writes).toEqual(servedBy("github.com", "T3Tools/T3Code", 8));
+        }),
+    );
+
+    it.effect.each(twins.filter((twinned) => twinned.branchHost !== undefined))(
+      "still sends the branch's PR where it was recorded beside $records",
+      ({ thread, branchHost }) =>
+        Effect.gen(function* () {
+          const { harness, writes } = yield* serveTwins(thread, true);
+          expect(yield* harness.call("pull_request_read", {})).toMatchObject({ host: branchHost });
+          for (const { call } of SERVICE_WRITES) yield* call(harness, {});
+          // The project's remote spells its repository in its own case.
+          const repository = branchHost === "github.com" ? "T3Tools/T3Code" : "t3tools/t3code";
+          expect(writes).toEqual(servedBy(branchHost!, repository, 7));
+        }),
     );
   });
 

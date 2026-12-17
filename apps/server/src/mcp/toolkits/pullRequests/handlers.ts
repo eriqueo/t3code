@@ -951,6 +951,7 @@ const make = Effect.gen(function* () {
     // repository is placed on the project's forge by guess.
     const namedRepository = (input.repository ?? branchRepository)?.toLowerCase();
     const elsewhere: Array<ResolvedTarget> = [];
+    let onProjectForge: ResolvedTarget | undefined;
     if (input.number !== undefined && namedRepository !== undefined) {
       const records = [
         ...(recorded === undefined ? [] : [recorded]),
@@ -961,19 +962,22 @@ const make = Effect.gen(function* () {
       ];
       for (const record of records) {
         if (
-          record.repository === namedRepository &&
-          !elsewhere.some((seen) => threadPullRequestKeysEqual(seen, record)) &&
-          (yield* isOnAnotherForge(thread, project, record, intent))
+          record.repository !== namedRepository ||
+          elsewhere.some((seen) => threadPullRequestKeysEqual(seen, record))
         ) {
-          elsewhere.push(record);
+          continue;
         }
+        if (yield* isOnAnotherForge(thread, project, record, intent)) elsewhere.push(record);
+        else if (record.number === input.number) onProjectForge = record;
       }
     }
     const exact = elsewhere.filter((record) => record.number === input.number);
-    if (exact.length > 1) {
+    // The PRs the number could mean. Spellings of the project's own forge count once.
+    const meant = onProjectForge === undefined ? exact : [onProjectForge, ...exact];
+    if (meant.length > 1) {
       return yield* new PullRequestForgeError({
         local: "several-repositories",
-        detail: `This thread recorded ${input.repository ?? namedRepository} #${input.number} on several hosts (${exact.map((record) => record.host).join(", ")}), so which PR is meant is unclear.`,
+        detail: `This thread recorded ${input.repository ?? namedRepository} #${input.number} on several hosts (${meant.map((record) => record.host).join(", ")}), so which PR is meant is unclear.`,
       });
     }
     const recordedNamed = exact[0];
