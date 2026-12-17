@@ -47,13 +47,8 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
     !row.message.streaming && !row.suppressEmptyResponse && text.trim().length === 0
       ? gt`(empty response)`
       : text;
-  const stopHookFeedback =
-    row.projectedItem?.item.type === "assistant_message"
-      ? row.projectedItem.item.stopHookFeedback
-      : undefined;
-
-  if (stopHookFeedback !== undefined && !row.message.streaming) {
-    return <RewrittenAnswerRow text={messageText} stopHookFeedback={stopHookFeedback} />;
+  if (row.rewrittenAfterFeedback !== undefined) {
+    return <RewrittenAnswerRow text={messageText} stopHookFeedback={row.rewrittenAfterFeedback} />;
   }
 
   return (

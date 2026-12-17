@@ -3,6 +3,7 @@ import { msg, plural, part } from "gt-react";
 import {
   selectRetainedTurnFoldAssistantIds,
   selectSupersededTurnFoldAssistantIds,
+  TURN_FOLD_MIN_ANSWER_LENGTH,
   turnItemFoldReplyEntry,
   type TurnFoldReplyEntry,
 } from "@t3tools/client-runtime/turn-fold-replies";
@@ -681,6 +682,8 @@ type MessagesTimelineRowContent =
       showAssistantCopyButton: boolean;
       assistantCopyStreaming: boolean;
       revertTurnCount?: number | undefined;
+      /** Set when a later reply restated this Stop-hook-marked one: the hook's reason. */
+      rewrittenAfterFeedback?: string;
       /** Another of your messages follows directly, so the two sit closer together. */
       groupedWithNext?: boolean;
       /** Another of your messages sits directly above, so the joined corners tighten. */
@@ -1170,6 +1173,7 @@ function timelineEntryToTurnFoldReplyEntry(entry: TimelineEntry): TurnFoldReplyE
       text: entry.message.text,
       phase: assistantItem?.phase,
       delivery: assistantItem?.delivery,
+      stopHookRejected: assistantItem?.stopHookFeedback !== undefined,
     };
   }
   if (entry.kind === "work") {
@@ -1291,14 +1295,19 @@ function turnGroupIsStreaming(group: TurnGroup): boolean {
 }
 
 /**
- * Replies the shared fold rules keep visible in settled turns, and the resent
- * ones they fold even when final. Pass the entries before tool visibility
- * filtering: hidden tools still count as work.
+ * Replies the shared fold rules keep visible in settled turns, the resent ones
+ * they fold even when final, and the Stop-hook-marked ones a later reply
+ * restated. Pass the entries before tool visibility filtering: hidden tools
+ * still count as work.
  */
 function deriveFoldAssistantEntryIds(
   timelineEntries: ReadonlyArray<TimelineEntry>,
   separateWakeRunIds?: ReadonlySet<RunId>,
-): { retained: ReadonlySet<string>; superseded: ReadonlySet<string> } {
+): {
+  retained: ReadonlySet<string>;
+  superseded: ReadonlySet<string>;
+  rewritten: ReadonlySet<string>;
+} {
   // Cards and events that never fold are still work in the response they sit in.
   const { groupsByRunId } = groupTimelineEntriesByTurn(
     timelineEntries,
@@ -1309,6 +1318,7 @@ function deriveFoldAssistantEntryIds(
   );
   const retained = new Set<string>();
   const superseded = new Set<string>();
+  const rewritten = new Set<string>();
   for (const group of groupsByRunId.values()) {
     if (turnGroupIsStreaming(group)) continue;
     const steerIndexes = new Set(group.steerSegments.map((segment) => segment.startIndex));
@@ -1320,18 +1330,33 @@ function deriveFoldAssistantEntryIds(
       if (reply !== null) replies.push(reply);
     }
     for (const id of selectRetainedTurnFoldAssistantIds(replies)) retained.add(id);
-    for (const id of selectSupersededTurnFoldAssistantIds(replies)) superseded.add(id);
+    // Only exact resends leave the fold; a restated, marked reply stays as its one-line row.
+    const unmarked = replies.map((reply) =>
+      reply.kind === "assistant" ? { ...reply, stopHookRejected: false } : reply,
+    );
+    for (const id of selectSupersededTurnFoldAssistantIds(unmarked)) superseded.add(id);
+    const restated = selectSupersededTurnFoldAssistantIds(replies);
+    for (const id of restated) rewritten.add(id);
+    // Only finished answers get marked, and older ones carry no final-answer phase.
+    for (const reply of replies) {
+      if (
+        reply.kind === "assistant" &&
+        reply.stopHookRejected === true &&
+        !restated.has(reply.id) &&
+        reply.text.trim().length >= TURN_FOLD_MIN_ANSWER_LENGTH
+      ) {
+        retained.add(reply.id);
+      }
+    }
   }
-  return { retained, superseded };
+  return { retained, superseded, rewritten };
 }
 
 /** Replies a settled turn's fold leaves on screen. */
 function deriveFoldKeptReplyEntryIds(
   finalReplyIds: ReadonlySet<string>,
-  timelineEntries: ReadonlyArray<TimelineEntry>,
-  separateWakeRunIds: ReadonlySet<RunId>,
+  { retained, superseded }: ReturnType<typeof deriveFoldAssistantEntryIds>,
 ): ReadonlySet<string> {
-  const { retained, superseded } = deriveFoldAssistantEntryIds(timelineEntries, separateWakeRunIds);
   return new Set([...finalReplyIds, ...retained].filter((id) => !superseded.has(id)));
 }
 
@@ -1878,8 +1903,10 @@ function deriveTimelineTurnFolds(
     liveSubagentEntryIds: liveSubagentCardEntryIds(timelineEntries),
     retainedAssistantReplyEntryIds: deriveFoldKeptReplyEntryIds(
       retainedAssistantReplyEntryIds(timelineEntries),
-      input.timelineEntries,
-      separateSubagentWakeRunIds(input.latestRun ?? null, activeVisualResponseRunIds),
+      deriveFoldAssistantEntryIds(
+        input.timelineEntries,
+        separateSubagentWakeRunIds(input.latestRun ?? null, activeVisualResponseRunIds),
+      ),
     ),
     resolve: m,
   });
@@ -1963,6 +1990,7 @@ export function deriveMessagesTimelineRows(
     input.toolCallVisibility === "zen"
       ? null
       : groupTimelineEntriesByTurn(timelineEntries, undefined, separateWakeRunIds);
+  const foldReplyIds = deriveFoldAssistantEntryIds(input.timelineEntries, separateWakeRunIds);
   const foldsByAnchorEntryId =
     turnGroups === null
       ? new Map<string, TurnFold>()
@@ -1976,8 +2004,7 @@ export function deriveMessagesTimelineRows(
           liveSubagentEntryIds,
           retainedAssistantReplyEntryIds: deriveFoldKeptReplyEntryIds(
             retainedAssistantReplyIds,
-            input.timelineEntries,
-            separateWakeRunIds,
+            foldReplyIds,
           ),
           resolve,
         });
@@ -2663,6 +2690,11 @@ export function deriveMessagesTimelineRows(
         embeddedResultRunIds.has(timelineEntry.message.runId),
       showAssistantCopyButton: showAssistantMeta,
       assistantCopyStreaming: timelineEntry.message.streaming || assistantResponseStillInProgress,
+      ...(foldReplyIds.rewritten.has(timelineEntry.id) &&
+      timelineEntry.projectedItem?.item.type === "assistant_message" &&
+      timelineEntry.projectedItem.item.stopHookFeedback !== undefined
+        ? { rewrittenAfterFeedback: timelineEntry.projectedItem.item.stopHookFeedback }
+        : {}),
       revertTurnCount:
         timelineEntry.message.role === "user"
           ? revertTurnCountByUserMessageId.get(timelineEntry.message.id)
@@ -3279,6 +3311,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.showAssistantCopyButton === bm.showAssistantCopyButton &&
         a.assistantCopyStreaming === bm.assistantCopyStreaming &&
         a.revertTurnCount === bm.revertTurnCount &&
+        a.rewrittenAfterFeedback === bm.rewrittenAfterFeedback &&
         a.groupedWithNext === bm.groupedWithNext &&
         a.groupedWithPrevious === bm.groupedWithPrevious &&
         a.continuesSteer === bm.continuesSteer

@@ -1019,6 +1019,89 @@ describe("MessagesTimeline messages", () => {
     expect((globalThis as { __t3Xss?: number }).__t3Xss).toBeUndefined();
   });
 
+  const ANSWER =
+    "The nightly export now finishes in four minutes because the report query reads one indexed " +
+    "table instead of joining three. Totals match the old output on every sampled account, and " +
+    "the retry path was exercised by stopping the worker halfway through a batch.";
+  const REWRITE = `${ANSWER} Nothing else changed.`;
+  const SIGN_OFF = "Filed the follow-up note. All set.";
+  it.each([
+    // Antigravity guesses the mark from later text; older rows have no final-answer phase.
+    { name: "an inferred mark before a sign-off", feedback: "", later: SIGN_OFF },
+    // A Claude hook can ask for a chore, which the agent answers with a sign-off.
+    {
+      name: "a hook block before a sign-off",
+      feedback: "File the note.",
+      later: SIGN_OFF,
+      phase: "final_answer",
+      hookNotice: true,
+    },
+    {
+      name: "an older hook block with a notice before the sign-off",
+      feedback: "File the note.",
+      later: SIGN_OFF,
+      hookNotice: true,
+    },
+    {
+      name: "a rewritten answer",
+      feedback: "Name the totals.",
+      later: REWRITE,
+      phase: "final_answer",
+      hookNotice: true,
+      rewritten: true,
+    },
+    { name: "an answer before a steer", feedback: "", later: REWRITE, steer: true },
+  ] as const)("shows the replies that still count after $name", async (scenario) => {
+    const runId = RunId.make("run-1");
+    const reply = (id: string, text: string, fields: Record<string, unknown> = {}): Entry => ({
+      ...(message(text, { role: "assistant", runId }, id) as Extract<Entry, { kind: "message" }>),
+      projectedItem: v2Item("assistant_message", { id, text, streaming: false, ...fields }),
+    });
+    await using screen = await renderTimeline(
+      [
+        message("Speed up the export", { runId, inputIntent: "turn_start" }, "prompt"),
+        reply("answer", ANSWER, {
+          stopHookFeedback: scenario.feedback,
+          ...("phase" in scenario ? { phase: scenario.phase } : {}),
+        }),
+        ...("hookNotice" in scenario
+          ? [
+              work("hook-notice", {
+                runId,
+                itemType: "notification",
+                label: "Stop hook asked Claude to continue",
+                tone: "info",
+              }),
+            ]
+          : []),
+        ...("steer" in scenario
+          ? [message("Also list the totals", { runId, inputIntent: "steer" }, "steer")]
+          : []),
+        reply("later", scenario.later, { phase: "final_answer" }),
+      ],
+      {
+        latestRun: {
+          runId,
+          status: "completed",
+          startedAt: CREATED_AT,
+          completedAt: CREATED_AT,
+        },
+      },
+    );
+    const shown = screen.text().split(ANSWER.slice(0, 40)).length - 1;
+    const affordances = screen.container.querySelectorAll("[data-rewritten-answer]");
+    if ("rewritten" in scenario) {
+      expect(shown).toBe(1);
+      expect(affordances).toHaveLength(1);
+      await click(screen.button(/Name the totals/));
+      expect(screen.text().split(ANSWER.slice(0, 40)).length - 1).toBe(2);
+    } else {
+      expect(affordances).toHaveLength(0);
+      expect(screen.text()).toContain(ANSWER);
+      expect(screen.text()).toContain(scenario.later);
+    }
+  });
+
   const disclosureModes = ["inline", "delayed"];
   it.each(disclosureModes)("keeps the scroll position when toggling %s output", async (mode) => {
     const inline = mode === "inline" || mode === "at-end";

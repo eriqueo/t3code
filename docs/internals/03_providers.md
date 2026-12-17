@@ -6,10 +6,10 @@ clients read declared capabilities, never provider names.
 
 ## Identity and integration shape
 
-When a Stop hook rejects an answer, the Claude and Antigravity adapters mark the assistant message,
-and the web timeline folds it into one line. Antigravity infers the rejection from text that arrives
-after a finished reply, so the mark also lands on answers a short sign-off merely follows. Anything
-that hides an answer outright must also see a later reply
+When a Stop hook rejects an answer, the Claude and Antigravity adapters mark the assistant message.
+The mark does not mean the answer was replaced: a hook can ask for a chore that ends in a short
+sign-off, and Antigravity infers the rejection from text that arrives after a finished reply.
+Anything that hides or collapses a marked answer must also see a later reply
 [restate it](../../packages/shared/src/turnFoldReplies.ts).
 
 - **App IDs are primary; provider IDs are refs.** Never match native provider IDs globally without
