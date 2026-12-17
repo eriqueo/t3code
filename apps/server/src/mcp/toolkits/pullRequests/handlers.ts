@@ -571,19 +571,24 @@ const make = Effect.gen(function* () {
     });
   });
 
-  /** The thread's checkouts of a repository named as owner/repo, by what their remotes say now. */
+  /** The thread's checkouts, or the `folder` given, of a repository named as owner/repo. */
   const checkoutsOf = Effect.fn("PullRequestsToolkit.checkoutsOf")(function* (
     thread: OrchestrationV2ThreadShell,
     project: OrchestrationProjectShell,
     repository: string,
     repositoriesOf: (identity: RepositoryIdentity) => ReturnType<typeof ownPullRequestRepositories>,
     operation: "read" | "create" | "rerun" | "write" = "read",
+    folder?: string,
   ) {
     const own = thread.worktreePath ?? project.workspaceRoot;
-    const paths = new Set([
-      ...((yield* isOwnRepository(own, project)) ? [own] : []),
-      ...(yield* repositoryFolders(thread)).map((folder) => folder.path),
-    ]);
+    const paths = new Set(
+      folder !== undefined
+        ? [folder]
+        : [
+            ...((yield* isOwnRepository(own, project)) ? [own] : []),
+            ...(yield* repositoryFolders(thread)).map((found) => found.path),
+          ],
+    );
     const matches = yield* Effect.forEach(
       paths,
       (cwd) =>
@@ -988,9 +993,9 @@ const make = Effect.gen(function* () {
       });
     }
     const recordedNamed = exact[0];
+    const own = thread.worktreePath ?? project.workspaceRoot;
     // A write that names a repository goes where pull_request_read shows that PR, or nowhere.
-    // The project's own remote settles that, except for a rerun, which wants a checkout. Anything
-    // else is found among the checkouts' current remotes, never on a guessed host.
+    // As for a read, the thread's checkouts say where that is, never a guessed host.
     if (intent !== "read" && input.repository !== undefined && recordedNamed === undefined) {
       if (input.number === undefined) {
         return yield* new PullRequestForgeError({
@@ -998,43 +1003,57 @@ const make = Effect.gen(function* () {
           detail: `Pass the PR number when specifying a repository to ${intent === "rerun" ? "rerun checks" : "change a PR"}.`,
         });
       }
-      if (intent === "rerun" || ownNamed === undefined) {
-        const [checkout, ...others] = yield* checkoutsOf(
-          thread,
-          project,
-          input.repository,
-          ownPullRequestRepositories,
-          intent,
-        );
-        if (checkout !== undefined) {
-          const { host, repository, cwd, identity } = checkout;
-          if (others.some((other) => other.host !== host || other.repository !== repository)) {
-            return yield* new PullRequestForgeError({
-              local: "several-repositories",
-              detail: `Several forge repositories match ${input.repository}. Retry from a project with one matching repository.`,
-            });
-          }
-          const named = { host, repository, number: input.number };
-          const target = yield* resolveTarget(named, projectAt(project, identity)).pipe(
-            Effect.catchTags({
-              PullRequestUrlUnavailableError: (cause) =>
-                new PullRequestForgeError({
-                  local: "unknown-host",
-                  detail: `T3 could not identify the forge for ${input.repository}. Check its remote and the source control connection.`,
-                  cause,
-                }),
-            }),
-          );
-          return { thread, project, target, ref: { projectId: project.id, ...named }, cwd };
-        }
-        // A read shows a repository no checkout holds on the recorded PR's forge or the project's
-        // own host, so an edit, reply, review or merge goes there too.
-        if (intent === "rerun" || project.repositoryIdentity == null) {
+      const { repository: wanted } = input;
+      const checkoutsIn = (folder?: string) =>
+        checkoutsOf(thread, project, wanted, ownPullRequestRepositories, intent, folder);
+      // The thread's own checkout of the project's repository settles it, as it does a read,
+      // whatever its other folders hold. A rerun still wants them all to agree.
+      const inOwn = intent === "write" && ownNamed !== undefined ? yield* checkoutsIn(own) : [];
+      const [checkout, ...others] = inOwn.length > 0 ? inOwn : yield* checkoutsIn();
+      if (checkout !== undefined) {
+        const { host, repository, cwd, identity } = checkout;
+        if (others.some((other) => other.host !== host || other.repository !== repository)) {
           return yield* new PullRequestForgeError({
-            local: "repository-unmatched",
-            detail: `No checkout of ${input.repository} with a recognised remote was found. Check the repository name or retry from a thread in that checkout.`,
+            local: "several-repositories",
+            detail: `Several forge repositories match ${input.repository}. Retry from a project with one matching repository.`,
           });
         }
+        // The thread recorded this number on the project's forge, but a read would show the
+        // checkout's, which is another: either PR could be meant.
+        if (
+          onProjectForge !== undefined &&
+          host !== onProjectForge.host &&
+          host !==
+            pullRequestSyncKey(
+              { projectId: project.id, repository: input.repository, number: input.number },
+              project.repositoryIdentity,
+            )?.host
+        ) {
+          return yield* new PullRequestForgeError({
+            local: "several-repositories",
+            detail: `This thread recorded ${input.repository} #${input.number} on ${onProjectForge.host}, but its checkout is on ${host}, so which PR is meant is unclear.`,
+          });
+        }
+        const named = { host, repository, number: input.number };
+        const target = yield* resolveTarget(named, projectAt(project, identity)).pipe(
+          Effect.catchTags({
+            PullRequestUrlUnavailableError: (cause) =>
+              new PullRequestForgeError({
+                local: "unknown-host",
+                detail: `T3 could not identify the forge for ${input.repository}. Check its remote and the source control connection.`,
+                cause,
+              }),
+          }),
+        );
+        return { thread, project, target, ref: { projectId: project.id, ...named }, cwd };
+      }
+      // A read shows a repository no checkout holds on the recorded PR's forge or the project's
+      // own host, so an edit, reply, review or merge goes there too.
+      if (intent === "rerun" || project.repositoryIdentity == null) {
+        return yield* new PullRequestForgeError({
+          local: "repository-unmatched",
+          detail: `No checkout of ${input.repository} with a recognised remote was found. Check the repository name or retry from a thread in that checkout.`,
+        });
       }
     }
     const named =
@@ -1044,7 +1063,6 @@ const make = Effect.gen(function* () {
           ? null
           : { number: branchPullRequest.number, repository: branchPullRequest.repository };
     if (named === null) return yield* new PullRequestBranchHasNoneError();
-    const own = thread.worktreePath ?? project.workspaceRoot;
     /** The recorded PR, read from the checkout that holds it if one still does. */
     const atRecorded = Effect.fnUntraced(function* (at: ResolvedTarget) {
       if (at.host === "unknown") {
@@ -1090,8 +1108,11 @@ const make = Effect.gen(function* () {
           detail: `No checkout of ${input.repository} was found, and this thread's PRs there are on ${[...new Set(elsewhere.map((record) => record.host))].join(", ")}, not the project's forge. Retry from a thread in that checkout.`,
         });
       }
+      // A checkout's own key, as a write uses: a bare Azure DevOps name builds no address there.
       const resolved = resolveTarget(
-        checkout === undefined ? named : { ...named, host: checkout.host },
+        checkout === undefined
+          ? named
+          : { ...named, host: checkout.host, repository: checkout.repository },
         checkout === undefined ? project : projectAt(project, checkout.identity),
       );
       const target = yield* resolved.pipe(
