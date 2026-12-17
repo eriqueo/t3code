@@ -48,6 +48,7 @@ import {
 } from "../../../pullRequest/pullRequestSyncKey.ts";
 import { sourceControlDefinitions } from "../../../sourceControl/sourceControlDefinitions.ts";
 import {
+  isThreadPullRequestDismissed,
   legacyThreadPullRequestKey,
   normalizeThreadPullRequestKey,
   resolveThreadPullRequestChains,
@@ -912,17 +913,23 @@ const make = Effect.gen(function* () {
     if (project === undefined) {
       return yield* new PullRequestProjectNotFoundError({ repository: input.repository ?? "" });
     }
+    const links = threadPullRequestsOf(thread);
+    const visibleLinks = visibleThreadPullRequests(links);
     // Status sync sets branchPullRequest later, so a PR this thread just opened counts too,
     // unless it is another branch's.
     const opened =
       thread.branchPullRequest === null || thread.branchPullRequest === undefined
-        ? threadPullRequestsOf(thread).findLast(
+        ? visibleLinks.findLast(
             (link) =>
               link.source === "created" &&
               (link.snapshot === null || link.snapshot.headBranch === thread.branch),
           )
         : undefined;
-    const branchPullRequest = thread.branchPullRequest ?? opened ?? null;
+    const branchLink = thread.branchPullRequest ?? opened ?? null;
+    const branchPullRequest =
+      branchLink !== null && !isThreadPullRequestDismissed(links, branchLink.url)
+        ? branchLink
+        : null;
     // The address the thread recorded for it, which reads and writes share.
     const recorded: ResolvedTarget | undefined =
       branchPullRequest === null
@@ -955,7 +962,7 @@ const make = Effect.gen(function* () {
     if (input.number !== undefined && namedRepository !== undefined) {
       const records = [
         ...(recorded === undefined ? [] : [recorded]),
-        ...threadPullRequestsOf(thread).map((link) => ({
+        ...visibleLinks.map((link) => ({
           ...normalizeThreadPullRequestKey(link),
           url: canonicalizeGitCafePullRequestUrl(link.url),
         })),

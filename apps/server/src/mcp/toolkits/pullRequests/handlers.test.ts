@@ -2177,6 +2177,30 @@ describe("source control tools", () => {
           expect(writes).toEqual(servedBy(branchHost!, repository, 7));
         }),
     );
+
+    const dismissedTwin = makeLink(7, { ...twin("gitlab.com"), source: "stack-dismissed" });
+    it.effect.each([
+      { records: "a stack member", thread: makeThread([dismissedTwin]) },
+      {
+        records: "the branch PR",
+        thread: {
+          ...branchThread(twin("gitlab.com")),
+          pullRequests: [twin("github.com"), dismissedTwin],
+        },
+      },
+    ])("ignores a dismissed PR recorded as $records", ({ thread }) =>
+      Effect.gen(function* () {
+        const { harness, writes } = yield* serveTwins(thread, false);
+        const target = { repository: "t3tools/t3code", number: 7 };
+        expect(yield* harness.call("pull_request_read", target)).toMatchObject({
+          host: "github.com",
+        });
+        for (const { call } of SERVICE_WRITES) yield* call(harness, target);
+        const error = yield* harness.call("pull_request_read", {}).pipe(Effect.flip);
+        expect(error).toMatchObject({ _tag: "PullRequestBranchHasNoneError" });
+        expect(writes).toEqual(servedBy("github.com", "T3Tools/T3Code", 7));
+      }),
+    );
   });
 
   it.effect.each([true, false])(

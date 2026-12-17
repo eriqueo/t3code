@@ -5,6 +5,7 @@ import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 export { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 
 export const {
+  isThreadPullRequestDismissed,
   normalizeThreadPullRequestKey,
   legacyThreadPullRequestKey,
   threadPullRequestKeysEqual,
