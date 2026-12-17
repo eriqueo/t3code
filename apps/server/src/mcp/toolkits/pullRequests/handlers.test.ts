@@ -1780,6 +1780,109 @@ describe("source control tools", () => {
       }),
     );
 
+    // The project's repository, as the thread's own folder or worktree has it.
+    const worktree = "/workspace/worktree";
+    const inWorktree = { ...makeThread([]), worktreePath: worktree };
+    const own = (host: string, provider: string) => checkout(host, "t3tools/t3code", provider);
+    // Azure DevOps names a repository by its bare name, and its old host spells the key otherwise.
+    const legacyAzure: OrchestrationProjectShell["repositoryIdentity"] = {
+      canonicalKey: "contoso.visualstudio.com/project/_git/repo",
+      displayName: "project/_git/repo",
+      name: "repo",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "https://contoso.visualstudio.com/project/_git/repo",
+      },
+      provider: SourceControlProviderKind.make("azure-devops"),
+    };
+
+    it.effect.each([
+      {
+        folder: "its worktree on the project's forge",
+        thread: inWorktree,
+        cwd: worktree,
+        identity: root.repositoryIdentity,
+        url: "https://github.com/t3tools/t3code/pull/7",
+      },
+      {
+        folder: "its worktree on another forge",
+        thread: inWorktree,
+        cwd: worktree,
+        identity: own("gitlab.com", "gitlab"),
+        url: "https://gitlab.com/t3tools/t3code/-/merge_requests/7",
+      },
+      {
+        folder: "the project folder moved to another forge",
+        thread: makeThread([]),
+        cwd: root.workspaceRoot,
+        identity: own("gitlab.com", "gitlab"),
+        url: "https://gitlab.com/t3tools/t3code/-/merge_requests/7",
+      },
+      {
+        folder: "a legacy Azure DevOps project folder",
+        thread: makeThread([]),
+        cwd: root.workspaceRoot,
+        identity: legacyAzure,
+        project: makeProject(legacyAzure),
+        repository: "repo",
+        written: "contoso/project/_git/repo",
+        url: "https://dev.azure.com/contoso/project/_git/repo/pullrequest/7",
+      },
+    ])(
+      "writes the project's repository where $folder reads it",
+      ({ thread, cwd, identity, project, repository, written, url }) =>
+        Effect.gen(function* () {
+          const { harness, writes } = yield* readsAndWrites({
+            thread,
+            checkouts: { [cwd]: identity },
+            ...(project === undefined ? {} : { project }),
+          });
+          const target = { repository: repository ?? "T3Tools/T3Code", number: 7 };
+          expect(yield* harness.call("pull_request_read", target)).toMatchObject({ url });
+          for (const { call } of WRITES) {
+            expect(yield* call(harness, target)).toMatchObject({ url });
+          }
+          expect(writes).toEqual(writtenTo(new URL(url).host, written ?? "t3tools/t3code", 7));
+        }),
+    );
+
+    it.effect.each([
+      {
+        case: "its worktree cannot be identified",
+        thread: inWorktree,
+        checkouts: {},
+        local: "project-unreadable",
+      },
+      {
+        case: "the PR it linked is on another forge than its worktree",
+        thread: { ...makeThread([makeLink(7)]), worktreePath: worktree },
+        checkouts: { [worktree]: own("gitlab.com", "gitlab") },
+        local: "several-repositories",
+      },
+      {
+        case: "its branch PR is on another forge than its worktree",
+        thread: { ...branchThread, worktreePath: worktree },
+        checkouts: { [worktree]: own("gitlab.com", "gitlab") },
+        number: 3,
+        local: "several-repositories",
+      },
+    ])("writes nothing when $case", ({ thread, checkouts, number, local }) =>
+      Effect.gen(function* () {
+        const forge = recordingForge();
+        const harness = yield* makeHarness({ thread, checkouts, pullRequests: forge.pullRequests });
+        const target = { repository: "t3tools/t3code", number: number ?? 7 };
+        for (const { call } of [
+          ...WRITES,
+          { call: (on: Harness, at: WriteTarget) => on.call("ci_rerun", at) },
+        ]) {
+          const error = yield* call(harness, target).pipe(Effect.flip);
+          expect(error).toMatchObject({ local });
+        }
+        expect(forge.writes).toEqual([]);
+      }),
+    );
+
     // The branch's PR as the thread recorded it: by status sync, or when the thread opened it.
     const recorded = {
       ...branchThread,
