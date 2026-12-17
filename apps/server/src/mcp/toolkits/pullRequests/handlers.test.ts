@@ -1393,6 +1393,31 @@ describe("source control tools", () => {
     );
 
     it.effect.each([
+      { state: "its checkout present", folders: ["datax", "dx-mcp"] },
+      { state: "its checkout gone", folders: ["dx-mcp"] },
+    ])("writes the recorded branch PR with $state", ({ folders }) =>
+      Effect.gen(function* () {
+        const forge = recordingForge();
+        const harness = yield* makeHarness({
+          project: several(folders),
+          checkouts,
+          thread: {
+            ...makeThread([]),
+            branch: "topic",
+            branchPullRequest: {
+              ...makeLink(3, { repository: "contractorcto/datax" }),
+              projectId: PROJECT_ID,
+              url: "https://github.com/ContractorCTO/datax/pull/3",
+            },
+          },
+          pullRequests: forge.pullRequests,
+        });
+        for (const { call } of WRITES) yield* call(harness, {});
+        expect(forge.writes).toEqual(writtenTo("github.com", "contractorcto/datax", 3));
+      }),
+    );
+
+    it.effect.each([
       { case: "no checkout", input: { repository: "ContractorCTO/other", number: 7 } },
       { case: "only a repository", input: { repository: "ContractorCTO/datax" } },
       { case: "only a number", input: { number: 7 } },
@@ -1645,46 +1670,125 @@ describe("source control tools", () => {
       }),
     );
 
-    it.effect("writes nothing by default when the branch's PR is on another forge", () =>
-      Effect.gen(function* () {
-        const forge = recordingForge();
-        const opened = makeLink(9, {
+    // The branch's PR as the thread recorded it: by status sync, or when the thread opened it.
+    const recorded = {
+      ...branchThread,
+      branchPullRequest: {
+        ...makeLink(9, {
           host: "gitlab.com",
           repository: "group/api",
+          url: "https://gitlab.com/group/api/-/merge_requests/9",
+        }),
+        projectId: PROJECT_ID,
+      },
+    };
+    const opened = {
+      ...makeThread([
+        makeLink(9, {
+          host: "gitlab.com",
+          repository: "group/api",
+          url: "https://gitlab.com/group/api/-/merge_requests/9",
           source: "created",
           headBranch: "topic",
-        });
-        const harness = yield* makeHarness({
-          ...nested(["api"]),
-          thread: { ...makeThread([opened]), branch: "topic" },
-          pullRequests: forge.pullRequests,
-        });
-        for (const { call } of WRITES) {
-          const error = yield* call(harness, {}).pipe(Effect.flip);
-          expect(error.message).toContain("group/api");
-        }
-        expect(forge.writes).toEqual([]);
-        for (const { call } of WRITES) {
-          yield* call(harness, { repository: "group/api", number: 9 });
-        }
-        expect(forge.writes).toEqual(writtenTo("gitlab.com", "group/api", 9));
+        }),
+      ]),
+      branch: "topic",
+    };
+    const readsAndWrites = (options: HarnessOptions) => {
+      const forge = recordingForge();
+      return makeHarness({
+        ...options,
+        pullRequests: { ...forge.pullRequests, activity: () => Effect.succeed(activity) },
+        git: { pullRequestDetail: () => Effect.succeed(detail) },
+      }).pipe(Effect.map((harness) => ({ harness, writes: forge.writes })));
+    };
+
+    it.effect.each([
+      { state: "a recorded PR and its nested checkout", thread: recorded, folders: ["api"] },
+      { state: "a recorded PR whose checkout is gone", thread: recorded, folders: [] },
+      { state: "a PR the thread opened", thread: opened, folders: ["api"] },
+    ])("reads and writes $state on the PR's own forge", ({ thread, folders }) =>
+      Effect.gen(function* () {
+        const { harness, writes } = yield* readsAndWrites({ ...nested(folders), thread });
+        const url = "https://gitlab.com/group/api/-/merge_requests/9";
+        expect(yield* harness.call("pull_request_read", {})).toMatchObject({ url });
+        for (const { call } of WRITES) expect(yield* call(harness, {})).toMatchObject({ url });
+        expect(writes).toEqual(writtenTo("gitlab.com", "group/api", 9));
       }),
     );
 
-    // An SSH host name can differ from the web one; no checkout then says the forge differs.
-    it.effect("still writes the branch's PR when the remote spells the host another way", () =>
+    it.effect("knows the recorded PR by name once its checkout is gone", () =>
+      Effect.gen(function* () {
+        const { harness, writes } = yield* readsAndWrites({ ...nested([]), thread: recorded });
+        const target = { repository: "Group/API", number: 9 };
+        expect(yield* harness.call("pull_request_read", target)).toMatchObject({
+          host: "gitlab.com",
+        });
+        for (const { call } of WRITES) yield* call(harness, target);
+        expect(writes).toEqual(writtenTo("gitlab.com", "group/api", 9));
+        // Nothing says where another PR of that repository lives; the project's forge is a guess.
+        for (const { call } of WRITES) {
+          const error = yield* call(harness, { ...target, number: 7 }).pipe(Effect.flip);
+          expect(error).toMatchObject({ local: "repository-unmatched" });
+        }
+        expect(writes).toHaveLength(WRITES.length);
+      }),
+    );
+
+    it.effect("writes nothing when the recorded PR's address cannot be read", () =>
+      Effect.gen(function* () {
+        const { harness, writes } = yield* readsAndWrites({
+          ...nested(["api"]),
+          thread: {
+            ...recorded,
+            branchPullRequest: { ...recorded.branchPullRequest, url: "group/api!9" },
+          },
+        });
+        for (const { call } of WRITES) {
+          const error = yield* call(harness, {}).pipe(Effect.flip);
+          expect(error).toMatchObject({ local: "repository-unmatched" });
+        }
+        expect(writes).toEqual([]);
+      }),
+    );
+
+    // A remote can spell the web host another way, by SSH alias or port; the forge is the same.
+    it.effect.each([
+      {
+        host: "ssh.acme.com",
+        kind: "github",
+        remoteUrl: "git@ssh.acme.com:t3tools/t3code.git",
+        url: "https://github.com/t3tools/t3code/pull/3",
+      },
+      {
+        host: "code.acme.com:8443",
+        kind: "gitlab",
+        remoteUrl: "https://code.acme.com:8443/t3tools/t3code.git",
+        url: "https://code.acme.com:8443/t3tools/t3code/-/merge_requests/3",
+      },
+    ])("keeps the branch's PR on the remote's $host", ({ host, kind, remoteUrl, url }) =>
       Effect.gen(function* () {
         const forge = recordingForge();
-        const own = checkout("ssh.acme.com", "t3tools/t3code", "github");
+        const own = {
+          ...checkout(host, "t3tools/t3code", kind)!,
+          locator: { source: "git-remote" as const, remoteName: "origin", remoteUrl },
+        };
         const options = nested([]);
         const harness = yield* makeHarness({
           ...options,
           project: { ...options.project, repositoryIdentity: own },
           checkouts: { [root.workspaceRoot]: own },
+          thread: {
+            ...branchThread,
+            branchPullRequest: {
+              ...makeLink(3, { url }),
+              projectId: PROJECT_ID,
+            },
+          },
           pullRequests: forge.pullRequests,
         });
         for (const { call } of WRITES) yield* call(harness, {});
-        expect(forge.writes).toEqual(writtenTo("ssh.acme.com", "t3tools/t3code", 3));
+        expect(forge.writes).toEqual(writtenTo(host, "t3tools/t3code", 3));
       }),
     );
 
