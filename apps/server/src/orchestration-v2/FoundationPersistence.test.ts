@@ -2146,7 +2146,7 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
         assert.isFalse(yield* worker.runOnce());
         const pending = Option.getOrThrow(yield* outbox.get(effectId));
         assert.equal(pending.status, "pending");
-        assert.equal(pending.lastError, "reading-spent");
+        assert.equal(pending.lastError, "automatic-start: reading-spent");
         assert.equal(pending.attemptCount, 0);
         const cancelled = yield* outbox.cancelUnsettled({
           threadId,

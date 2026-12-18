@@ -12,12 +12,12 @@ describe("Spec: Queue and Holds", () => {
   it.effect.each(["schedule", "relay"] as const)(
     "holds %s work and reuses its attempt identity after refresh",
     (source) => {
-      const attempts: string[] = [];
+      const attempts: Array<{ id: string; checkOnly: boolean }> = [];
       const story = Story.make({
         name: "automatic-start-account-hold",
-        automaticStartAdmission: ({ attemptId }) =>
+        automaticStartAdmission: ({ attemptId, checkOnly }) =>
           Effect.sync(() => {
-            attempts.push(attemptId);
+            attempts.push({ id: attemptId, checkOnly: checkOnly === true });
             return attempts.length === 1
               ? { kind: "hold", reason: "reading-spent" }
               : { kind: "allow" };
@@ -41,8 +41,11 @@ describe("Spec: Queue and Holds", () => {
         Story.succeed(Provider.startTurn),
         Story.emit(Provider.turnRunning(thread)),
         Story.projection(thread, () => {
-          assert.lengthOf(attempts, 2);
-          assert.equal(attempts[0], attempts[1]);
+          assert.deepEqual(
+            attempts.map((attempt) => attempt.checkOnly),
+            [false, true, false],
+          );
+          assert.lengthOf(new Set(attempts.map((attempt) => attempt.id)), 1);
         }),
         Story.emit(Provider.turnCompleted(thread)),
         Story.runs(thread, ["completed"]),

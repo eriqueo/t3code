@@ -37,7 +37,7 @@ export const isAutomaticStart = (message: OrchestrationV2ConversationMessage): b
 const replySchema = Schema.Union([
   Schema.Struct({
     schemaVersion: Schema.Literal(1),
-    kind: Schema.Literals(["reserved", "already-reserved"]),
+    kind: Schema.Literals(["available", "reserved", "already-reserved"]),
     observedAtMs: Schema.Number,
   }),
   Schema.Struct({
@@ -103,6 +103,7 @@ type Start = {
   readonly attemptId: string;
   readonly threadId: string;
   readonly executionId: string;
+  readonly checkOnly?: boolean;
   readonly selection: ModelSelection;
 };
 type Admission =
@@ -130,6 +131,7 @@ export const layer = Layer.effect(
       attemptId,
       threadId,
       executionId,
+      checkOnly = false,
       selection,
     }: Start) {
       if (Option.isNone(managed)) return { kind: "allow" } satisfies Admission;
@@ -162,6 +164,7 @@ export const layer = Layer.effect(
             accountId,
             threadId,
             executionId,
+            checkOnly,
             ...reading,
           }),
           http.execute,
@@ -196,7 +199,9 @@ export const layer = Layer.effect(
       if (!response) return { kind: "hold", reason: "reading-stale" } satisfies Admission;
       if (response._tag === "Failure")
         return { kind: "hold", reason: response.failure } satisfies Admission;
-      if (response.success.kind === "reserved") return { kind: "allow" } satisfies Admission;
+      if (response.success.kind === (checkOnly ? "available" : "reserved")) {
+        return { kind: "allow" } satisfies Admission;
+      }
       if (response.success.kind === "deferred") {
         return { kind: "hold", reason: response.success.reason } satisfies Admission;
       }

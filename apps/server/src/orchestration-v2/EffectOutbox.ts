@@ -183,6 +183,7 @@ export type OrchestrationEffectStatusV2 = typeof OrchestrationEffectStatusV2.Typ
 
 /** Receipts deduplicate retries, and restart re-enqueues need far less than a week. Retain failed rows to keep deleted-thread worktrees. */
 export const SETTLED_EFFECT_RETENTION = Duration.days(7);
+export const AUTOMATIC_START_HOLD_PREFIX = "automatic-start: ";
 const PRUNE_BATCH_SIZE = 500;
 
 export interface OrchestrationEffectV2 {
@@ -661,7 +662,10 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               attempt_count = attempt_count + 1,
               lease_owner = ${workerId},
               updated_at = ${nowIso},
-              last_error = NULL
+              last_error = CASE
+                WHEN last_error LIKE ${AUTOMATIC_START_HOLD_PREFIX + "%"} THEN last_error
+                ELSE NULL
+              END
             WHERE effect_id = (
               SELECT candidate.effect_id
               FROM orchestration_v2_effect_outbox AS candidate

@@ -423,6 +423,7 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly threadId: ThreadId;
     readonly runId: RunId;
     readonly willRetry?: boolean;
+    readonly probeAutomaticStart?: boolean;
   }) => Effect.Effect<void, ProviderTurnStartError>;
   readonly failStartingRun: (input: {
     readonly threadId: ThreadId;
@@ -932,6 +933,7 @@ export const layer: Layer.Layer<
         readonly threadId: ThreadId;
         readonly runId: RunId;
         readonly willRetry?: boolean;
+        readonly probeAutomaticStart?: boolean;
       },
       captureStartingRun: (run: OrchestrationV2Run) => void,
     ) {
@@ -1107,6 +1109,29 @@ export const layer: Layer.Layer<
           runId,
           cause: `Run ${runId} is missing its execution projection state.`,
         });
+      }
+      const automatic = isAutomaticStart(message);
+      const checkAutomaticStart = Effect.fn("ProviderTurnStartService.checkAutomaticStart")(
+        function* (checkOnly: boolean) {
+          const reservation = yield* reserveAutomaticStart({
+            attemptId: `${run.id}:${attempt.id}`,
+            threadId,
+            executionId: run.id,
+            checkOnly,
+            selection: run.modelSelection,
+          });
+          if (reservation.kind !== "allow") {
+            return yield* new ProviderTurnStartError({
+              runId,
+              attemptId: attempt.id,
+              rootNodeId: rootNode.id,
+              automaticStartHoldReason: reservation.reason,
+            });
+          }
+        },
+      );
+      if (automatic && input.probeAutomaticStart === true) {
+        yield* checkAutomaticStart(true);
       }
       if (
         carriedSideChatHandoffs.length > 0 &&
@@ -2796,22 +2821,9 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      if (isAutomaticStart(message)) {
-        const reservation = yield* reserveAutomaticStart({
-          attemptId: `${run.id}:${attempt.id}`,
-          threadId,
-          executionId: run.id,
-          selection: run.modelSelection,
-        });
+      if (automatic) {
+        yield* checkAutomaticStart(false);
         if (!(yield* isCurrentAttemptInStatus("starting"))) return;
-        if (reservation.kind !== "allow") {
-          return yield* new ProviderTurnStartError({
-            runId,
-            attemptId: attempt.id,
-            rootNodeId: rootNode.id,
-            automaticStartHoldReason: reservation.reason,
-          });
-        }
       }
       const runningProviderThread: OrchestrationV2ProviderThread = {
         ...loadedProviderThread,

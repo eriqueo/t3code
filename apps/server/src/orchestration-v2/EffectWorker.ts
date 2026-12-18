@@ -128,44 +128,52 @@ export const layerExecutor: Layer.Layer<
       runId: RunId,
       willRetry: boolean,
     ) =>
-      providerTurnStart.start({ threadId: effect.threadId, runId, willRetry }).pipe(
-        Effect.catchCauseIf(
-          (cause) => !willRetry && !Cause.hasInterruptsOnly(cause),
-          (cause) =>
-            Effect.logWarning(
-              "Last run start attempt failed",
-              { effectId: effect.id, effectType: effect.request.type, runId },
-              cause,
-            ).pipe(
-              Effect.andThen(
-                Effect.suspend(() => {
-                  const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
-                  if (
-                    ProviderTurnStartService.isProviderTurnStartError(failure) &&
-                    failure.automaticStartHoldReason !== undefined
-                  ) {
-                    return Effect.failCause(cause);
-                  }
-                  // A failed read cannot identify the attempt. Keep retry ownership
-                  // rather than settling whichever attempt happens to be current.
-                  if (
-                    !ProviderTurnStartService.isProviderTurnStartError(failure) ||
-                    failure.attemptId === undefined ||
-                    failure.rootNodeId === undefined
-                  ) {
-                    return Effect.failCause(cause);
-                  }
-                  return providerTurnStart.failStartingRun({
-                    threadId: effect.threadId,
-                    runId,
-                    attemptId: failure.attemptId,
-                    rootNodeId: failure.rootNodeId,
-                  });
-                }),
+      providerTurnStart
+        .start({
+          threadId: effect.threadId,
+          runId,
+          willRetry,
+          probeAutomaticStart:
+            effect.lastError?.startsWith(EffectOutbox.AUTOMATIC_START_HOLD_PREFIX) === true,
+        })
+        .pipe(
+          Effect.catchCauseIf(
+            (cause) => !willRetry && !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.logWarning(
+                "Last run start attempt failed",
+                { effectId: effect.id, effectType: effect.request.type, runId },
+                cause,
+              ).pipe(
+                Effect.andThen(
+                  Effect.suspend(() => {
+                    const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
+                    if (
+                      ProviderTurnStartService.isProviderTurnStartError(failure) &&
+                      failure.automaticStartHoldReason !== undefined
+                    ) {
+                      return Effect.failCause(cause);
+                    }
+                    // A failed read cannot identify the attempt. Keep retry ownership
+                    // rather than settling whichever attempt happens to be current.
+                    if (
+                      !ProviderTurnStartService.isProviderTurnStartError(failure) ||
+                      failure.attemptId === undefined ||
+                      failure.rootNodeId === undefined
+                    ) {
+                      return Effect.failCause(cause);
+                    }
+                    return providerTurnStart.failStartingRun({
+                      threadId: effect.threadId,
+                      runId,
+                      attemptId: failure.attemptId,
+                      rootNodeId: failure.rootNodeId,
+                    });
+                  }),
+                ),
               ),
-            ),
-        ),
-      );
+          ),
+        );
     return OrchestrationEffectExecutorV2.of({
       execute: Effect.fn("OrchestrationEffectExecutorV2.execute")(function (effect, options) {
         const willRetry = options?.willRetry ?? false;
@@ -1032,7 +1040,9 @@ export const layerWithOptions = (
             ProviderTurnStartService.isProviderTurnStartError(failure) &&
             failure.automaticStartHoldReason !== undefined
           ) {
-            if (effect.lastError !== failure.automaticStartHoldReason) {
+            const reason =
+              EffectOutbox.AUTOMATIC_START_HOLD_PREFIX + failure.automaticStartHoldReason;
+            if (effect.lastError !== reason) {
               yield* Effect.logInfo("Automatic start deferred by Tracker", {
                 effectId: effect.id,
                 reason: failure.automaticStartHoldReason,
@@ -1042,7 +1052,7 @@ export const layerWithOptions = (
               .retry({
                 effectId: effect.id,
                 workerId,
-                error: failure.automaticStartHoldReason,
+                error: reason,
                 delayMs:
                   failure.automaticStartHoldReason === "automatic-start-already-reserved"
                     ? 300_000
