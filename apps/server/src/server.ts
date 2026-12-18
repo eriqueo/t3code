@@ -259,6 +259,7 @@ import * as WorkflowForge from "./workflows/WorkflowForge.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTaskRouting from "./tracker/ScheduledTaskRouting.ts";
+import * as AutomaticStartAdmission from "./tracker/AutomaticStartAdmission.ts";
 import * as ScheduledTaskSuccessor from "./tracker/ScheduledTaskSuccessor.ts";
 import * as TrackerDomainProjectSync from "./tracker/TrackerDomainProjectSync.ts";
 import * as TrackerHub from "./tracker/TrackerHub.ts";
@@ -708,6 +709,7 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   Layer.provide(layerScheduledTaskWebhookOrigin),
   Layer.provide(ScheduledTaskSuccessor.layer),
   Layer.provide(ScheduledTaskRouting.layer),
+  Layer.provide(AutomaticStartAdmission.layer),
   Layer.provide(ProviderUsageAnalytics.layer),
   Layer.provide(layerCheckpointStore),
   Layer.provide(layerGitWorkflow),

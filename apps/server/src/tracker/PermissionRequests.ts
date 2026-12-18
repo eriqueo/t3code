@@ -3,10 +3,6 @@
  * tokens are never stored on turn items or logged; T3 creates grants as pending
  * and never approves them.
  */
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- reads the host's agenix caller key file once per request.
-import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
-
 import {
   CommandId,
   type OrchestratorMcpRequestPermissionInput,
@@ -28,8 +24,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProjectService from "../project/ProjectService.ts";
 import * as TrackerHub from "./TrackerHub.ts";
 
-const DEFAULT_TRACKER_URL = "http://hwc-work:8765";
-const DEFAULT_CALLER_KEY_FILE = "/run/agenix/tracker-agent-caller-key";
+import { localHostName, readTrackerCallerKey, trackerBaseUrl } from "./trackerCaller.ts";
 const DEFAULT_TTL_SECONDS = 14400;
 const TRACKER_TIMEOUT_MS = 8_000;
 
@@ -69,41 +64,6 @@ const cardId = (threadId: ThreadId, requestNamespace: string, key: string): Turn
   TurnItemId.make(
     `turn-item:permission-request:${encodeURIComponent(threadId)}:${encodeURIComponent(requestNamespace)}:${encodeURIComponent(key)}`,
   );
-
-function readTrackerCallerKey(): string | null {
-  const inline = process.env.HWC_TRACKER_CALLER_KEY?.trim();
-  if (inline) return inline;
-  const keyFile = process.env.HWC_TRACKER_CALLER_KEY_FILE?.trim() || DEFAULT_CALLER_KEY_FILE;
-  try {
-    const raw = NodeFS.readFileSync(keyFile, "utf8");
-    for (const line of raw.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith("#")) continue;
-      const value = trimmed.includes("=")
-        ? trimmed.slice(trimmed.indexOf("=") + 1).trim()
-        : trimmed;
-      const unquoted = value.replace(/^["']|["']$/g, "");
-      if (unquoted.length > 0) return unquoted;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function trackerBaseUrl(): string {
-  const raw =
-    process.env.T3CODE_TRACKER_HUB_URL?.trim() ||
-    process.env.TRACKER_URL?.trim() ||
-    process.env.HWC_TRACKER_URL?.trim() ||
-    process.env.TRACKER_HUB_URL?.trim() ||
-    DEFAULT_TRACKER_URL;
-  return raw.replace(/\/+$/, "");
-}
-
-function localHostName(): string {
-  return process.env.HWC_HOST_NAME?.trim() || NodeOS.hostname().split(".")[0] || "hwc-work";
-}
 
 export class PermissionRequests extends Context.Service<
   PermissionRequests,

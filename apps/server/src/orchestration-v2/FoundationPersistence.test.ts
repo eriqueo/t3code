@@ -59,6 +59,7 @@ import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
+import { ProviderTurnStartError } from "./ProviderTurnStartService.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as EventStore from "./EventStore.ts";
@@ -2098,6 +2099,63 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
       assert.equal(providerThread?.lastRunOrdinal, 2);
       assert.equal(providerThread?.status, "active");
       assert.deepEqual(providerThread?.pendingBackgroundTasks ?? [], []);
+    }),
+  );
+
+  it.effect("keeps a quota-held start pending without using its failure budget", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const effectId = "effect:quota-held-start";
+      const threadId = ThreadId.make("thread:quota-held-start");
+      const runId = RunId.make("run:quota-held-start");
+      yield* outbox.enqueue([
+        {
+          id: effectId,
+          threadId,
+          commandId: CommandId.make("command:quota-held-start"),
+          request: { type: "provider-turn.start", runId },
+        },
+      ]);
+      const layerExecutor = Layer.succeed(
+        EffectWorker.OrchestrationEffectExecutorV2,
+        EffectWorker.OrchestrationEffectExecutorV2.of({
+          execute: () =>
+            Effect.fail(
+              new EffectWorker.OrchestrationEffectExecutionError({
+                effectId,
+                effectType: "provider-turn.start",
+                cause: new ProviderTurnStartError({
+                  runId,
+                  automaticStartHoldReason: "reading-spent",
+                }),
+              }),
+            ),
+        }),
+      );
+      const layerWorker = EffectWorker.layerWithOptions({
+        workerId: "quota-held-worker",
+        maxAttempts: 1,
+      }).pipe(
+        Layer.provide(
+          Layer.merge(Layer.succeed(EffectOutbox.EffectOutboxV2, outbox), layerExecutor),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        assert.isTrue(yield* worker.runOnce());
+        assert.isFalse(yield* worker.runOnce());
+        const pending = Option.getOrThrow(yield* outbox.get(effectId));
+        assert.equal(pending.status, "pending");
+        assert.equal(pending.lastError, "reading-spent");
+        assert.equal(pending.attemptCount, 0);
+        const cancelled = yield* outbox.cancelUnsettled({
+          threadId,
+          effectTypes: ["provider-turn.start"],
+          reason: "Stopped while awaiting a fresh reading.",
+        });
+        assert.deepEqual(cancelled, [effectId]);
+        assert.isFalse(yield* worker.runOnce());
+      }).pipe(Effect.provide(layerWorker));
     }),
   );
 

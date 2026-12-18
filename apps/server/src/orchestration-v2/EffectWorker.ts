@@ -140,6 +140,12 @@ export const layerExecutor: Layer.Layer<
               Effect.andThen(
                 Effect.suspend(() => {
                   const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
+                  if (
+                    ProviderTurnStartService.isProviderTurnStartError(failure) &&
+                    failure.automaticStartHoldReason !== undefined
+                  ) {
+                    return Effect.failCause(cause);
+                  }
                   // A failed read cannot identify the attempt. Keep retry ownership
                   // rather than settling whichever attempt happens to be current.
                   if (
@@ -1018,6 +1024,39 @@ export const layerWithOptions = (
             }).pipe(Effect.onError((cause) => recoverPostSuccessSettlement(effect, cause)));
           }
 
+          const executionError = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
+          const failure: unknown = isOrchestrationEffectExecutionError(executionError)
+            ? executionError.cause
+            : executionError;
+          if (
+            ProviderTurnStartService.isProviderTurnStartError(failure) &&
+            failure.automaticStartHoldReason !== undefined
+          ) {
+            if (effect.lastError !== failure.automaticStartHoldReason) {
+              yield* Effect.logInfo("Automatic start deferred by Tracker", {
+                effectId: effect.id,
+                reason: failure.automaticStartHoldReason,
+              });
+            }
+            const pending = yield* outbox
+              .retry({
+                effectId: effect.id,
+                workerId,
+                error: failure.automaticStartHoldReason,
+                delayMs:
+                  failure.automaticStartHoldReason === "automatic-start-already-reserved"
+                    ? 300_000
+                    : 60_000,
+                preserveAttemptBudget: true,
+              })
+              .pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
+            if (pending || (yield* wasCancelled(effect.id))) return true;
+            return yield* new OrchestrationEffectWorkerError({
+              operation: "reschedule",
+              effectId: effect.id,
+              cause: "The worker no longer owns the held automatic start.",
+            });
+          }
           const error = Cause.pretty(exit.cause);
           const nonRetryable = isNonRetryableProviderTurnControlFailure(effect.request.type, error);
           yield* Effect.logWarning("Orchestration effect execution failed", {

@@ -52,6 +52,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { AutomaticStartAdmission, isAutomaticStart } from "../tracker/AutomaticStartAdmission.ts";
 import {
   makeRestoreMissingWorktree,
   ThreadWorktreeRestore,
@@ -116,6 +117,7 @@ export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStart
     cause: Schema.optional(Schema.Defect()),
     attemptId: Schema.optional(RunAttemptId),
     rootNodeId: Schema.optional(NodeId),
+    automaticStartHoldReason: Schema.optional(Schema.String),
   },
 ) {}
 
@@ -462,6 +464,7 @@ export const layer: Layer.Layer<
   ProviderTurnStartServiceV2,
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
+    const reserveAutomaticStart = yield* AutomaticStartAdmission;
     const turnAnalytics = yield* ProviderUsageAnalytics.ProviderTurnAnalytics;
     const contextHandoffService = yield* ContextHandoffService.ContextHandoffServiceV2;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -2793,6 +2796,23 @@ export const layer: Layer.Layer<
         });
         return;
       }
+      if (isAutomaticStart(message)) {
+        const reservation = yield* reserveAutomaticStart({
+          attemptId: `${run.id}:${attempt.id}`,
+          threadId,
+          executionId: run.id,
+          selection: run.modelSelection,
+        });
+        if (!(yield* isCurrentAttemptInStatus("starting"))) return;
+        if (reservation.kind !== "allow") {
+          return yield* new ProviderTurnStartError({
+            runId,
+            attemptId: attempt.id,
+            rootNodeId: rootNode.id,
+            automaticStartHoldReason: reservation.reason,
+          });
+        }
+      }
       const runningProviderThread: OrchestrationV2ProviderThread = {
         ...loadedProviderThread,
         contextUsage: handoffUsage,
@@ -3408,8 +3428,12 @@ export const layer: Layer.Layer<
         }).pipe(
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
-            (cause) =>
-              Effect.fail(
+            (cause) => {
+              const error = Option.getOrUndefined(Cause.findErrorOption(cause));
+              if (isProviderTurnStartError(error) && error.automaticStartHoldReason !== undefined) {
+                return Effect.fail(error);
+              }
+              return Effect.fail(
                 new ProviderTurnStartError({
                   runId: input.runId,
                   cause: Cause.squash(cause),
@@ -3420,7 +3444,8 @@ export const layer: Layer.Layer<
                         rootNodeId: startingRun.rootNodeId,
                       }),
                 }),
-              ),
+              );
+            },
           ),
         );
       },

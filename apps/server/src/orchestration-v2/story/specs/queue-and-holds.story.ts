@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderInstanceId, ScheduledTaskId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 
 import { Provider, Story, Thread } from "../Story.ts";
 
@@ -8,6 +9,47 @@ const altModel = { instanceId: ProviderInstanceId.make("codex_alt"), model: "gpt
 const claudeModel = { instanceId: ProviderInstanceId.make("claude"), model: "claude-sonnet-4-6" };
 
 describe("Spec: Queue and Holds", () => {
+  it.effect.each(["schedule", "relay"] as const)(
+    "holds %s work and reuses its attempt identity after refresh",
+    (source) => {
+      const attempts: string[] = [];
+      const story = Story.make({
+        name: "automatic-start-account-hold",
+        automaticStartAdmission: ({ attemptId }) =>
+          Effect.sync(() => {
+            attempts.push(attemptId);
+            return attempts.length === 1
+              ? { kind: "hold", reason: "reading-spent" }
+              : { kind: "allow" };
+          }),
+      });
+      const thread = Thread.ref("automatic-start-account-hold");
+      return story(
+        Story.when(Thread.create(thread)),
+        Story.when(
+          Thread.send(
+            thread,
+            "automatic work",
+            source === "schedule"
+              ? { scheduledTaskId: ScheduledTaskId.make("task:quota-hold") }
+              : { systemWake: true, creationSource: "server" },
+          ),
+        ),
+        Story.runs(thread, ["starting"]),
+        Story.advance("61 seconds"),
+        Story.call(Provider.startTurn, { threadId: thread, text: /automatic work/ }),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(thread)),
+        Story.projection(thread, () => {
+          assert.lengthOf(attempts, 2);
+          assert.equal(attempts[0], attempts[1]);
+        }),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.runs(thread, ["completed"]),
+      );
+    },
+  );
+
   it.effect.each(["provider_error", "usage_limit"] as const)(
     "holds a queued message after a %s failure until resumed or reset passes",
     (failureClass) => {

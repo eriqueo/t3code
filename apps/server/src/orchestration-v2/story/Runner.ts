@@ -25,6 +25,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as PreviewAgentActivity from "../../preview/PreviewAgentActivity.ts";
+import { AutomaticStartAdmission } from "../../tracker/AutomaticStartAdmission.ts";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as EventSink from "../EventSink.ts";
 import * as Orchestrator from "../Orchestrator.ts";
@@ -53,6 +54,7 @@ export interface StoryOptions extends Pick<
 > {
   readonly name?: string;
   readonly defaultModel?: ModelSelection;
+  readonly automaticStartAdmission?: Context.Service.Shape<typeof AutomaticStartAdmission>;
 }
 
 export interface StoryRunner<Key extends string> {
@@ -75,6 +77,7 @@ const run = Effect.fn("Story.run")(function* (
     name,
     defaultModel,
     providers,
+    automaticStartAdmission,
     ...harnessOptions
   }: StoryOptions & {
     readonly providers: ReadonlyArray<readonly [string, StubAdapter.StoryProviderConfig]>;
@@ -119,7 +122,14 @@ const run = Effect.fn("Story.run")(function* (
           },
         },
       ),
-    ).pipe(Layer.provide(Layer.succeed(Quiescence.Quiescence, quiescence.tracker))),
+    ).pipe(
+      Layer.provide(Layer.succeed(Quiescence.Quiescence, quiescence.tracker)),
+      Layer.provide(
+        automaticStartAdmission === undefined
+          ? Layer.empty
+          : Layer.succeed(AutomaticStartAdmission, automaticStartAdmission),
+      ),
+    ),
   ).pipe(Effect.orDie);
   const orchestrator = Context.get(runtime, Orchestrator.OrchestratorV2);
   const eventSink = Context.get(runtime, EventSink.EventSinkV2);

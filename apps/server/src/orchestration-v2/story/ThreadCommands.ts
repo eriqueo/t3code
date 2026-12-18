@@ -101,6 +101,7 @@ interface SendOptions {
   readonly senderThreadId?: ThreadId;
   readonly freshContext?: boolean;
   readonly scheduledTaskId?: ScheduledTaskId;
+  readonly systemWake?: boolean;
   readonly notification?: OrchestrationV2Notification;
 }
 
@@ -125,6 +126,7 @@ const dispatchMessage = (
   ...(options.senderThreadId === undefined ? {} : { senderThreadId: options.senderThreadId }),
   ...(options.freshContext === undefined ? {} : { freshContext: options.freshContext }),
   ...(options.scheduledTaskId === undefined ? {} : { scheduledTaskId: options.scheduledTaskId }),
+  ...(options.systemWake === true ? { systemWake: true } : {}),
   ...(options.notification === undefined ? {} : { notification: options.notification }),
   dispatchMode,
   createdBy: options.createdBy ?? "user",
