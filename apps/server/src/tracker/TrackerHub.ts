@@ -1303,6 +1303,11 @@ export const threadDomainsFromHub = (
   return [...domains].toSorted();
 };
 
+// Tracker names each background thread `tracker-bg-${id.slice(0, 48)}-${uuid}` and caps
+// `backgroundThread.earlier` at 32 rotations, so older bindings carry only this prefix.
+const TRACKER_BACKGROUND_THREAD =
+  /^tracker-bg-([A-Za-z0-9][A-Za-z0-9_-]{0,47})-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 /**
  * A replacement on this host, null if unrelated to a renewal, or undefined if Tracker
  * identifies the thread as retired but cannot name a single live destination.
@@ -1312,9 +1317,14 @@ export const scheduledTaskSuccessorFromHub = (
   host: string,
   threadId: string,
 ): string | null | undefined => {
+  const projects = Object.entries(record(record(portfolio).projects)).flatMap(([key, value]) =>
+    typeof value === "object" && value !== null && !Array.isArray(value)
+      ? [{ key, work: record(value) }]
+      : [],
+  );
   const successors = new Set<string>();
   let retired = false;
-  for (const work of Object.values(record(record(portfolio).projects)).map(record)) {
+  for (const { work } of projects) {
     const live = !TERMINAL_STATUSES.has(text(work.status));
     for (const current of [record(work.thread), record(work.backgroundThread)]) {
       const currentId = text(current.threadId);
@@ -1323,6 +1333,29 @@ export const scheduledTaskSuccessorFromHub = (
       if (!list(current.earlier).includes(threadId)) continue;
       retired = true;
       if (live) successors.add(currentId);
+    }
+  }
+  const backgroundPrefix = TRACKER_BACKGROUND_THREAD.exec(threadId)?.[1];
+  if (backgroundPrefix !== undefined) {
+    const listedInEarlier = retired;
+    retired = true;
+    const matching = projects.filter(({ key, work }) => {
+      const workId = text(work.id) || key;
+      return workId !== "" && workId.slice(0, 48) === backgroundPrefix;
+    });
+    const [onlyMatch, secondMatch] = matching;
+    if (onlyMatch !== undefined && secondMatch === undefined) {
+      const { work } = onlyMatch;
+      const live = !TERMINAL_STATUSES.has(text(work.status));
+      const background = record(work.backgroundThread);
+      const currentId = text(background.threadId);
+      if (live && currentId !== "" && text(background.host) === host) {
+        successors.add(currentId);
+      } else {
+        successors.clear();
+      }
+    } else if (!listedInEarlier) {
+      successors.clear();
     }
   }
   return retired ? (successors.size === 1 ? [...successors][0] : undefined) : null;

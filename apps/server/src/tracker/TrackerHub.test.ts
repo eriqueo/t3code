@@ -2362,6 +2362,100 @@ describe("native ticket reads (infra-269)", () => {
     ] as const) {
       assert.strictEqual(TrackerHub.scheduledTaskSuccessorFromHub(folio, host, threadId), null);
     }
+
+    const bg = (slug: string, n: number) =>
+      `tracker-bg-${slug}-00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
+    const longPrefix = "dx1-agent-22mx6tqupiur-jy2bzegnljqptur6nucf--7b2";
+    const longA = `${longPrefix}8ad01`;
+    const longB = `${longPrefix}9be02`;
+    const rotated = {
+      projects: {
+        "datax-orchestrator": {
+          id: "datax-orchestrator",
+          status: "active",
+          backgroundThread: {
+            host: "hwc-work",
+            threadId: bg("datax-orchestrator", 35),
+            earlier: Array.from({ length: 32 }, (_, index) => bg("datax-orchestrator", index + 3)),
+          },
+        },
+        datax: {
+          id: "datax",
+          status: "active",
+          backgroundThread: { host: "hwc-work", threadId: bg("datax", 9) },
+        },
+        "personal-orchestrator": {
+          id: "personal-orchestrator",
+          status: "active",
+          backgroundThread: {
+            host: "hwc-home",
+            threadId: bg("personal-orchestrator", 4),
+            earlier: [bg("personal-orchestrator", 3)],
+          },
+        },
+        "scout-orchestrator": {
+          id: "scout-orchestrator",
+          status: "superseded",
+          backgroundThread: {
+            host: "hwc-work",
+            threadId: bg("scout-orchestrator", 40),
+            earlier: Array.from({ length: 32 }, (_, index) => bg("scout-orchestrator", index + 8)),
+          },
+        },
+        "unlinked-orchestrator": {
+          id: "unlinked-orchestrator",
+          status: "active",
+          backgroundThread: null,
+        },
+        [longA]: {
+          id: longA,
+          status: "active",
+          backgroundThread: {
+            host: "hwc-work",
+            threadId: bg(longPrefix, 50),
+            earlier: [bg(longPrefix, 49)],
+          },
+        },
+        [longB]: {
+          id: longB,
+          status: "complete",
+          backgroundThread: null,
+        },
+      },
+    };
+    assert.strictEqual(
+      TrackerHub.scheduledTaskSuccessorFromHub(rotated, "hwc-work", bg("datax-orchestrator", 0)),
+      bg("datax-orchestrator", 35),
+    );
+    assert.strictEqual(
+      TrackerHub.scheduledTaskSuccessorFromHub(rotated, "hwc-work", bg("datax", 0)),
+      bg("datax", 9),
+    );
+    assert.strictEqual(
+      TrackerHub.scheduledTaskSuccessorFromHub(rotated, "hwc-work", bg("datax-orchestrator", 35)),
+      null,
+    );
+    assert.strictEqual(
+      TrackerHub.scheduledTaskSuccessorFromHub(rotated, "hwc-home", bg("personal-orchestrator", 0)),
+      bg("personal-orchestrator", 4),
+    );
+    assert.strictEqual(
+      TrackerHub.scheduledTaskSuccessorFromHub(rotated, "hwc-work", bg(longPrefix, 49)),
+      bg(longPrefix, 50),
+    );
+    for (const retiredWithoutDestination of [
+      bg("scout-orchestrator", 0),
+      bg("scout-orchestrator", 40),
+      bg("personal-orchestrator", 0),
+      bg("unlinked-orchestrator", 0),
+      bg("missing-orchestrator", 0),
+      bg(longPrefix, 0),
+    ]) {
+      assert.strictEqual(
+        TrackerHub.scheduledTaskSuccessorFromHub(rotated, "hwc-work", retiredWithoutDestination),
+        undefined,
+      );
+    }
   });
 
   it("reads a ticket summary and refuses one without an id, title or domain", () => {

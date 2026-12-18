@@ -553,15 +553,36 @@ const layerProjectDeletionTest = Layer.mergeAll(
   Layer.provide(layerCheckpointStoreTest),
   // Exposed so tests can reach the attachments directory that resource cleanup removes from.
   Layer.provideMerge(layerServerConfig),
-  Layer.provide(ServerSettings.layerTest()),
+  Layer.provide(
+    ServerSettings.layerTest({
+      providerInstances: {
+        [alternateInstanceId]: { driver: "codex", enabled: true },
+      },
+    }),
+  ),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provideMerge(layerPlatformTest),
 );
+
+const agedOutBackground = (slug: string, n: number) =>
+  `tracker-bg-${slug}-00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
 
 it.effect.each([
   { from: "prior-foreground", to: "current-foreground", archive: true, hub: "healthy" },
   { from: "prior-foreground", to: "current-foreground", archive: false, hub: "healthy" },
   { from: "tracker-bg-prior", to: "tracker-bg-current", archive: true, hub: "healthy" },
+  {
+    from: agedOutBackground("datax-orchestrator", 0),
+    to: agedOutBackground("datax-orchestrator", 35),
+    archive: true,
+    hub: "healthy",
+  },
+  {
+    from: agedOutBackground("scout-orchestrator", 0),
+    to: null,
+    archive: true,
+    hub: "healthy",
+  },
   { from: "unrelated", to: "unrelated", archive: true, hub: "healthy" },
   { from: "prior-foreground", to: null, archive: true, hub: "unreachable" },
   { from: "prior-foreground", to: null, archive: true, hub: "unreachable-gated" },
@@ -574,6 +595,10 @@ it.effect.each([
   ({ from, to, archive, hub }) => {
     const host = "scheduler-test-host";
     const gated = hub === "unreachable-gated";
+    const destinationSelection = {
+      instanceId: alternateInstanceId,
+      model: "gpt-5.5",
+    } satisfies ModelSelection;
     let requests = 0;
     let archiveDuringLookup: (() => Promise<Response>) | undefined;
     const fetch: typeof globalThis.fetch = async (url) => {
@@ -599,6 +624,28 @@ it.effect.each([
               host,
               threadId: "tracker-bg-current",
               earlier: ["tracker-bg-prior"],
+            },
+          },
+          "datax-orchestrator": {
+            id: "datax-orchestrator",
+            status: "active",
+            backgroundThread: {
+              host,
+              threadId: agedOutBackground("datax-orchestrator", 35),
+              earlier: Array.from({ length: 32 }, (_, index) =>
+                agedOutBackground("datax-orchestrator", index + 3),
+              ),
+            },
+          },
+          "scout-orchestrator": {
+            id: "scout-orchestrator",
+            status: "superseded",
+            backgroundThread: {
+              host,
+              threadId: agedOutBackground("scout-orchestrator", 35),
+              earlier: Array.from({ length: 32 }, (_, index) =>
+                agedOutBackground("scout-orchestrator", index + 3),
+              ),
             },
           },
           ...(hub === "ambiguous"
@@ -640,6 +687,7 @@ it.effect.each([
       const projectId = ProjectId.make("successor-project");
       const predecessor = ThreadId.make(from);
       const destination = to === null ? null : ThreadId.make(to);
+      const redirected = destination !== null && destination !== predecessor;
       const taskId = ScheduledTaskId.make("successor-once");
       yield* projects.create({
         commandId: CommandId.make("create-successor-project"),
@@ -654,7 +702,8 @@ it.effect.each([
           threadId,
           projectId,
           title: threadId,
-          modelSelection,
+          modelSelection:
+            redirected && threadId === destination ? destinationSelection : modelSelection,
           runtimeMode: "full-access",
           interactionMode: "default",
           branch: null,
@@ -740,6 +789,15 @@ it.effect.each([
         destination === null ? [] : [taskId],
       );
       assert.equal(projection.runs.length, destination === null ? 0 : 1);
+      if (destination !== null) {
+        const expectedSelection = redirected ? destinationSelection : modelSelection;
+        assert.equal(projection.runs[0]?.providerInstanceId, expectedSelection.instanceId);
+        assert.deepEqual(projection.runs[0]?.modelSelection, expectedSelection);
+      }
+      if (redirected) {
+        const retiredProjection = yield* orchestrator.getThreadProjection(predecessor);
+        assert.equal(retiredProjection.runs.length, 0);
+      }
       assert.deepEqual(
         (yield* orchestrator.getThreadShell(predecessor))?.archivedAt,
         predecessor === destination ? null : archivedAt,
