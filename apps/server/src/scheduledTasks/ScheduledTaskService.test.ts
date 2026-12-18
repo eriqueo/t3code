@@ -6,6 +6,8 @@ import { assert, it } from "@effect/vitest";
 import {
   ProjectId,
   ProviderInstanceId,
+  ProviderDriverKind,
+  type ServerProvider,
   ScheduledTaskError,
   ScheduledTaskId,
   type ScheduledTaskUpsertInput,
@@ -26,6 +28,8 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
+import { ScheduledTaskRoute } from "./ScheduledTaskRoute.ts";
+import { scheduledRoute } from "../tracker/ScheduledTaskRouting.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -856,6 +860,7 @@ it.effect("a bound run follows its thread when promotion moves it mid-send", () 
 // Tracker replaces a long background thread with a new one and archives the old (infra-353).
 const replacedThreadLane = Effect.gen(function* () {
   const projectId = ProjectId.make("project:lane");
+  const routes = yield* Ref.make<ReadonlyArray<string>>([]);
   const successors = yield* Ref.make<Readonly<Record<string, string>>>({});
   const archived = yield* Ref.make<ReadonlySet<string>>(new Set());
   const sent = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -871,6 +876,12 @@ const replacedThreadLane = Effect.gen(function* () {
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           sendToThread: (input) =>
             Ref.get(archived).pipe(
+              Effect.tap(() =>
+                Ref.update(routes, (seen) => [
+                  ...seen,
+                  input.modelSelection?.instanceId ?? "inherited",
+                ]),
+              ),
               Effect.flatMap((closed) =>
                 closed.has(input.threadId)
                   ? Ref.get(rolloverOnArchivedSend).pipe(
@@ -904,6 +915,12 @@ const replacedThreadLane = Effect.gen(function* () {
           getThreadShell: () => Effect.succeed(threadShell(projectId)),
           getProjectThreadRecords: () => Effect.succeed({ runs: [] } as never),
         }),
+        Layer.succeed(ScheduledTaskRoute, () =>
+          Effect.succeed({
+            instanceId: ProviderInstanceId.make("codex_cto"),
+            model: "gpt-6.2-sol",
+          }),
+        ),
         Layer.succeed(ScheduledTaskService.ScheduledTaskThreadSuccessor, (threadId) =>
           Ref.get(successors).pipe(
             Effect.map((byThread) =>
@@ -934,7 +951,7 @@ const replacedThreadLane = Effect.gen(function* () {
     runtimeMode: "full-access" as const,
     interactionMode: "default" as const,
   });
-  return { layer, successors, archived, sent, unarchived, rolloverOnArchivedSend, task };
+  return { layer, routes, successors, archived, sent, unarchived, rolloverOnArchivedSend, task };
 });
 
 it.effect(
@@ -966,6 +983,7 @@ it.effect(
         assert.equal(ran?.runCount, 1);
         assert.equal(ran?.lastRunStatus, "succeeded");
         assert.deepEqual(yield* Ref.get(lane.sent), ["tracker-bg-new"]);
+        assert.deepEqual(yield* Ref.get(lane.routes), ["codex_cto"]);
         assert.deepEqual(yield* Ref.get(lane.unarchived), []);
       }).pipe(Effect.provide(lane.layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
@@ -1532,3 +1550,33 @@ it.effect("a task paused while the scheduler checks for a queued run does not st
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+it("managed schedules skip stale, exhausted and unapproved accounts", () => {
+  const now = "2026-12-18T15:30:00Z";
+  const provider = (id: string, usedPercent: number, checkedAt = now): ServerProvider => ({
+    instanceId: ProviderInstanceId.make(id),
+    driver: ProviderDriverKind.make("codex"),
+    installed: true,
+    enabled: true,
+    version: "test",
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt,
+    models: [{ slug: "gpt-6.2-sol", name: "Sol", isCustom: false, capabilities: null }],
+    slashCommands: [],
+    skills: [],
+    usageLimits: {
+      checkedAt,
+      windows: [{ id: "week", label: "Weekly", kind: "weekly", usedPercent }],
+    },
+  });
+  const blocked = [provider("codex", 100), provider("other", 1)];
+  assert.isUndefined(
+    scheduledRoute([...blocked, provider("codex_cto", 1, "2026-12-18T15:00:00Z")], Date.parse(now)),
+  );
+  assert.deepEqual(scheduledRoute([...blocked, provider("codex_cto", 8)], Date.parse(now)), {
+    instanceId: ProviderInstanceId.make("codex_cto"),
+    model: "gpt-6.2-sol",
+    options: [{ id: "reasoningEffort", value: "high" }],
+  });
+});

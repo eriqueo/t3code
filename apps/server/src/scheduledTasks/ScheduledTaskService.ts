@@ -56,6 +56,7 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { ScheduledTaskRoute } from "./ScheduledTaskRoute.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import {
   OrchestratorDispatchError,
@@ -550,6 +551,7 @@ export const layer = Layer.effect(
     const scheduler = yield* Scheduler.Scheduler;
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const threadSuccessor = yield* ScheduledTaskThreadSuccessor;
+    const routeTask = yield* ScheduledTaskRoute;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const processRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
     // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
@@ -1381,6 +1383,7 @@ export const layer = Layer.effect(
         // as Tracker's wakes do: its relay archives idle background threads (infra-284).
         // A thread Tracker replaced is not restored: the run goes to its successor (infra-353).
         const sendBound = (
+          selection: ScheduledTask["modelSelection"] | undefined,
           threadId: ThreadId,
           projectId: ProjectId,
           retries: number,
@@ -1395,6 +1398,7 @@ export const layer = Layer.effect(
               threadId,
               messageId,
               scheduledTaskId: active.id,
+              ...(selection === undefined ? {} : { modelSelection: selection }),
               text: prompt,
               attachments: [],
               mode: "queue",
@@ -1413,7 +1417,7 @@ export const layer = Layer.effect(
                         Effect.flatMap((shell) =>
                           shell === null || shell.projectId === projectId
                             ? Effect.fail(error)
-                            : sendBound(threadId, shell.projectId, retries - 1),
+                            : sendBound(selection, threadId, shell.projectId, retries - 1),
                         ),
                       ),
                 ThreadManagementThreadArchivedError: (error) =>
@@ -1422,7 +1426,7 @@ export const layer = Layer.effect(
                     : threadSuccessor(threadId).pipe(
                         Effect.flatMap((successor) =>
                           successor !== null && successor !== threadId
-                            ? sendBound(successor, projectId, retries - 1)
+                            ? sendBound(selection, successor, projectId, retries - 1)
                             : threadManagement
                                 .dispatch({
                                   type: "thread.unarchive",
@@ -1432,7 +1436,9 @@ export const layer = Layer.effect(
                                 .pipe(
                                   // Another writer may have restored it first; the retried send decides.
                                   Effect.ignore,
-                                  Effect.andThen(sendBound(threadId, projectId, retries - 1)),
+                                  Effect.andThen(
+                                    sendBound(selection, threadId, projectId, retries - 1),
+                                  ),
                                 ),
                         ),
                       ),
@@ -1445,9 +1451,9 @@ export const layer = Layer.effect(
         const result = yield* Effect.exit(
           Effect.gen(function* () {
             const destination = checksBeforeRun ? checkedDestination : yield* resolveDestination;
+            const selection = yield* routeTask(active);
             if (bound !== null && destination !== null) {
-              // A bound run follows the thread's current provider.
-              const landed = yield* sendBound(destination, active.projectId, 2);
+              const landed = yield* sendBound(selection, destination, active.projectId, 2);
               if (landed !== bound) yield* followThread(active, bound, landed);
               return landed;
             }
@@ -1458,7 +1464,7 @@ export const layer = Layer.effect(
                   projectId: active.projectId,
                   title: active.title,
                   titleRenamed: true,
-                  modelSelection: active.modelSelection,
+                  modelSelection: selection ?? active.modelSelection,
                   runtimeMode: active.runtimeMode,
                   interactionMode: active.interactionMode,
                   workspaceStrategy,

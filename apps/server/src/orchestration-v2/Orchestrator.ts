@@ -227,6 +227,7 @@ import {
   type OlderSettledThreadsQuery,
   type ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
+import { ScheduledTaskRoute } from "../scheduledTasks/ScheduledTaskRoute.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
@@ -1891,6 +1892,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const providerAdapters = yield* ProviderAdapterRegistryV2;
+  const routeAutomation = yield* ScheduledTaskRoute;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const providerSessions = yield* ProviderSessionManagerV2;
   const providerSwitchService = yield* ProviderSwitchServiceV2;
@@ -2852,7 +2854,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queuedMessage = projection.messages.find(
         (candidate) => candidate.id === storedQueuedRun.userMessageId,
       );
-      const modelSelection = queuedRunModelSelection(projection, storedQueuedRun);
+      let modelSelection = queuedRunModelSelection(projection, storedQueuedRun);
+      // A provider can exhaust its quota while a scheduled task or Tracker
+      // wake waits behind an active run. Never retarget human messages.
+      if (
+        queuedMessage?.scheduledTaskId !== undefined ||
+        (queuedMessage?.systemWake === true &&
+          queuedMessage.creationSource === "server" &&
+          threadId.startsWith("tracker-bg-"))
+      ) {
+        const checkedAt = yield* DateTime.now;
+        const route = yield* Effect.result(
+          routeAutomation({
+            projectId: projection.thread.projectId,
+            runtimeMode: projection.thread.runtimeMode,
+            limited: (instance) => usageLimitHoldsQueue(projection, instance, checkedAt),
+          }),
+        );
+        if (route._tag === "Failure") return;
+        modelSelection = route.success ?? modelSelection;
+      }
       const queuedRun = {
         ...storedQueuedRun,
         modelSelection,
