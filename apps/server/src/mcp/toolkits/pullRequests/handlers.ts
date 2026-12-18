@@ -588,32 +588,18 @@ const make = Effect.gen(function* () {
     });
   });
 
-  // What each thread's last read saw of a checkout's remotes, for the write that follows it.
-  const readRemotes = new Map<string, string>();
+  // Keep the host in the binding so a new remote still finds the previous read.
+  const readBindings = new Map<
+    string,
+    { readonly host: string; readonly remotes: ReadonlyMap<string, string> }
+  >();
 
-  /**
-   * A checkout's identity from its remotes now, never a cached one, so a read and a write look at
-   * the same repository. A write also refuses remotes that changed since the thread read them.
-   */
   const currentIdentity = Effect.fnUntraced(function* (
-    threadId: ThreadId,
     cwd: string,
-    operation: "read" | "create" | "rerun" | "write" | "recorded",
+    observations?: Map<string, string>,
   ) {
     const identity = yield* repositoryIdentities.resolve(cwd, { refresh: true });
-    const key = `${threadId}\n${cwd}`;
-    if (operation === "read") readRemotes.set(key, remotesOf(identity));
-    const seen = readRemotes.get(key);
-    if (
-      (operation === "write" || operation === "rerun") &&
-      seen !== undefined &&
-      seen !== remotesOf(identity)
-    ) {
-      return yield* new PullRequestForgeError({
-        local: "repository-unmatched",
-        detail: `The remotes of ${cwd} changed since this thread read them. Read the PR again with repository and number, then retry. ${operation === "rerun" ? "No checks were rerun." : "Nothing was changed."}`,
-      });
-    }
+    observations?.set(cwd, remotesOf(identity));
     return identity;
   });
 
@@ -623,8 +609,15 @@ const make = Effect.gen(function* () {
     project: OrchestrationProjectShell,
     repository: string,
     repositoriesOf: (identity: RepositoryIdentity) => ReturnType<typeof ownPullRequestRepositories>,
-    operation: "read" | "create" | "rerun" | "write" | "recorded" = "read",
-    folder?: string,
+    {
+      operation = "read",
+      folder,
+      observations,
+    }: {
+      readonly operation?: "read" | "create" | "rerun" | "write" | "recorded";
+      readonly folder?: string | undefined;
+      readonly observations?: Map<string, string>;
+    } = {},
   ) {
     const own = thread.worktreePath ?? project.workspaceRoot;
     const paths = new Set(
@@ -638,7 +631,7 @@ const make = Effect.gen(function* () {
     const matches = yield* Effect.forEach(
       paths,
       (cwd) =>
-        currentIdentity(thread.id, cwd, operation).pipe(
+        currentIdentity(cwd, observations).pipe(
           Effect.flatMap(
             Effect.fnUntraced(function* (identity) {
               if (identity === null) {
@@ -672,6 +665,7 @@ const make = Effect.gen(function* () {
     project: OrchestrationProjectShell,
     recorded: ResolvedTarget,
     intent: "read" | "write" | "rerun",
+    observations: Map<string, string>,
   ) {
     const identity = project.repositoryIdentity;
     // The recorded repository as the project's own forge would key it, so without its host.
@@ -705,7 +699,7 @@ const make = Effect.gen(function* () {
       project,
       recorded.repository,
       ownPullRequestRepositories,
-      intent,
+      { operation: intent, observations },
     );
     if (checkouts.some((checkout) => checkout.host === recorded.host)) return true;
     // A remote that replaced the project's may name another server with the same repository, so
@@ -725,7 +719,9 @@ const make = Effect.gen(function* () {
     project: OrchestrationProjectShell,
     repository: string,
   ) {
-    const matches = yield* checkoutsOf(thread, project, repository, baseRepository, "create");
+    const matches = yield* checkoutsOf(thread, project, repository, baseRepository, {
+      operation: "create",
+    });
     const [match, ...others] = matches;
     if (match === undefined) {
       return yield* new PullRequestForgeError({
@@ -965,15 +961,56 @@ const make = Effect.gen(function* () {
     if (stored === undefined) {
       return yield* new PullRequestProjectNotFoundError({ repository: input.repository ?? "" });
     }
+    const observations = new Map<string, string>();
     // The project's stored identity is cached, so it can trail its folder's remotes.
     const now =
       stored.repositoryIdentity == null
         ? null
-        : yield* currentIdentity(thread.id, stored.workspaceRoot, intent);
+        : yield* currentIdentity(stored.workspaceRoot, observations);
     const project =
       now !== null && remotesOf(now) !== remotesOf(stored.repositoryIdentity ?? null)
         ? { ...stored, repositoryIdentity: now }
         : stored;
+    const located = (target: ResolvedTarget, ref: PullRequestRef, cwd: string) => {
+      const bindingKey = JSON.stringify([thread.id, target.number, target.repository]);
+      // A number alone or a repository alias can resolve to a different repository after a move.
+      const selectorKey = JSON.stringify([
+        thread.id,
+        target.number,
+        input.repository?.toLowerCase(),
+        "selector",
+      ]);
+      const seen =
+        intent === "read"
+          ? undefined
+          : (readBindings.get(bindingKey) ?? readBindings.get(selectorKey));
+      if (seen !== undefined) {
+        const changed = [...observations].find(([folder, remotes]) => {
+          const before = seen.remotes.get(folder);
+          return before !== undefined && before !== remotes;
+        });
+        if (changed !== undefined || seen.host !== target.host) {
+          const whatChanged =
+            changed === undefined ? "The PR's forge" : `The remotes of ${changed[0]}`;
+          return Effect.fail(
+            new PullRequestForgeError({
+              local: "repository-unmatched",
+              detail: `${whatChanged} changed since this thread read the PR. Read the PR again with repository and number, then retry. ${intent === "rerun" ? "No checks were rerun." : "Nothing was changed."}`,
+            }),
+          );
+        }
+      }
+      return Effect.succeed({
+        thread,
+        project,
+        target,
+        ref,
+        cwd,
+        bindingKey,
+        selectorKey,
+        observations,
+      });
+    };
     const links = threadPullRequestsOf(thread);
     const visibleLinks = visibleThreadPullRequests(links);
     // Status sync sets branchPullRequest later, so a PR this thread just opened counts too,
@@ -1039,13 +1076,10 @@ const make = Effect.gen(function* () {
       const inCheckouts =
         input.repository !== undefined &&
         records.some((record) => record.repository.includes("/_git/"))
-          ? yield* checkoutsOf(
-              thread,
-              project,
-              input.repository,
-              ownPullRequestRepositories,
-              intent,
-            )
+          ? yield* checkoutsOf(thread, project, input.repository, ownPullRequestRepositories, {
+              operation: intent,
+              observations,
+            })
           : [];
       meanings = [...(ownMeaning === undefined ? [] : [ownMeaning.key]), ...inCheckouts];
       for (const record of records) {
@@ -1057,7 +1091,8 @@ const make = Effect.gen(function* () {
         if (!isNamed || elsewhere.some((seen) => threadPullRequestKeysEqual(seen, record))) {
           continue;
         }
-        if (yield* isOnAnotherForge(thread, project, record, intent)) elsewhere.push(record);
+        if (yield* isOnAnotherForge(thread, project, record, intent, observations))
+          elsewhere.push(record);
         // Spellings of the project's own forge's host count once.
         else if (
           record.number === input.number &&
@@ -1102,7 +1137,11 @@ const make = Effect.gen(function* () {
       }
       const { repository: wanted } = input;
       const checkoutsIn = (folder?: string) =>
-        checkoutsOf(thread, project, wanted, ownPullRequestRepositories, intent, folder);
+        checkoutsOf(thread, project, wanted, ownPullRequestRepositories, {
+          operation: intent,
+          folder,
+          observations,
+        });
       // The thread's own checkout of the project's repository settles it, as it does a read,
       // whatever its other folders hold. A rerun still wants them all to agree.
       const inOwn = intent === "write" && ownNamed !== undefined ? yield* checkoutsIn(own) : [];
@@ -1143,7 +1182,7 @@ const make = Effect.gen(function* () {
               }),
           }),
         );
-        return { thread, project, target, ref: { projectId: project.id, ...named }, cwd };
+        return yield* located(target, { projectId: project.id, ...named }, cwd);
       }
       // A read shows a repository no checkout holds on the recorded PR's forge or the project's
       // own host, so an edit, reply, review or merge goes there too.
@@ -1174,7 +1213,7 @@ const make = Effect.gen(function* () {
         project,
         at.repository,
         ownPullRequestRepositories,
-        intent === "read" ? "read" : "recorded",
+        { operation: intent === "read" ? "read" : "recorded", observations },
       );
       return { target: at, cwd: checkouts.find((held) => held.host === at.host)?.cwd ?? own };
     });
@@ -1184,7 +1223,9 @@ const make = Effect.gen(function* () {
         intent === "read" &&
         (explicitRead || project.repositoryIdentity == null) &&
         named.repository !== undefined
-          ? yield* checkoutsOf(thread, project, named.repository, ownPullRequestRepositories)
+          ? yield* checkoutsOf(thread, project, named.repository, ownPullRequestRepositories, {
+              observations,
+            })
           : [];
       const rootCheckout = checkouts.find((checkout) => checkout.cwd === own);
       const checkout = rootCheckout ?? checkouts[0];
@@ -1263,7 +1304,7 @@ const make = Effect.gen(function* () {
         ? yield* atRecorded(recordedNamed)
         : input.number === undefined &&
             recorded !== undefined &&
-            (yield* isOnAnotherForge(thread, project, recorded, intent))
+            (yield* isOnAnotherForge(thread, project, recorded, intent, observations))
           ? yield* atRecorded(recorded)
           : yield* atNamed;
     const ref: PullRequestRef = {
@@ -1277,7 +1318,7 @@ const make = Effect.gen(function* () {
       const summary = yield* pullRequests.summary(ref).pipe(Effect.mapError(forgeFailure));
       if (summary.headBranch !== thread.branch) return yield* new PullRequestBranchHasNoneError();
     }
-    return { thread, project, target, ref, cwd };
+    return yield* located(target, ref, cwd);
   });
 
   const identityOf = (target: ResolvedTarget) => ({
@@ -1712,7 +1753,10 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const cursor =
           input.cursor === undefined ? undefined : yield* readCursors.decode(input.cursor);
-        const { target, ref, cwd } = yield* locate(input, "read");
+        const { target, ref, cwd, bindingKey, selectorKey, observations } = yield* locate(
+          input,
+          "read",
+        );
         // A cursor continues the one section it came from, with that read's options.
         const sections: ReadonlyArray<PullRequestReadSection> =
           cursor === undefined
@@ -1727,10 +1771,11 @@ const make = Effect.gen(function* () {
           cursor !== undefined && "includeResolved" in cursor
             ? cursor.includeResolved
             : input.includeResolved === true;
-        return {
-          ...identityOf(target),
-          ...(yield* readSections(ref, cwd, sections, includeResolved, cursor)),
-        };
+        const result = yield* readSections(ref, cwd, sections, includeResolved, cursor);
+        const binding = { host: target.host, remotes: observations };
+        readBindings.set(bindingKey, binding);
+        readBindings.set(selectorKey, binding);
+        return { ...identityOf(target), ...result };
       }),
     ),
     pull_request_list: McpToolAccess.reads((input) =>

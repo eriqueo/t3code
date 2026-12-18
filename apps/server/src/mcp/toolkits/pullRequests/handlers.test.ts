@@ -303,6 +303,7 @@ function recordingForge() {
     comment: record("respond"),
     submitReview: record("review"),
     runAction: record("merge"),
+    rerunChecks: (ref) => record("rerun")(ref).pipe(Effect.as([])),
     summary: () => Effect.succeed({ state: "merged" } as never),
   };
   return { writes, pullRequests };
@@ -2240,6 +2241,126 @@ describe("source control tools", () => {
           for (const { call } of WRITES) yield* call(harness, target);
           expect(writes).toEqual(writtenTo("gitlab.com", "t3tools/t3code", 7));
         }),
+    );
+
+    it.effect.each([
+      {
+        read: "fails for the same PR",
+        attempted: { repository: "t3tools/t3code", number: 7 },
+        fails: true,
+      },
+      {
+        read: "shows a different PR number",
+        attempted: { repository: "t3tools/t3code", number: 8 },
+        fails: false,
+      },
+      {
+        read: "shows a different repository",
+        attempted: { repository: "other/repo", number: 7 },
+        fails: false,
+      },
+    ])(
+      "keeps the original PR binding when a read after a remote change $read",
+      ({ attempted, fails }) =>
+        Effect.gen(function* () {
+          const target = { repository: "t3tools/t3code", number: 7 };
+          const checkouts = { [root.workspaceRoot]: root.repositoryIdentity };
+          const forge = recordingForge();
+          let failRead = false;
+          const harness = yield* makeHarness({
+            checkouts,
+            pullRequests: {
+              ...forge.pullRequests,
+              activity: () =>
+                failRead
+                  ? Effect.fail(
+                      new PullRequestOperationError({
+                        operation: "activity",
+                        detail: "PR not found",
+                        reason: "not-found",
+                      }),
+                    )
+                  : Effect.succeed(activity),
+            },
+            git: { pullRequestDetail: () => Effect.succeed(detail) },
+          });
+          expect(yield* harness.call("pull_request_read", target)).toMatchObject({
+            host: "github.com",
+            ...target,
+          });
+          checkouts[root.workspaceRoot] = moved;
+          failRead = fails;
+          const attempt = harness.call("pull_request_read", attempted);
+          if (fails) {
+            expect(yield* attempt.pipe(Effect.flip)).toMatchObject({
+              cause: { reason: "not-found" },
+            });
+          } else {
+            expect(yield* attempt).toMatchObject({ host: "gitlab.com", ...attempted });
+          }
+
+          const refused = yield* Effect.forEach(EVERY_WRITE, ({ call }) =>
+            call(harness, target).pipe(Effect.result),
+          );
+          expect(forge.writes).toEqual([]);
+          expect(refused).toMatchObject(
+            EVERY_WRITE.map(() => ({
+              _tag: "Failure",
+              failure: { local: "repository-unmatched" },
+            })),
+          );
+
+          failRead = false;
+          expect(yield* harness.call("pull_request_read", target)).toMatchObject({ url: movedUrl });
+          for (const { call } of EVERY_WRITE) {
+            expect(yield* call(harness, target)).toMatchObject({ url: movedUrl });
+          }
+          expect(forge.writes).toEqual(
+            EVERY_WRITE.map(({ write }) => ({
+              write,
+              projectId: PROJECT_ID,
+              host: "gitlab.com",
+              ...target,
+            })),
+          );
+        }),
+    );
+
+    it.effect("requires a fresh read when a number alone now names another repository", () =>
+      Effect.gen(function* () {
+        const target = { number: 7 };
+        const checkouts = { [root.workspaceRoot]: root.repositoryIdentity };
+        const { harness, writes } = yield* readsAndWrites({ checkouts });
+        expect(yield* harness.call("pull_request_read", target)).toMatchObject({
+          host: "github.com",
+          repository: "t3tools/t3code",
+        });
+        checkouts[root.workspaceRoot] = checkout("gitlab.com", "group/new", "gitlab");
+        expect(
+          yield* harness.call("pull_request_read", { repository: "other/repo", ...target }),
+        ).toMatchObject({ host: "gitlab.com", repository: "other/repo" });
+        const refused = yield* Effect.forEach(EVERY_WRITE, ({ call }) =>
+          call(harness, target).pipe(Effect.result),
+        );
+        expect(writes).toEqual([]);
+        expect(refused).toMatchObject(
+          EVERY_WRITE.map(() => ({ _tag: "Failure", failure: { local: "repository-unmatched" } })),
+        );
+        expect(yield* harness.call("pull_request_read", target)).toMatchObject({
+          host: "gitlab.com",
+          repository: "group/new",
+        });
+        for (const { call } of EVERY_WRITE) yield* call(harness, target);
+        expect(writes).toEqual(
+          EVERY_WRITE.map(({ write }) => ({
+            write,
+            projectId: PROJECT_ID,
+            host: "gitlab.com",
+            repository: "group/new",
+            ...target,
+          })),
+        );
+      }),
     );
   });
 
