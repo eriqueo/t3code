@@ -9087,7 +9087,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.creationSource !== "server" ||
         command.deliveryIntent !== undefined ||
         command.freshContext ||
-        command.modelSelection !== undefined ||
+        (!idle && command.modelSelection !== undefined) ||
         command.attachments.length > 0 ||
         (!idle && !exactSteer) ||
         projection.runs.some((run) => run.status === "queued" && run.queueHeld) ||

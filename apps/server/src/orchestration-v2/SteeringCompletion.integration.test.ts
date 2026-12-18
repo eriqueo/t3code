@@ -266,6 +266,120 @@ it.effect("a strict wake starts once on an idle thread", () =>
   }),
 );
 
+it.effect(
+  "a strict idle wake pins an explicit model override from Claude while active steers still reject modelSelection",
+  () =>
+    Effect.gen(function* () {
+      const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
+      const claudeDriver = ProviderDriverKind.make("claudeAgent");
+      const claudeAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+        instanceId: claudeInstanceId,
+        driver: claudeDriver,
+        getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+        planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+        openSession: () => Effect.die("claude must not launch"),
+      };
+      const pinnedSelection: ModelSelection = {
+        instanceId,
+        model: "gpt-6.2-sol",
+        options: [{ id: "reasoningEffort", value: "high" }],
+      };
+      const h = yield* nextTurnSelectionHarness(
+        "strict-idle-pinned",
+        false,
+        true,
+        Effect.void,
+        true,
+        undefined,
+        () => Effect.void,
+        [claudeAdapter],
+      );
+      yield* Effect.gen(function* () {
+        const engine = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = ThreadId.make("thread:strict-idle-pinned");
+        yield* engine.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create-claude-thread"),
+          threadId,
+          projectId: ProjectId.make("project:strict-idle-pinned"),
+          title: "Configured Claude",
+          modelSelection: { instanceId: claudeInstanceId, model: "claude-opus-5-5" },
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: h.cwd,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const running = yield* engine.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        const idleWake = {
+          type: "message.dispatch",
+          commandId: CommandId.make("strict-pinned-start"),
+          threadId,
+          messageId: MessageId.make("message:strict-pinned-start"),
+          text: "Idle strict wake routed off Claude",
+          attachments: [],
+          modelSelection: pinnedSelection,
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "server",
+          systemWake: true,
+          strictSystemWake: true,
+        } as const;
+        yield* engine.dispatch(idleWake);
+        yield* engine.dispatch(idleWake);
+        yield* worker.drain();
+        yield* Fiber.join(running);
+        yield* (yield* ThreadCommandExecutor.ThreadCommandExecutor).withLock(threadId, Effect.void);
+
+        const startedProjection = yield* engine.getThreadProjection(threadId);
+        assert.lengthOf(h.started, 1);
+        assert.deepEqual(h.started[0]?.modelSelection, pinnedSelection);
+        assert.deepEqual(startedProjection.thread.modelSelection, pinnedSelection);
+        assert.equal(startedProjection.thread.providerInstanceId, instanceId);
+        assert.equal(startedProjection.thread.runtimeMode, "approval-required");
+        assert.lengthOf(startedProjection.runs, 1);
+        assert.deepEqual(startedProjection.runs[0]?.modelSelection, pinnedSelection);
+        assert.equal(startedProjection.messages[0]?.strictSystemWake, true);
+
+        const activeRun = startedProjection.runs[0];
+        assert.isDefined(activeRun);
+        const steerCommand = {
+          type: "message.dispatch",
+          commandId: CommandId.make("strict-active-steer"),
+          threadId,
+          messageId: MessageId.make("message:strict-active-steer"),
+          text: "Active guidance",
+          attachments: [],
+          dispatchMode: { type: "steer_active", targetRunId: activeRun.id },
+          createdBy: "user",
+          creationSource: "server",
+          systemWake: true,
+          strictSystemWake: true,
+        } as const;
+        yield* engine
+          .dispatch({ ...steerCommand, modelSelection: pinnedSelection })
+          .pipe(Effect.flip);
+        assert.deepEqual(h.steered, []);
+        assert.deepEqual(h.interrupted, []);
+        // Refusal did not burn the commandId receipt: exact active steer without modelSelection succeeds.
+        yield* engine.dispatch(steerCommand);
+        yield* worker.drain();
+        assert.deepEqual(h.steered, ["Active guidance"]);
+        assert.deepEqual(h.interrupted, []);
+        assert.lengthOf((yield* engine.getThreadProjection(threadId)).runs, 1);
+      }).pipe(Effect.provide(h.layer));
+    }),
+);
+
 it.effect.each(["supported", "unsupported", "declined", "resultEcho"] as const)(
   "strict system wakes never queue or restart (%s)",
   (scenario) =>
