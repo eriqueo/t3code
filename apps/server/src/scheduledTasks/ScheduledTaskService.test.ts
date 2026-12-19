@@ -1628,6 +1628,10 @@ it("managed schedules skip stale, exhausted and unapproved routes", () => {
       model: "gemini-4-hydrogen",
     },
   ]);
+  assert.deepEqual(
+    scheduledRoute([provider("codex_cto", 94.6), antigravity], Date.parse(now)),
+    candidates[1],
+  );
   const noHighEffort = {
     ...provider("codex_cto", 88),
     models: [

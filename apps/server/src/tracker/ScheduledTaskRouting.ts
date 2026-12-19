@@ -76,7 +76,10 @@ export function scheduledRouteCandidates(
       );
       if (effort !== null && !supportsEffort) continue;
       const reading = accountReading(provider, model, now);
-      if (!reading || !(reading.usedPercent < 95)) continue;
+      if (!reading) continue;
+      // The harness receives whole percentages from orchestrator_capabilities.
+      const used = Math.round(reading.usedPercent);
+      if (used >= 95) continue;
       const isPreferred =
         preferred !== undefined &&
         preferred.instanceId === provider.instanceId &&
@@ -87,7 +90,7 @@ export function scheduledRouteCandidates(
         preferred: isPreferred,
         tier,
         modelRank,
-        used: reading.usedPercent,
+        used,
         instanceOrder,
         selection: {
           instanceId: provider.instanceId,
