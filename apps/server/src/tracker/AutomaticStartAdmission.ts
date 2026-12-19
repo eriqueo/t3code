@@ -21,8 +21,10 @@ import { localHostName, readTrackerCallerKey, trackerBaseUrl } from "./trackerCa
 const accounts: ReadonlyMap<string, string> = new Map([
   ["codex", "hwc-codex"],
   ["codex_cto", "cto-codex"],
+  ["claudeAgent", "hwc-claude"],
   ["antigravity", "hwc-antigravity"],
   ["antigravity_2", "cto-antigravity"],
+  ["antigravity_datax", "datax-antigravity"],
 ]);
 
 export const isAutomaticStart = (message: OrchestrationV2ConversationMessage): boolean => {
@@ -60,7 +62,7 @@ type Reading = {
   readonly usedPercent: number;
   readonly resetsAt: string | null;
 };
-export const accountReading = (
+const accountReading = (
   provider: ServerProvider | undefined,
   model: string,
   now: number,
