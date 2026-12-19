@@ -3,11 +3,15 @@ type VirtualKeyboard = EventTarget & {
   readonly overlaysContent: boolean;
 };
 
-type KeyboardWindow = Pick<Window, "innerHeight" | "visualViewport"> & {
+type KeyboardWindow = Pick<
+  Window,
+  "innerHeight" | "visualViewport" | "addEventListener" | "removeEventListener"
+> & {
   readonly navigator: Navigator & { readonly virtualKeyboard?: VirtualKeyboard };
 };
 
 const KEYBOARD_THRESHOLD = 150;
+const VISUAL_VIEWPORT_KEYBOARD_ATTRIBUTE = "data-visual-viewport-keyboard";
 
 function viewportSnapshot(viewport: VisualViewport) {
   return {
@@ -17,7 +21,14 @@ function viewportSnapshot(viewport: VisualViewport) {
   };
 }
 
-export function createSoftwareKeyboardStore(win: KeyboardWindow | undefined, isDesktop: boolean) {
+export function createSoftwareKeyboardStore(
+  win:
+    | (Pick<Window, "innerHeight" | "visualViewport"> & {
+        readonly navigator: Navigator & { readonly virtualKeyboard?: VirtualKeyboard };
+      })
+    | undefined,
+  isDesktop: boolean,
+) {
   const listeners = new Set<() => void>();
   let viewportOpen = false;
   const viewport = isDesktop ? undefined : win?.visualViewport;
@@ -45,12 +56,16 @@ export function createSoftwareKeyboardStore(win: KeyboardWindow | undefined, isD
     const scaledHeightDifference = previous
       ? (previous.height - current.height) * current.scale
       : 0;
-    if (Math.abs(current.height - win.innerHeight / current.scale) <= 1) {
+    const occludedHeight = win.innerHeight - current.height * current.scale;
+    if (
+      Math.abs(current.height - win.innerHeight / current.scale) <= 1 ||
+      (viewportOpen && occludedHeight <= KEYBOARD_THRESHOLD)
+    ) {
       viewportOpen = false;
     } else if (
       !viewportOpen &&
       previous?.width === current.width &&
-      scaledHeightDifference > KEYBOARD_THRESHOLD
+      (scaledHeightDifference > KEYBOARD_THRESHOLD || occludedHeight > KEYBOARD_THRESHOLD)
     ) {
       viewportOpen = true;
     }
@@ -80,4 +95,52 @@ export function createSoftwareKeyboardStore(win: KeyboardWindow | undefined, isD
   };
 
   return { getSnapshot, subscribe };
+}
+
+/**
+ * Keeps the root layout inside the visible viewport when a mobile browser overlays
+ * the software keyboard without shrinking the layout viewport (iOS Safari / PWA).
+ */
+export function syncDocumentVisualViewportKeyboard(
+  win: KeyboardWindow | undefined = typeof window === "undefined" ? undefined : window,
+  isDesktop = false,
+  root: HTMLElement | undefined = typeof document === "undefined"
+    ? undefined
+    : document.documentElement,
+): () => void {
+  const viewport = isDesktop ? undefined : win?.visualViewport;
+  if (!win || !viewport || !root) return () => {};
+
+  const update = () => {
+    const scale = viewport.scale || 1;
+    const occludedHeight = win.innerHeight - viewport.height * scale;
+    const active = scale <= 1.01 && occludedHeight > KEYBOARD_THRESHOLD;
+    if (active) {
+      if (root.getAttribute(VISUAL_VIEWPORT_KEYBOARD_ATTRIBUTE) !== "true") {
+        root.setAttribute(VISUAL_VIEWPORT_KEYBOARD_ATTRIBUTE, "true");
+      }
+      root.style.setProperty("--visual-viewport-height", `${Math.round(viewport.height)}px`);
+      root.style.setProperty(
+        "--visual-viewport-top",
+        `${Math.max(0, Math.round(viewport.offsetTop))}px`,
+      );
+    } else if (root.hasAttribute(VISUAL_VIEWPORT_KEYBOARD_ATTRIBUTE)) {
+      root.removeAttribute(VISUAL_VIEWPORT_KEYBOARD_ATTRIBUTE);
+      root.style.removeProperty("--visual-viewport-height");
+      root.style.removeProperty("--visual-viewport-top");
+    }
+  };
+
+  update();
+  viewport.addEventListener("resize", update);
+  viewport.addEventListener("scroll", update);
+  win.addEventListener("resize", update);
+  return () => {
+    viewport.removeEventListener("resize", update);
+    viewport.removeEventListener("scroll", update);
+    win.removeEventListener("resize", update);
+    root.removeAttribute(VISUAL_VIEWPORT_KEYBOARD_ATTRIBUTE);
+    root.style.removeProperty("--visual-viewport-height");
+    root.style.removeProperty("--visual-viewport-top");
+  };
 }

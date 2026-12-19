@@ -219,17 +219,24 @@ function createIconElement(name: string, tone: "neutral" | "destructive"): SVGSV
 }
 
 function clampMenuPosition(menu: HTMLDivElement, preferredLeft: number, preferredTop: number) {
+  const visualViewport = typeof window !== "undefined" ? window.visualViewport : null;
+  const minLeft = (visualViewport?.offsetLeft ?? 0) + 4;
+  const minTop = (visualViewport?.offsetTop ?? 0) + 4;
+  const maxRight =
+    (visualViewport ? visualViewport.offsetLeft + visualViewport.width : window.innerWidth) - 4;
+  const maxBottom =
+    (visualViewport ? visualViewport.offsetTop + visualViewport.height : window.innerHeight) - 4;
+
+  const currentLeft = Number.parseFloat(menu.style.left) || 0;
+  const currentTop = Number.parseFloat(menu.style.top) || 0;
   const rect = menu.getBoundingClientRect();
-  const left = Math.min(
-    Math.max(4, preferredLeft),
-    Math.max(4, window.innerWidth - rect.width - 4),
-  );
-  const top = Math.min(
-    Math.max(4, preferredTop),
-    Math.max(4, window.innerHeight - rect.height - 4),
-  );
-  menu.style.left = `${left}px`;
-  menu.style.top = `${top}px`;
+  const originLeft = rect.left - currentLeft;
+  const originTop = rect.top - currentTop;
+
+  const left = Math.min(Math.max(minLeft, preferredLeft), Math.max(minLeft, maxRight - rect.width));
+  const top = Math.min(Math.max(minTop, preferredTop), Math.max(minTop, maxBottom - rect.height));
+  menu.style.left = `${left - originLeft}px`;
+  menu.style.top = `${top - originTop}px`;
 }
 
 function isNodeWithinMenuStack(target: EventTarget | null, menuStack: readonly HTMLDivElement[]) {
@@ -287,11 +294,33 @@ export function showContextMenuFallback<T extends string>(
       focusedElement = focusedElement.shadowRoot.activeElement;
     }
     const previouslyFocusedElement = focusedElement instanceof HTMLElement ? focusedElement : null;
+    // Mount inside an active modal popup (such as the mobile sidebar sheet) so its focus trap
+    // and outside-press dismissal treat the context menu as part of that surface.
+    const modalPopupSelector =
+      '[data-slot="sheet-popup"], [data-slot="dialog-popup"], [data-slot="alert-dialog-popup"]';
+    const openModalPopupSelector =
+      '[data-slot="sheet-popup"][data-open], [data-slot="dialog-popup"][data-open], [data-slot="alert-dialog-popup"][data-open]';
+    const openModalPopup =
+      typeof document.querySelectorAll === "function"
+        ? ([...document.querySelectorAll<HTMLElement>(openModalPopupSelector)].at(-1) ?? null)
+        : null;
+    const mountHost =
+      (typeof previouslyFocusedElement?.closest === "function"
+        ? previouslyFocusedElement.closest<HTMLElement>(modalPopupSelector)
+        : null) ??
+      openModalPopup ??
+      document.body;
     const menuStack: HTMLDivElement[] = [];
     const submenuTriggerStack: Array<HTMLButtonElement | undefined> = [];
     const safePolygonByLevel: Array<SubmenuSafePolygon | undefined> = [];
     let isDisposed = false;
     let canDismissFromPointer = false;
+    let lastPointerType =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      !window.matchMedia("(hover: hover)").matches
+        ? "touch"
+        : "";
 
     const stopSafePolygonFromLevel = (minLevel: number) => {
       for (let index = minLevel; index < safePolygonByLevel.length; index += 1) {
@@ -405,6 +434,9 @@ export function showContextMenuFallback<T extends string>(
     const onWindowBlur = () => cleanup(null, false);
 
     const onPointerDown = (event: PointerEvent) => {
+      if (typeof event.pointerType === "string" && event.pointerType.length > 0) {
+        lastPointerType = event.pointerType;
+      }
       if (!canDismissFromPointer || isNodeWithinMenuStack(event.target, menuStack)) {
         return;
       }
@@ -615,6 +647,7 @@ export function showContextMenuFallback<T extends string>(
             }
           };
           button.addEventListener("mouseenter", () => {
+            if (lastPointerType === "touch") return;
             const guard = safePolygonByLevel[level];
             if (guard) {
               if (guard.trigger === button) {
@@ -630,6 +663,7 @@ export function showContextMenuFallback<T extends string>(
             activateHover();
           });
           button.addEventListener("mouseleave", (event) => {
+            if (lastPointerType === "touch") return;
             isHovered = false;
             updateHighlight();
             const activeGuard = safePolygonByLevel[level];
@@ -719,6 +753,7 @@ export function showContextMenuFallback<T extends string>(
       menu.appendChild(inner);
 
       menu.addEventListener("mouseenter", () => {
+        if (lastPointerType === "touch") return;
         if (level > 0) {
           stopSafePolygonFromLevel(level - 1);
         }
@@ -737,7 +772,7 @@ export function showContextMenuFallback<T extends string>(
       menu.addEventListener("mousedown", swallowThumbButton);
       menu.addEventListener("mouseup", swallowThumbButton);
 
-      document.body.appendChild(menu);
+      mountHost.appendChild(menu);
       menuStack[level] = menu;
       submenuTriggerStack[level] = parentTrigger;
 

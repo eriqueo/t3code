@@ -420,6 +420,15 @@ function lockForReadOnly(
   });
 }
 
+function stripMenuIcons<T extends string>(
+  items: ReadonlyArray<ContextMenuItem<T>>,
+): ReadonlyArray<ContextMenuItem<T>> {
+  return items.map(({ icon: _icon, children, ...item }) => ({
+    ...item,
+    ...(children ? { children: stripMenuIcons(children) } : {}),
+  }));
+}
+
 /**
  * The sidebar row menu: text only, in four groups (status, edit and organize, transfer and copy,
  * remove). Header-only actions such as New thread on branch and Auto-settle stay in the thread
@@ -536,6 +545,9 @@ export function buildSidebarThreadMenuItems(
               disabled: state.isRegeneratingTitle,
             },
           ]
+        : []),
+      ...(state.placement
+        ? stripMenuIcons([buildThreadPlacementMenuItem(state.placement, resolve)])
         : []),
       ...submenuOrSingle(
         {

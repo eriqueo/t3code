@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { createSoftwareKeyboardStore } from "./softwareKeyboard";
+import {
+  createSoftwareKeyboardStore,
+  syncDocumentVisualViewportKeyboard,
+} from "./softwareKeyboard";
 
 function fixture(options: { native?: boolean; overlay?: boolean; desktop?: boolean } = {}) {
   const viewport = Object.assign(new EventTarget(), { width: 390, height: 844, scale: 1 });
@@ -78,6 +81,21 @@ describe("software keyboard detection", () => {
     unsubscribe();
   });
 
+  it("detects a keyboard that opens in incremental viewport resize steps", () => {
+    const { store, resize } = fixture();
+    const unsubscribe = store.subscribe(() => {});
+
+    resize(760);
+    expect(store.getSnapshot()).toBe(false);
+    resize(660);
+    expect(store.getSnapshot()).toBe(true);
+    resize(500);
+    expect(store.getSnapshot()).toBe(true);
+    resize(780);
+    expect(store.getSnapshot()).toBe(false);
+    unsubscribe();
+  });
+
   it("bypasses both native geometry and viewport detection on desktop", () => {
     const { store, geometry, resize } = fixture({ native: true, overlay: true, desktop: true });
     const listener = vi.fn();
@@ -87,5 +105,71 @@ describe("software keyboard detection", () => {
     expect(store.getSnapshot()).toBe(false);
     expect(listener).not.toHaveBeenCalled();
     unsubscribe();
+  });
+});
+
+describe("visual viewport keyboard sync", () => {
+  it("tracks height and top offset while the keyboard overlays the layout viewport", () => {
+    const viewport = Object.assign(new EventTarget(), {
+      width: 390,
+      height: 844,
+      offsetTop: 0,
+      scale: 1,
+    });
+    const win = Object.assign(new EventTarget(), {
+      innerHeight: 844,
+      visualViewport: viewport,
+      navigator: {},
+    });
+    const attrs = new Map<string, string>();
+    const styles = new Map<string, string>();
+    const root = {
+      getAttribute: (name: string) => attrs.get(name) ?? null,
+      hasAttribute: (name: string) => attrs.has(name),
+      setAttribute: (name: string, value: string) => {
+        attrs.set(name, value);
+      },
+      removeAttribute: (name: string) => {
+        attrs.delete(name);
+      },
+      style: {
+        setProperty: (name: string, value: string) => {
+          styles.set(name, value);
+        },
+        removeProperty: (name: string) => {
+          styles.delete(name);
+        },
+      },
+    } as unknown as HTMLElement;
+
+    const dispose = syncDocumentVisualViewportKeyboard(win as unknown as Window, false, root);
+    expect(attrs.has("data-visual-viewport-keyboard")).toBe(false);
+
+    viewport.height = 460;
+    viewport.offsetTop = 24;
+    viewport.dispatchEvent(new Event("resize"));
+    expect(attrs.get("data-visual-viewport-keyboard")).toBe("true");
+    expect(styles.get("--visual-viewport-height")).toBe("460px");
+    expect(styles.get("--visual-viewport-top")).toBe("24px");
+
+    viewport.offsetTop = 0;
+    viewport.dispatchEvent(new Event("scroll"));
+    expect(styles.get("--visual-viewport-top")).toBe("0px");
+
+    // Pinch-zoom shrinks visualViewport.height by scale without an overlaying keyboard.
+    viewport.height = 422;
+    viewport.scale = 2;
+    viewport.dispatchEvent(new Event("resize"));
+    expect(attrs.has("data-visual-viewport-keyboard")).toBe(false);
+    expect(styles.has("--visual-viewport-height")).toBe(false);
+
+    viewport.height = 460;
+    viewport.scale = 1;
+    viewport.dispatchEvent(new Event("resize"));
+    expect(attrs.get("data-visual-viewport-keyboard")).toBe("true");
+
+    dispose();
+    expect(attrs.has("data-visual-viewport-keyboard")).toBe(false);
+    expect(styles.has("--visual-viewport-height")).toBe(false);
   });
 });

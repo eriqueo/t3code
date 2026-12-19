@@ -55,6 +55,7 @@ import { syncBrowserChromeTheme } from "./hooks/useTheme";
 import { startThreadVisitedMigration } from "./hooks/useThreadVisitedMigration";
 import { installDesktopPasteAsText } from "./lib/desktopPasteAsText";
 import { syncDocumentPinchZoomAttribute } from "./lib/pinchZoom";
+import { syncDocumentVisualViewportKeyboard } from "./lib/softwareKeyboard";
 import {
   syncDocumentElectronPlatformClasses,
   syncDocumentWindowControlsOverlayClass,
@@ -290,6 +291,7 @@ export function startAppServices(): AppRouter {
   }
 
   syncDocumentPinchZoomAttribute();
+  syncDocumentVisualViewportKeyboard(window, isElectron);
   installDesktopPasteAsText(window.desktopBridge, window);
   guardDomAgainstPageTranslation();
 

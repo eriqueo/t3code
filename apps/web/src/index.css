@@ -1897,6 +1897,28 @@ body {
   overscroll-behavior: auto;
 }
 
+/* iOS Safari and standalone PWAs ignore interactive-widget=resizes-content, so
+   the layout viewport stays full height behind the software keyboard. Pin #root
+   to the shrunk visual viewport while the keyboard overlays the page. */
+html[data-visual-viewport-keyboard="true"] {
+  --workspace-controls-top: calc(
+    max(env(safe-area-inset-top), 0px) + var(--visual-viewport-top, 0px)
+  );
+}
+
+html[data-visual-viewport-keyboard="true"] #root {
+  position: fixed;
+  inset-inline: 0;
+  top: var(--visual-viewport-top, 0px);
+  height: var(--visual-viewport-height, 100%);
+}
+
+html[data-visual-viewport-keyboard="true"]
+  :is([data-slot="sidebar-wrapper"], [data-slot="sidebar-inset"]) {
+  height: 100% !important;
+  min-height: 0 !important;
+}
+
 .electron-windows {
   --desktop-window-right-resize-inset: 6px;
 }

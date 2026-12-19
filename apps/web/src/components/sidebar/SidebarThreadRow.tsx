@@ -57,6 +57,7 @@ import {
   GitBranchIcon,
   KanbanSquareIcon,
   MessageCircleQuestionIcon,
+  MoreHorizontalIcon,
   PinIcon,
   PinOffIcon,
   ShieldQuestionIcon,
@@ -1096,6 +1097,26 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     event.preventDefault();
     onContextMenu(threadRef, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
   };
+  const handleMenuButtonClick = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.focus({ preventScroll: true });
+    const rect = event.currentTarget.getBoundingClientRect();
+    onContextMenu(threadRef, { x: rect.right, y: rect.bottom + 4 }, contextMenuSourceOf(event));
+  };
+  const mobileActionsButton = props.preview ? null : (
+    <button
+      type="button"
+      aria-label={gt`Thread actions for ${{ title: displayTitle }}`}
+      aria-haspopup="menu"
+      data-testid="sidebar-row-mobile-actions"
+      onClick={handleMenuButtonClick}
+      onPointerDown={(event) => event.stopPropagation()}
+      className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-row-hover hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring md:[@media(any-hover:hover)]:hidden"
+    >
+      <MoreHorizontalIcon aria-hidden className="size-4" />
+    </button>
+  );
   const handleKeyDown = (event: ReactKeyboardEvent) => {
     if (event.target !== event.currentTarget) return;
     if (
@@ -2171,6 +2192,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
               </span>
             )}
+            {props.sweepAction === null && !sortable?.isDragging ? mobileActionsButton : null}
             {props.sweepAction !== null ? dragDestination : null}
           </div>
           {multiline ? metaLine : null}
@@ -2347,6 +2369,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
               </span>
             )}
+            {props.sweepAction === null && !sortable?.isDragging ? mobileActionsButton : null}
             {props.sweepAction !== null ? dragDestination : null}
           </div>
           {middleFolds ? null : (

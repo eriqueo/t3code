@@ -197,4 +197,24 @@ describe("buildSidebarThreadMenuItems", () => {
       "delete",
     ]);
   });
+
+  it("includes domain Move to placement items in the sidebar menu without icons", () => {
+    const items = buildSidebarThreadMenuItems({
+      ...baseState,
+      confirmsDelete: true,
+      placement: {
+        catalogue: [{ id: "infra", label: "Infra", subdomains: [{ id: "ops", label: "Ops" }] }],
+        current: null,
+        placed: false,
+      },
+    });
+    const place = items.find((item) => item.id === "place");
+    expect(place).toBeDefined();
+    expect(place?.icon).toBeUndefined();
+    expect(place?.children?.map((item) => item.id)).toEqual(["place:domain:infra"]);
+    expect(place?.children?.[0]?.children?.map((item) => item.id)).toEqual([
+      "place:set:infra/ops",
+      "place:new:infra",
+    ]);
+  });
 });

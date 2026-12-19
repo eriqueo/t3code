@@ -237,4 +237,37 @@ describe("showContextMenuFallback", () => {
 
     await expect(selectionPromise).resolves.toBe("rename");
   });
+
+  it("ignores synthetic mouseenter on touch devices and selects submenu items by click", async () => {
+    vi.stubGlobal("window", {
+      innerWidth: 390,
+      innerHeight: 844,
+      matchMedia: () => ({ matches: false }),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+
+    const selectionPromise = showContextMenuFallback([
+      {
+        id: "place",
+        label: "Move to",
+        children: [{ id: "place:set:infra/ops", label: "Ops" }],
+      },
+    ]);
+
+    const moveTo = findButton("Move to");
+    moveTo?.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
+    expect(findButton("Ops")).toBeUndefined();
+
+    moveTo?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    const ops = findButton("Ops");
+    expect(ops).toBeDefined();
+
+    // Parent menu mouseenter on touch must not close the open submenu.
+    moveTo?.parent?.parent?.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
+    expect(findButton("Ops")).toBeDefined();
+
+    ops?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await expect(selectionPromise).resolves.toBe("place:set:infra/ops");
+  });
 });
