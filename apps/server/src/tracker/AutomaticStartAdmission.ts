@@ -1,7 +1,9 @@
-import type {
-  ModelSelection,
-  OrchestrationV2ConversationMessage,
-  ServerProvider,
+import {
+  resolveProjectProviderInstanceEnabled,
+  type ModelSelection,
+  type OrchestrationV2ConversationMessage,
+  type ProjectId,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
@@ -13,7 +15,10 @@ import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
 import { localHostName, readTrackerCallerKey, trackerBaseUrl } from "./trackerCaller.ts";
+
+const AUTOMATIC_START_USED_LIMIT_PERCENT = 95;
 
 // These are the shared account IDs in the managed deployment's provider catalog.
 // Two hosts with the same configured instance use one account. A new alias needs
@@ -24,10 +29,13 @@ const accounts: ReadonlyMap<string, string> = new Map([
   ["claudeAgent", "hwc-claude"],
   ["antigravity", "hwc-antigravity"],
   ["antigravity_2", "cto-antigravity"],
+  ["antigravity_antigravity_cto", "cto-antigravity"],
   ["antigravity_datax", "datax-antigravity"],
 ]);
 
-export const isAutomaticStart = (message: OrchestrationV2ConversationMessage): boolean => {
+export const isAutomaticStart = (
+  message: Pick<OrchestrationV2ConversationMessage, "id" | "systemWake" | "scheduledTaskId">,
+): boolean => {
   if (message.systemWake === true) return true;
   if (message.scheduledTaskId === undefined) return false;
   // ScheduledTaskService's manual Run Now uses the same scheduledTaskId with
@@ -101,6 +109,77 @@ const accountReading = (
   return { observedAt: usage.checkedAt, usedPercent, resetsAt };
 };
 
+export function selectAvailableSiblingSelection(
+  providers: readonly ServerProvider[],
+  selection: ModelSelection,
+  now: number,
+  isEnabled: (instanceId: ModelSelection["instanceId"]) => boolean = () => true,
+): ModelSelection {
+  if (!accounts.has(selection.instanceId)) return selection;
+  const preferred = providers.find((provider) => provider.instanceId === selection.instanceId);
+  if (!preferred) return selection;
+  const preferredReading = accountReading(preferred, selection.model, now);
+  if (!preferredReading || preferredReading.usedPercent < AUTOMATIC_START_USED_LIMIT_PERCENT) {
+    return selection;
+  }
+  let best:
+    | { readonly instanceId: ModelSelection["instanceId"]; readonly usedPercent: number }
+    | undefined;
+  for (const candidate of providers) {
+    if (
+      candidate.instanceId === selection.instanceId ||
+      candidate.driver !== preferred.driver ||
+      !accounts.has(candidate.instanceId) ||
+      !isEnabled(candidate.instanceId) ||
+      !candidate.models.some((model) => model.slug === selection.model)
+    ) {
+      continue;
+    }
+    const reading = accountReading(candidate, selection.model, now);
+    if (!reading || reading.usedPercent >= AUTOMATIC_START_USED_LIMIT_PERCENT) continue;
+    if (best === undefined || reading.usedPercent < best.usedPercent) {
+      best = { instanceId: candidate.instanceId, usedPercent: reading.usedPercent };
+    }
+  }
+  return best === undefined ? selection : { ...selection, instanceId: best.instanceId };
+}
+
+type SiblingRequest = {
+  readonly projectId: ProjectId;
+  readonly selection: ModelSelection;
+};
+
+export class AutomaticStartSiblingSelection extends Context.Reference<
+  (request: SiblingRequest) => Effect.Effect<ModelSelection>
+>("t3/tracker/AutomaticStartSiblingSelection", {
+  defaultValue:
+    () =>
+    ({ selection }) =>
+      Effect.succeed(selection),
+}) {}
+
+export const layerSiblingSelection = Layer.effect(
+  AutomaticStartSiblingSelection,
+  Effect.gen(function* () {
+    const managed = yield* Config.option(Config.String("T3CODE_RELEASE_DRIVER"));
+    const registry = yield* ProviderRegistry;
+    const serverSettings = yield* ServerSettingsService;
+
+    return Effect.fn("AutomaticStartSiblingSelection.select")(function* ({
+      projectId,
+      selection,
+    }: SiblingRequest) {
+      if (Option.isNone(managed)) return selection;
+      const providers = yield* registry.getProviders;
+      const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+      const now = yield* Clock.currentTimeMillis;
+      return selectAvailableSiblingSelection(providers, selection, now, (instanceId) =>
+        resolveProjectProviderInstanceEnabled(settings, projectId, instanceId),
+      );
+    });
+  }),
+);
+
 type Start = {
   readonly attemptId: string;
   readonly threadId?: string;
@@ -111,7 +190,11 @@ type Start = {
 };
 type Admission =
   | { readonly kind: "allow" }
-  | { readonly kind: "hold" | "reconcile"; readonly reason: string };
+  | {
+      readonly kind: "hold" | "reconcile";
+      readonly reason: string;
+      readonly resetAt?: string | null;
+    };
 
 export class AutomaticStartAdmission extends Context.Reference<
   (start: Start) => Effect.Effect<Admission>
@@ -211,7 +294,11 @@ export const layer = Layer.effect(
         return { kind: "allow" } satisfies Admission;
       }
       if (response.success.kind === "deferred") {
-        return { kind: "hold", reason: response.success.reason } satisfies Admission;
+        return {
+          kind: "hold",
+          reason: response.success.reason,
+          resetAt: reading?.resetsAt ?? null,
+        } satisfies Admission;
       }
       return { kind: "reconcile", reason: "automatic-start-already-reserved" } satisfies Admission;
     });

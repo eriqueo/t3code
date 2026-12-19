@@ -25,7 +25,10 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as PreviewAgentActivity from "../../preview/PreviewAgentActivity.ts";
-import { AutomaticStartAdmission } from "../../tracker/AutomaticStartAdmission.ts";
+import {
+  AutomaticStartAdmission,
+  AutomaticStartSiblingSelection,
+} from "../../tracker/AutomaticStartAdmission.ts";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as EventSink from "../EventSink.ts";
 import * as Orchestrator from "../Orchestrator.ts";
@@ -55,6 +58,9 @@ export interface StoryOptions extends Pick<
   readonly name?: string;
   readonly defaultModel?: ModelSelection;
   readonly automaticStartAdmission?: Context.Service.Shape<typeof AutomaticStartAdmission>;
+  readonly automaticStartSiblingSelection?: Context.Service.Shape<
+    typeof AutomaticStartSiblingSelection
+  >;
 }
 
 export interface StoryRunner<Key extends string> {
@@ -78,6 +84,7 @@ const run = Effect.fn("Story.run")(function* (
     defaultModel,
     providers,
     automaticStartAdmission,
+    automaticStartSiblingSelection,
     ...harnessOptions
   }: StoryOptions & {
     readonly providers: ReadonlyArray<readonly [string, StubAdapter.StoryProviderConfig]>;
@@ -128,6 +135,11 @@ const run = Effect.fn("Story.run")(function* (
         automaticStartAdmission === undefined
           ? Layer.empty
           : Layer.succeed(AutomaticStartAdmission, automaticStartAdmission),
+      ),
+      Layer.provide(
+        automaticStartSiblingSelection === undefined
+          ? Layer.empty
+          : Layer.succeed(AutomaticStartSiblingSelection, automaticStartSiblingSelection),
       ),
     ),
   ).pipe(Effect.orDie);

@@ -130,6 +130,14 @@ class WorktreeSetupScriptFailedError extends Schema.TaggedError<WorktreeSetupScr
   }
 }
 
+const AUTOMATIC_START_TRANSIENT_HOLD_MAX_MS = 5 * 60_000;
+const AUTOMATIC_START_RECONCILE_HOLD_MAX_MS = 30 * 60_000;
+const TERMINAL_AUTOMATIC_START_HOLD_REASONS: ReadonlySet<string> = new Set([
+  "project-inactive",
+  "owner-changed",
+  "execution-stopped",
+]);
+
 /** Runs that ended without completing: their provider turn may still project as running. */
 const NON_COMPLETING_TERMINAL_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
   "failed",
@@ -1120,18 +1128,96 @@ export const layer: Layer.Layer<
             checkOnly,
             selection: run.modelSelection,
           });
-          if (reservation.kind !== "allow") {
-            return yield* new ProviderTurnStartError({
-              runId,
-              attemptId: attempt.id,
-              rootNodeId: rootNode.id,
-              automaticStartHoldReason: reservation.reason,
+          if (reservation.kind === "allow") return true;
+          const now = yield* DateTime.now;
+          if (reservation.reason === "account-headroom-low") {
+            const resetAt = reservation.resetAt ?? undefined;
+            yield* writeBeforeStart({
+              run,
+              rootNode,
+              attempt,
+              turnItems: projection.turnItems,
+              signal: "automatic-start-usage-limit",
+              status: "failed",
+              now,
+              providerInstanceId: run.providerInstanceId,
+              itemProviderThreadId: providerThread.id,
+              item: {
+                type: "error",
+                title: "Automatic run paused for usage limit",
+                failure: makeProviderFailure({
+                  message: resetAt
+                    ? `Automatic run paused: account usage is at or above 95% until ${resetAt}.`
+                    : "Automatic run paused: account usage is at or above 95%.",
+                  class: "usage_limit",
+                  code: "account-headroom-low",
+                  ...(resetAt === undefined ? {} : { resetAt }),
+                }),
+              },
             });
+            return false;
           }
+          if (TERMINAL_AUTOMATIC_START_HOLD_REASONS.has(reservation.reason)) {
+            yield* writeBeforeStart({
+              run,
+              rootNode,
+              attempt,
+              turnItems: projection.turnItems,
+              signal: "automatic-start-skipped",
+              status: "failed",
+              now,
+              providerInstanceId: run.providerInstanceId,
+              itemProviderThreadId: providerThread.id,
+              item: {
+                type: "error",
+                title: "Automatic run skipped",
+                failure: makeProviderFailure({
+                  message: `Automatic run skipped (${reservation.reason}).`,
+                  class: "provider_error",
+                  code: reservation.reason,
+                }),
+              },
+            });
+            return false;
+          }
+          const ageMs = DateTime.toEpochMillis(now) - DateTime.toEpochMillis(run.requestedAt);
+          const maxHoldMs =
+            reservation.kind === "reconcile"
+              ? AUTOMATIC_START_RECONCILE_HOLD_MAX_MS
+              : AUTOMATIC_START_TRANSIENT_HOLD_MAX_MS;
+          if (ageMs >= maxHoldMs) {
+            yield* writeBeforeStart({
+              run,
+              rootNode,
+              attempt,
+              turnItems: projection.turnItems,
+              signal: "automatic-start-hold-timeout",
+              status: "failed",
+              now,
+              providerInstanceId: run.providerInstanceId,
+              itemProviderThreadId: providerThread.id,
+              item: {
+                type: "error",
+                title: "Automatic run timed out before starting",
+                failure: makeProviderFailure({
+                  message: `Automatic run stopped waiting for usage admission (${reservation.reason}).`,
+                  class: "provider_error",
+                  code: reservation.reason,
+                }),
+              },
+            });
+            return false;
+          }
+          return yield* new ProviderTurnStartError({
+            runId,
+            attemptId: attempt.id,
+            rootNodeId: rootNode.id,
+            automaticStartHoldReason: reservation.reason,
+          });
         },
       );
-      if (automatic && input.probeAutomaticStart === true) {
-        yield* checkAutomaticStart(true);
+      if (automatic) {
+        if (!(yield* checkAutomaticStart(true))) return;
       }
       if (
         carriedSideChatHandoffs.length > 0 &&
@@ -2822,7 +2908,7 @@ export const layer: Layer.Layer<
         return;
       }
       if (automatic) {
-        yield* checkAutomaticStart(false);
+        if (!(yield* checkAutomaticStart(false))) return;
         if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       }
       const runningProviderThread: OrchestrationV2ProviderThread = {

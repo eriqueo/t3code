@@ -1,7 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, ScheduledTaskId } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ScheduledTaskId,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
+import { selectAvailableSiblingSelection } from "../../../tracker/AutomaticStartAdmission.ts";
 import { Provider, Story, Thread } from "../Story.ts";
 
 const codexModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
@@ -43,7 +49,7 @@ describe("Spec: Queue and Holds", () => {
         Story.projection(thread, () => {
           assert.deepEqual(
             attempts.map((attempt) => attempt.checkOnly),
-            [false, true, false],
+            [true, true, false],
           );
           assert.lengthOf(new Set(attempts.map((attempt) => attempt.id)), 1);
         }),
@@ -83,6 +89,169 @@ describe("Spec: Queue and Holds", () => {
       );
     },
   );
+
+  it.effect(
+    "exits starting as a usage_limit failure on account-headroom-low so human messages are not blocked",
+    () => {
+      const resetAt = "2026-12-19T22:00:00.000Z";
+      const story = Story.make({
+        name: "automatic-start-headroom-low-exits-starting",
+        automaticStartAdmission: () =>
+          Effect.succeed({ kind: "hold", reason: "account-headroom-low", resetAt }),
+      });
+      const thread = Thread.ref("automatic-start-headroom-low-exits-starting");
+      return story(
+        Story.when(Thread.create(thread)),
+        Story.when(
+          Thread.send(thread, "automatic wake", {
+            systemWake: true,
+            creationSource: "server",
+          }),
+        ),
+        Story.runs(thread, ["failed"]),
+        Story.projection(thread, (p) => {
+          const err = p.turnItems.find((item) => item.type === "error");
+          assert.equal(err?.type === "error" ? err.failure.class : null, "usage_limit");
+          assert.equal(err?.type === "error" ? err.failure.resetAt : null, resetAt);
+        }),
+        Story.when(Thread.send(thread, "human message right after")),
+        Story.call(Provider.startTurn, { threadId: thread, text: /human message right after/ }),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(thread)),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.runs(thread, ["failed", "completed"]),
+      );
+    },
+  );
+
+  it.effect(
+    "times out a transient reading-stale automatic-start hold instead of sticking in starting",
+    () => {
+      const story = Story.make({
+        name: "automatic-start-transient-hold-timeout",
+        automaticStartAdmission: () => Effect.succeed({ kind: "hold", reason: "reading-stale" }),
+      });
+      const thread = Thread.ref("automatic-start-transient-hold-timeout");
+      return story(
+        Story.when(Thread.create(thread)),
+        Story.when(
+          Thread.send(thread, "automatic wake", {
+            systemWake: true,
+            creationSource: "server",
+          }),
+        ),
+        Story.runs(thread, ["starting"]),
+        Story.advance("6 minutes"),
+        Story.runs(thread, ["failed"]),
+      );
+    },
+  );
+
+  it.effect(
+    "fails over an automatic start to a healthy sibling account without touching human turns",
+    () => {
+      const story = Story.make({
+        name: "automatic-start-sibling-failover",
+        providers: {
+          codex: { driver: "codex" },
+          codex_alt: { driver: "codex" },
+        },
+        defaultModel: codexModel,
+        automaticStartSiblingSelection: ({ selection }) =>
+          Effect.succeed(
+            selection.instanceId === codexModel.instanceId
+              ? { ...selection, instanceId: altModel.instanceId }
+              : selection,
+          ),
+      });
+      const thread = Thread.ref("automatic-start-sibling-failover");
+      return story(
+        Story.when(Thread.create(thread, { modelSelection: codexModel })),
+        Story.when(
+          Thread.send(thread, "automatic failover wake", {
+            systemWake: true,
+            creationSource: "server",
+          }),
+        ),
+        Story.call(story.providers.codex_alt.startTurn, {
+          threadId: thread,
+          text: /automatic failover wake/,
+        }),
+        Story.succeed(story.providers.codex_alt.startTurn),
+        Story.emit(Provider.turnRunning(thread)),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.runs(thread, ["completed"]),
+        Story.when(Thread.send(thread, "human stays on preferred", { modelSelection: codexModel })),
+        Story.call(story.providers.codex_alt.unloadThread, { threadId: thread }),
+        Story.succeed(story.providers.codex_alt.unloadThread),
+        Story.call(story.providers.codex.startTurn, {
+          threadId: thread,
+          text: /human stays on preferred/,
+        }),
+        Story.succeed(story.providers.codex.startTurn),
+        Story.emit(Provider.turnRunning(thread)),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.runs(thread, ["completed", "completed"]),
+      );
+    },
+  );
+
+  it("selectAvailableSiblingSelection fails over only within the same driver and model when >= 95% used", () => {
+    const now = Date.parse("2026-12-19T12:00:00.000Z");
+    const makeProvider = (
+      instanceId: string,
+      driver: string,
+      model: string,
+      usedPercent: number,
+    ): ServerProvider =>
+      ({
+        instanceId: ProviderInstanceId.make(instanceId),
+        driver: ProviderDriverKind.make(driver),
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated" },
+        models: [{ slug: model, name: model }],
+        usageLimits: {
+          checkedAt: "2026-12-19T11:55:00.000Z",
+          windows: [{ label: "Weekly", usedPercent, resetsAt: "2026-12-20T00:00:00.000Z" }],
+        },
+      }) as unknown as ServerProvider;
+
+    const neonSelection = {
+      instanceId: ProviderInstanceId.make("antigravity"),
+      model: "gemini-4-neon",
+      options: [{ id: "thought_level", value: "medium" }],
+    };
+    const providers = [
+      makeProvider("antigravity", "antigravity", "gemini-4-neon", 97),
+      makeProvider("antigravity_2", "antigravity", "gemini-4-neon", 31),
+      makeProvider("codex_cto", "codex", "gpt-6.2-sol", 10),
+    ];
+    assert.deepEqual(selectAvailableSiblingSelection(providers, neonSelection, now), {
+      ...neonSelection,
+      instanceId: ProviderInstanceId.make("antigravity_2"),
+    });
+    // Keeps preferred when below 95%.
+    const healthyProviders = [
+      makeProvider("antigravity", "antigravity", "gemini-4-neon", 80),
+      makeProvider("antigravity_2", "antigravity", "gemini-4-neon", 10),
+    ];
+    assert.deepEqual(
+      selectAvailableSiblingSelection(healthyProviders, neonSelection, now),
+      neonSelection,
+    );
+    // Never switches drivers when all same-driver siblings are >= 95%.
+    const allExhausted = [
+      makeProvider("antigravity", "antigravity", "gemini-4-neon", 97),
+      makeProvider("antigravity_2", "antigravity", "gemini-4-neon", 95),
+      makeProvider("codex_cto", "codex", "gpt-6.2-sol", 10),
+    ];
+    assert.deepEqual(
+      selectAvailableSiblingSelection(allExhausted, neonSelection, now),
+      neonSelection,
+    );
+  });
 
   it.effect.each(["provider_error", "usage_limit"] as const)(
     "holds a queued message after a %s failure until resumed or reset passes",

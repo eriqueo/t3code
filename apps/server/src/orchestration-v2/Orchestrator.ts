@@ -227,6 +227,10 @@ import {
   type OlderSettledThreadsQuery,
   type ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
+import {
+  AutomaticStartSiblingSelection,
+  isAutomaticStart,
+} from "../tracker/AutomaticStartAdmission.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
@@ -1891,6 +1895,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const providerAdapters = yield* ProviderAdapterRegistryV2;
+  const selectAutomaticSibling = yield* AutomaticStartSiblingSelection;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const providerSessions = yield* ProviderSessionManagerV2;
   const providerSwitchService = yield* ProviderSwitchServiceV2;
@@ -2852,7 +2857,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queuedMessage = projection.messages.find(
         (candidate) => candidate.id === storedQueuedRun.userMessageId,
       );
-      const modelSelection = queuedRunModelSelection(projection, storedQueuedRun);
+      let modelSelection = queuedRunModelSelection(projection, storedQueuedRun);
+      if (queuedMessage !== undefined && isAutomaticStart(queuedMessage)) {
+        modelSelection = yield* selectAutomaticSibling({
+          projectId: projection.thread.projectId,
+          selection: modelSelection,
+        });
+      }
       const queuedRun = {
         ...storedQueuedRun,
         modelSelection,
@@ -8606,6 +8617,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection = applyToProjection(projection, event);
     }
     let modelSelection = command.modelSelection ?? projection.thread.modelSelection;
+    if (
+      !command.strictSystemWake &&
+      isAutomaticStart({
+        id: command.messageId,
+        systemWake: command.systemWake,
+        scheduledTaskId: command.scheduledTaskId,
+      })
+    ) {
+      modelSelection = yield* selectAutomaticSibling({
+        projectId: projection.thread.projectId,
+        selection: modelSelection,
+      });
+    }
     // Native goal commands must not steer an existing turn.
     const parsedGoalCommand = parseGoalCommand(command);
     const goalCommand =

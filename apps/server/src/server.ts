@@ -708,6 +708,7 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   Layer.provide(layerScheduledTaskWebhookOrigin),
   Layer.provide(ScheduledTaskSuccessor.layer),
   Layer.provide(AutomaticStartAdmission.layer),
+  Layer.provide(AutomaticStartAdmission.layerSiblingSelection),
   Layer.provide(ProviderUsageAnalytics.layer),
   Layer.provide(layerCheckpointStore),
   Layer.provide(layerGitWorkflow),
