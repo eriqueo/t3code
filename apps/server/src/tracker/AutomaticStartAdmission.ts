@@ -101,9 +101,10 @@ export const accountReading = (
 
 type Start = {
   readonly attemptId: string;
-  readonly threadId: string;
-  readonly executionId: string;
+  readonly threadId?: string;
+  readonly executionId?: string;
   readonly checkOnly?: boolean;
+  readonly skipRefresh?: boolean;
   readonly selection: ModelSelection;
 };
 type Admission =
@@ -132,6 +133,7 @@ export const layer = Layer.effect(
       threadId,
       executionId,
       checkOnly = false,
+      skipRefresh = false,
       selection,
     }: Start) {
       if (Option.isNone(managed)) return { kind: "allow" } satisfies Admission;
@@ -162,8 +164,9 @@ export const layer = Layer.effect(
             schemaVersion: 1,
             attemptId,
             accountId,
-            threadId,
-            executionId,
+            ...(threadId !== undefined && executionId !== undefined
+              ? { threadId, executionId }
+              : {}),
             checkOnly,
             ...reading,
           }),
@@ -184,7 +187,10 @@ export const layer = Layer.effect(
         );
       let reading = yield* read;
       let response = reading && (yield* reserve(reading));
-      if (!response || (response._tag === "Success" && response.success.kind === "deferred")) {
+      if (
+        !skipRefresh &&
+        (!response || (response._tag === "Success" && response.success.kind === "deferred"))
+      ) {
         // Normal provider refresh is single-flight and can retain a cached
         // observation. Only ask Tracker again if the provider returned a new reading.
         yield* registry

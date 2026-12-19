@@ -28,8 +28,8 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
-import { ScheduledTaskRoute } from "./ScheduledTaskRoute.ts";
-import { scheduledRoute } from "../tracker/ScheduledTaskRouting.ts";
+import { ScheduledTaskDeferredError, ScheduledTaskRoute } from "./ScheduledTaskRoute.ts";
+import { scheduledRoute, scheduledRouteCandidates } from "../tracker/ScheduledTaskRouting.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -1579,4 +1579,192 @@ it("managed schedules skip stale, exhausted and unapproved accounts", () => {
     model: "gpt-6.2-sol",
     options: [{ id: "reasoningEffort", value: "high" }],
   });
+
+  // Match the harness's tier-first priority: Codex Sol high (tier 0) beats
+  // Antigravity Gemini Carbon (tier 1) even when Gemini has lower usage.
+  const antigravity: ServerProvider = {
+    ...provider("antigravity", 41),
+    driver: ProviderDriverKind.make("antigravity"),
+    models: [
+      { slug: "gemini-4-carbon", name: "Carbon", isCustom: false, capabilities: null },
+      { slug: "gemini-4-hydrogen", name: "Hydrogen", isCustom: false, capabilities: null },
+    ],
+  };
+  const candidates = scheduledRouteCandidates(
+    [antigravity, provider("codex_cto", 88)],
+    Date.parse(now),
+  );
+  assert.deepEqual(candidates, [
+    {
+      instanceId: ProviderInstanceId.make("codex_cto"),
+      model: "gpt-6.2-sol",
+      options: [{ id: "reasoningEffort", value: "high" }],
+    },
+    {
+      instanceId: ProviderInstanceId.make("antigravity"),
+      model: "gemini-4-carbon",
+      options: [{ id: "thought_level", value: "high" }],
+    },
+    {
+      instanceId: ProviderInstanceId.make("antigravity"),
+      model: "gemini-4-hydrogen",
+    },
+  ]);
+  assert.deepEqual(
+    scheduledRouteCandidates([antigravity, provider("codex_cto", 88)], Date.parse(now), {
+      instanceId: ProviderInstanceId.make("antigravity"),
+      model: "gemini-4-carbon",
+    })[0],
+    {
+      instanceId: ProviderInstanceId.make("antigravity"),
+      model: "gemini-4-carbon",
+      options: [{ id: "thought_level", value: "high" }],
+    },
+  );
 });
+
+it.effect(
+  "a due one-time task survives capacity exhaustion and restart, and stops if disabled",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+      const projectId = ProjectId.make("project:test");
+      const ended = yield* Deferred.make<void>();
+      const sent = yield* Ref.make<ReadonlyArray<string>>([]);
+      const run = { id: "run:1", status: "completed", rootNodeId: "node:root" };
+      const makeLayer = (routeLayer: Layer.Layer<never>) =>
+        ScheduledTaskService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              ManagedPolicy.layerTest(),
+              routeLayer,
+              Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+              Layer.mock(ThreadManagementService.ThreadManagementService)({
+                sendToThread: (input) =>
+                  Ref.update(sent, (items) => [...items, input.messageId]).pipe(
+                    Effect.as({} as never),
+                  ),
+                getThreadShell: () => Effect.succeed(threadShell(projectId)),
+                getProjectThreadRecords: () =>
+                  Effect.map(
+                    Ref.get(sent),
+                    (items) =>
+                      ({
+                        runs: items.at(-1) ? [{ ...run, userMessageId: items.at(-1) }] : [],
+                      }) as never,
+                  ),
+                waitForThread: (input) =>
+                  Deferred.await(ended).pipe(
+                    Effect.as({ threadId: input.threadId, run, timedOut: false } as never),
+                  ),
+              }),
+              Layer.mock(SecretRequests.SecretRequests)({}),
+              Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+                namedProjectsRoot: "/projects",
+                isScratchProject: () => Effect.succeed(false),
+              }),
+              NodeCrypto.layer,
+              Scheduler.layer,
+            ),
+          ),
+        );
+
+      // First server instance: capacity is exhausted when both one-time tasks come due.
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const base = {
+          enabled: true,
+          schedule: { type: "once" as const, runAt: "2026-11-01T07:01:00.000Z" },
+          projectId,
+          threadId: ThreadId.make("thread:once"),
+          workspaceStrategy: { type: "root" as const },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.2-sol" },
+          runtimeMode: "full-access" as const,
+          interactionMode: "default" as const,
+        };
+        yield* service.upsert({
+          ...base,
+          id: ScheduledTaskId.make("task:once-deferred"),
+          title: "Deferred once",
+          prompt: "Run when capacity returns",
+        });
+        yield* service.upsert({
+          ...base,
+          id: ScheduledTaskId.make("task:once-stopped"),
+          title: "Stopped once",
+          prompt: "Must not run after disable",
+        });
+        const deferred = service.subscribeList().pipe(
+          Stream.map(({ tasks }) => tasks.find((t) => t.id === "task:once-deferred")),
+          Stream.filter((t) => t?.lastRunStatus === "failed"),
+          Stream.runHead,
+        );
+        const waitDeferred = yield* Effect.forkChild(deferred);
+        yield* TestClock.adjust("2 minutes");
+        const afterDefer = Option.getOrThrow(yield* Fiber.join(waitDeferred));
+        assert.isNotNull(afterDefer?.nextRunAt);
+        assert.equal(afterDefer?.runCount, 0);
+        assert.include(afterDefer?.lastRunError ?? "", "fresh headroom");
+        assert.lengthOf(yield* Ref.get(sent), 0);
+
+        // Disable the second task while deferred so it never runs after restart.
+        yield* service.setEnabled({
+          id: ScheduledTaskId.make("task:once-stopped"),
+          enabled: false,
+        });
+      }).pipe(
+        Effect.provide(
+          makeLayer(
+            Layer.succeed(ScheduledTaskRoute, () =>
+              Effect.fail(
+                new ScheduledTaskDeferredError({
+                  message: "No eligible Codex or Gemini subscription has fresh headroom.",
+                  reason: "reading-spent",
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // Second server instance over the same SQLite database (simulated restart):
+      // capacity is now available; the enabled one-time task runs once and completes,
+      // while the disabled one-time task stays at zero runs.
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const dispatched = service.subscribeList().pipe(
+          Stream.map(({ tasks }) => tasks.find((t) => t.id === "task:once-deferred")),
+          Stream.filter((t) => t?.lastRunStatus === "succeeded"),
+          Stream.runHead,
+        );
+        const removed = service.subscribeList().pipe(
+          Stream.filter(({ tasks }) => tasks.every((t) => t.id !== "task:once-deferred")),
+          Stream.runHead,
+        );
+        const waitDispatched = yield* Effect.forkChild(dispatched);
+        const waitRemoved = yield* Effect.forkChild(removed);
+        yield* TestClock.adjust("3 minutes");
+        const afterRun = Option.getOrThrow(yield* Fiber.join(waitDispatched));
+        assert.isNull(afterRun?.nextRunAt);
+        assert.equal(afterRun?.runCount, 1);
+        assert.lengthOf(yield* Ref.get(sent), 1);
+        yield* Deferred.succeed(ended, undefined);
+        yield* Fiber.join(waitRemoved);
+        const remaining = (yield* service.list()).tasks;
+        assert.lengthOf(remaining, 1);
+        assert.equal(remaining[0]?.id, "task:once-stopped");
+        assert.equal(remaining[0]?.runCount, 0);
+      }).pipe(
+        Effect.provide(
+          makeLayer(
+            Layer.succeed(ScheduledTaskRoute, () =>
+              Effect.succeed({
+                instanceId: ProviderInstanceId.make("codex_cto"),
+                model: "gpt-6.2-sol",
+              }),
+            ),
+          ),
+        ),
+      );
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);

@@ -11,77 +11,103 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
-import { ScheduledTaskRoute, type RouteRequest } from "../scheduledTasks/ScheduledTaskRoute.ts";
+import {
+  ScheduledTaskDeferredError,
+  ScheduledTaskRoute,
+  type RouteRequest,
+} from "../scheduledTasks/ScheduledTaskRoute.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { AutomaticStartAdmission, accountReading } from "./AutomaticStartAdmission.ts";
 
-// Managed HWC schedules have the same subscription boundary as Tracker wakes.
+// Managed HWC schedules share the exact tier and headroom order used by Tracker wakes.
 const routes = [
   {
+    tier: 0,
+    modelRank: 0,
     driver: "codex",
     instances: ["codex", "codex_cto"],
     model: "gpt-6.2-sol",
     effort: "reasoningEffort",
   },
   {
+    tier: 1,
+    modelRank: 0,
     driver: "antigravity",
     instances: ["antigravity", "antigravity_2"],
     model: "gemini-4-carbon",
     effort: "thought_level",
   },
   {
+    tier: 1,
+    modelRank: 1,
     driver: "antigravity",
     instances: ["antigravity", "antigravity_2"],
     model: "gemini-4-hydrogen",
     effort: null,
   },
-];
+] as const;
 
-export function scheduledRoute(
+export function scheduledRouteCandidates(
   providers: readonly ServerProvider[],
   now: number,
-): ModelSelection | undefined {
-  let best: { selection: ModelSelection; used: number } | undefined;
-  for (const { driver, instances, model, effort } of routes) {
+  preferred?: ModelSelection,
+): ModelSelection[] {
+  const candidates: Array<{
+    preferred: number;
+    tier: number;
+    modelRank: number;
+    used: number;
+    instanceOrder: number;
+    selection: ModelSelection;
+  }> = [];
+  for (const { tier, modelRank, driver, instances, model, effort } of routes) {
     for (const provider of providers) {
-      const limits = provider.usageLimits;
+      const instanceOrder = instances.indexOf(provider.instanceId as never);
       if (
         provider.driver !== driver ||
-        !instances.includes(provider.instanceId) ||
-        !provider.enabled ||
-        !provider.installed ||
-        provider.status === "error" ||
-        provider.status === "disabled" ||
-        provider.auth.status === "unauthenticated" ||
-        !provider.models.some((candidate) => candidate.slug === model) ||
-        !limits ||
-        limits.unavailable ||
-        limits.needsUsageAccess ||
-        limits.zeroSpendCap
-      )
+        instanceOrder === -1 ||
+        !provider.models.some((candidate) => candidate.slug === model)
+      ) {
         continue;
-      const age = now - Date.parse(limits.checkedAt);
-      if (!(age >= -60_000 && age < 30 * 60_000)) continue;
-      const windows = limits.windows.filter(
-        (w) => w.modelIds === undefined || w.modelIds.includes(model),
-      );
-      if (
-        !windows.length ||
-        windows.some((w) => w.resetsAt !== undefined && !(Date.parse(w.resetsAt) > now))
-      )
-        continue;
-      const used = Math.max(...windows.map((w) => w.usedPercent));
-      if (!(used < 95) || (best && used >= best.used)) continue;
-      best = {
-        used,
+      }
+      const reading = accountReading(provider, model, now);
+      if (!reading || !(reading.usedPercent < 95)) continue;
+      const isPreferred =
+        preferred !== undefined &&
+        preferred.instanceId === provider.instanceId &&
+        preferred.model === model
+          ? 0
+          : 1;
+      candidates.push({
+        preferred: isPreferred,
+        tier,
+        modelRank,
+        used: reading.usedPercent,
+        instanceOrder,
         selection: {
           instanceId: provider.instanceId,
           model,
           ...(effort === null ? {} : { options: [{ id: effort, value: "high" }] }),
         },
-      };
+      });
     }
   }
-  return best?.selection;
+  candidates.sort(
+    (left, right) =>
+      left.preferred - right.preferred ||
+      left.tier - right.tier ||
+      left.modelRank - right.modelRank ||
+      left.used - right.used ||
+      left.instanceOrder - right.instanceOrder,
+  );
+  return candidates.map((candidate) => candidate.selection);
+}
+
+export function scheduledRoute(
+  providers: readonly ServerProvider[],
+  now: number,
+): ModelSelection | undefined {
+  return scheduledRouteCandidates(providers, now)[0];
 }
 
 export const layer = Layer.effect(
@@ -90,6 +116,7 @@ export const layer = Layer.effect(
     const managed = yield* Config.option(Config.String("T3CODE_RELEASE_DRIVER"));
     const registry = yield* ProviderRegistry;
     const settings = yield* ServerSettingsService;
+    const reserveAutomaticStart = yield* AutomaticStartAdmission;
     return Effect.fn("ScheduledTaskRouting.route")(function* (task: RouteRequest) {
       if (Option.isNone(managed)) return undefined;
       const prefs = yield* settings.getSettings.pipe(
@@ -100,7 +127,7 @@ export const layer = Layer.effect(
       );
       const choose = Effect.gen(function* () {
         const providers = yield* registry.getProviders;
-        return scheduledRoute(
+        const candidates = scheduledRouteCandidates(
           providers.filter(
             (provider) =>
               !task.limited?.(provider.instanceId) &&
@@ -109,15 +136,31 @@ export const layer = Layer.effect(
                 provider.supportedRuntimeModes.includes(task.runtimeMode)),
           ),
           yield* Clock.currentTimeMillis,
+          task.preferred,
         );
+        let reason = "no-eligible-headroom";
+        for (const selection of candidates) {
+          const admission = yield* reserveAutomaticStart({
+            attemptId: `route-probe:${selection.instanceId}:${selection.model}`,
+            checkOnly: true,
+            skipRefresh: true,
+            selection,
+          });
+          if (admission.kind === "allow") {
+            return { selection, reason: null as string | null };
+          }
+          reason = admission.reason;
+        }
+        return { selection: undefined, reason };
       });
-      const selection = yield* choose;
-      if (selection) return selection;
+      const first = yield* choose;
+      if (first.selection) return first.selection;
       yield* registry.refreshUsageLimits();
       const refreshed = yield* choose;
-      if (refreshed) return refreshed;
-      return yield* new ScheduledTaskError({
+      if (refreshed.selection) return refreshed.selection;
+      return yield* new ScheduledTaskDeferredError({
         message: "No eligible Codex or Gemini subscription has fresh headroom.",
+        reason: refreshed.reason ?? "no-eligible-headroom",
       });
     });
   }),

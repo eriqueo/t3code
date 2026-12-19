@@ -56,7 +56,7 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import { ScheduledTaskRoute } from "./ScheduledTaskRoute.ts";
+import { isScheduledTaskDeferredError, ScheduledTaskRoute } from "./ScheduledTaskRoute.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import {
   OrchestratorDispatchError,
@@ -896,6 +896,7 @@ export const layer = Layer.effect(
       readonly error: string | null;
       readonly startedAtIso: string;
       readonly disable: boolean;
+      readonly countRun?: boolean;
       readonly pendingOutcome: {
         readonly threadId: ThreadId;
         readonly messageId: MessageId;
@@ -910,7 +911,7 @@ export const layer = Layer.effect(
             last_run_error = ${input.error},
             pending_outcome_thread_id = ${input.pendingOutcome?.threadId ?? null},
             pending_outcome_message_id = ${input.pendingOutcome?.messageId ?? null},
-            run_count = run_count + 1
+            run_count = run_count + ${input.countRun === false ? 0 : 1}
         WHERE task_id = ${input.id}
           AND last_run_status = 'running'
           AND last_run_at = ${input.startedAtIso}
@@ -1487,6 +1488,10 @@ export const layer = Layer.effect(
         );
 
         const runSucceeded = result._tag === "Success";
+        const deferred =
+          trigger !== "manual" &&
+          result._tag === "Failure" &&
+          isScheduledTaskDeferredError(Cause.squash(result.cause));
         if (webhook !== undefined && runSucceeded) yield* Ref.set(webhook.dispatched, true);
         const completedAt = yield* localNow;
         const lastRunStatus = runSucceeded ? ("succeeded" as const) : ("failed" as const);
@@ -1503,17 +1508,28 @@ export const layer = Layer.effect(
           const scheduleSource = current ?? task;
           // A save that pointed the task at another thread mid-run is not refused by this move.
           const movedOff = moved && scheduleSource.threadId === active.threadId;
+          const retryAt = DateTime.add(completedAt, { minutes: 2 });
+          const computedNext = nextRunAfterRun(
+            { ...scheduleSource, lastRunAt: startedAtIso },
+            completedAt,
+          );
+          const nextRunAt =
+            movedOff || !scheduleSource.enabled
+              ? null
+              : deferred && webhook === undefined && scheduleSource.schedule.type !== "webhook"
+                ? computedNext === null
+                  ? iso(retryAt)
+                  : iso(DateTime.min(DateTime.makeUnsafe(computedNext), retryAt))
+                : computedNext;
           const completed: ScheduledTask = {
             ...scheduleSource,
             enabled: scheduleSource.enabled && !movedOff,
             updatedAt: iso(completedAt),
             lastRunAt: startedAtIso,
-            nextRunAt: movedOff
-              ? null
-              : nextRunAfterRun({ ...scheduleSource, lastRunAt: startedAtIso }, completedAt),
+            nextRunAt,
             lastRunStatus,
             lastRunError,
-            runCount: scheduleSource.runCount + 1,
+            runCount: deferred ? scheduleSource.runCount : scheduleSource.runCount + 1,
           };
           if (current === null) return { recorded: completed, written: false };
           // startedAtIso in the guard ensures this writes only to the row this
@@ -1527,6 +1543,7 @@ export const layer = Layer.effect(
             error: lastRunError,
             startedAtIso,
             disable: movedOff,
+            countRun: !deferred,
             pendingOutcome: threadId === null ? null : { threadId, messageId },
           });
           let written = false;
@@ -1535,7 +1552,12 @@ export const layer = Layer.effect(
             const pending =
               yield* sql`SELECT 1 FROM scheduled_task_webhook_pending WHERE delivery_id = ${webhook.deliveryId}`;
             if (pending.length === 0) written = yield* completion;
-            else {
+            else if (deferred) {
+              const requeued =
+                yield* sql`UPDATE scheduled_task_webhook_pending SET state = 'pending', due_at = ${iso(retryAt)}
+                WHERE delivery_id = ${webhook.deliveryId} AND state NOT IN ('completed', 'failed') RETURNING delivery_id`;
+              if (requeued.length > 0) written = yield* completion;
+            } else {
               const counted =
                 yield* sql`UPDATE scheduled_task_webhook_pending SET state = ${runSucceeded ? "completed" : "failed"}
                 WHERE delivery_id = ${webhook.deliveryId} AND state NOT IN ('completed', 'failed') RETURNING delivery_id`;

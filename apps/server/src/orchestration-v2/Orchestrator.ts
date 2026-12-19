@@ -228,6 +228,7 @@ import {
   type ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
 import { ScheduledTaskRoute } from "../scheduledTasks/ScheduledTaskRoute.ts";
+import { isAutomaticStart } from "../tracker/AutomaticStartAdmission.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
@@ -2856,9 +2857,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       let modelSelection = queuedRunModelSelection(projection, storedQueuedRun);
       // A provider can exhaust its quota while a scheduled task or Tracker
-      // wake waits behind an active run. Never retarget human messages.
+      // wake waits behind an active run. Never retarget human messages or manual Run Now.
       if (
-        queuedMessage?.scheduledTaskId !== undefined ||
+        (queuedMessage?.scheduledTaskId !== undefined && isAutomaticStart(queuedMessage)) ||
         (queuedMessage?.systemWake === true &&
           queuedMessage.creationSource === "server" &&
           threadId.startsWith("tracker-bg-"))
@@ -2868,6 +2869,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           routeAutomation({
             projectId: projection.thread.projectId,
             runtimeMode: projection.thread.runtimeMode,
+            preferred: modelSelection,
             limited: (instance) => usageLimitHoldsQueue(projection, instance, checkedAt),
           }),
         );

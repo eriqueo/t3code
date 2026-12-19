@@ -53,6 +53,37 @@ describe("Spec: Queue and Holds", () => {
     },
   );
 
+  it.effect(
+    "holds for reconciliation when an automatic start was already reserved before a crash",
+    () => {
+      const attempts: string[] = [];
+      const story = Story.make({
+        name: "automatic-start-already-reserved",
+        automaticStartAdmission: ({ attemptId }) =>
+          Effect.sync(() => {
+            attempts.push(attemptId);
+            return { kind: "reconcile", reason: "automatic-start-already-reserved" };
+          }),
+      });
+      const thread = Thread.ref("automatic-start-already-reserved");
+      return story(
+        Story.when(Thread.create(thread)),
+        Story.when(
+          Thread.send(thread, "automatic crash recovery", {
+            systemWake: true,
+            creationSource: "server",
+          }),
+        ),
+        Story.runs(thread, ["starting"]),
+        Story.advance("61 seconds"),
+        Story.projection(thread, () => {
+          // Must hold for reconciliation (300s backoff) and never start a second provider turn.
+          assert.lengthOf(attempts, 1);
+        }),
+      );
+    },
+  );
+
   it.effect.each(["provider_error", "usage_limit"] as const)(
     "holds a queued message after a %s failure until resumed or reset passes",
     (failureClass) => {
