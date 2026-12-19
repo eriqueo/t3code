@@ -5,6 +5,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   ProjectId,
+  type ModelCapabilities,
   ProviderInstanceId,
   ProviderDriverKind,
   type ServerProvider,
@@ -1551,8 +1552,13 @@ it.effect("a task paused while the scheduler checks for a queued run does not st
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-it("managed schedules skip stale, exhausted and unapproved accounts", () => {
+it("managed schedules skip stale, exhausted and unapproved routes", () => {
   const now = "2026-12-18T15:30:00Z";
+  const effort = (id: string, choice = "high"): ModelCapabilities => ({
+    optionDescriptors: [
+      { id, label: "Effort", type: "select", options: [{ id: choice, label: choice }] },
+    ],
+  });
   const provider = (id: string, usedPercent: number, checkedAt = now): ServerProvider => ({
     instanceId: ProviderInstanceId.make(id),
     driver: ProviderDriverKind.make("codex"),
@@ -1562,7 +1568,14 @@ it("managed schedules skip stale, exhausted and unapproved accounts", () => {
     status: "ready",
     auth: { status: "authenticated" },
     checkedAt,
-    models: [{ slug: "gpt-6.2-sol", name: "Sol", isCustom: false, capabilities: null }],
+    models: [
+      {
+        slug: "gpt-6.2-sol",
+        name: "Sol",
+        isCustom: false,
+        capabilities: effort("reasoningEffort"),
+      },
+    ],
     slashCommands: [],
     skills: [],
     usageLimits: {
@@ -1586,7 +1599,12 @@ it("managed schedules skip stale, exhausted and unapproved accounts", () => {
     ...provider("antigravity", 41),
     driver: ProviderDriverKind.make("antigravity"),
     models: [
-      { slug: "gemini-4-carbon", name: "Carbon", isCustom: false, capabilities: null },
+      {
+        slug: "gemini-4-carbon",
+        name: "Carbon",
+        isCustom: false,
+        capabilities: effort("thought_level"),
+      },
       { slug: "gemini-4-hydrogen", name: "Hydrogen", isCustom: false, capabilities: null },
     ],
   };
@@ -1610,6 +1628,24 @@ it("managed schedules skip stale, exhausted and unapproved accounts", () => {
       model: "gemini-4-hydrogen",
     },
   ]);
+  const noHighEffort = {
+    ...provider("codex_cto", 88),
+    models: [
+      {
+        slug: "gpt-6.2-sol",
+        name: "Sol",
+        isCustom: false,
+        capabilities: effort("reasoningEffort", "medium"),
+      },
+    ],
+  };
+  assert.isUndefined(scheduledRoute([noHighEffort], Date.parse(now)));
+  assert.deepEqual(scheduledRoute([noHighEffort, antigravity], Date.parse(now)), candidates[1]);
+  const unavailable = {
+    ...provider("codex_cto", 88),
+    availability: "unavailable",
+  } satisfies ServerProvider;
+  assert.deepEqual(scheduledRoute([unavailable, antigravity], Date.parse(now)), candidates[1]);
   assert.deepEqual(
     scheduledRouteCandidates([antigravity, provider("codex_cto", 88)], Date.parse(now), {
       instanceId: ProviderInstanceId.make("antigravity"),

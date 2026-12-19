@@ -1,4 +1,5 @@
 import {
+  isProviderAvailable,
   type ModelSelection,
   ScheduledTaskError,
   type ServerProvider,
@@ -62,14 +63,18 @@ export function scheduledRouteCandidates(
   }> = [];
   for (const { tier, modelRank, driver, instances, model, effort } of routes) {
     for (const provider of providers) {
-      const instanceOrder = instances.indexOf(provider.instanceId as never);
-      if (
-        provider.driver !== driver ||
-        instanceOrder === -1 ||
-        !provider.models.some((candidate) => candidate.slug === model)
-      ) {
-        continue;
-      }
+      if (provider.driver !== driver || !isProviderAvailable(provider)) continue;
+      const instanceOrder = instances.findIndex((instance) => instance === provider.instanceId);
+      if (instanceOrder === -1) continue;
+      const advertisedModel = provider.models.find((candidate) => candidate.slug === model);
+      if (!advertisedModel) continue;
+      const supportsEffort = advertisedModel.capabilities?.optionDescriptors?.some(
+        (option) =>
+          option.id === effort &&
+          option.type === "select" &&
+          option.options.some((choice) => choice.id === "high"),
+      );
+      if (effort !== null && !supportsEffort) continue;
       const reading = accountReading(provider, model, now);
       if (!reading || !(reading.usedPercent < 95)) continue;
       const isPreferred =
