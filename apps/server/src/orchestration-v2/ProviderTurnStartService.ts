@@ -52,7 +52,10 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { AutomaticStartAdmission, isAutomaticStart } from "../tracker/AutomaticStartAdmission.ts";
+import {
+  AutomaticStartAdmission,
+  requiresStartAdmission,
+} from "../tracker/AutomaticStartAdmission.ts";
 import {
   makeRestoreMissingWorktree,
   ThreadWorktreeRestore,
@@ -1118,7 +1121,7 @@ export const layer: Layer.Layer<
           cause: `Run ${runId} is missing its execution projection state.`,
         });
       }
-      const automatic = isAutomaticStart(message);
+      const automatic = requiresStartAdmission(message);
       const checkAutomaticStart = Effect.fn("ProviderTurnStartService.checkAutomaticStart")(
         function* (checkOnly: boolean) {
           const reservation = yield* reserveAutomaticStart({

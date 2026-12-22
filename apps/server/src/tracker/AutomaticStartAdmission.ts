@@ -44,6 +44,19 @@ export const isAutomaticStart = (
   return !(message.id.startsWith(prefix) && /^\d+:manual$/.test(message.id.slice(prefix.length)));
 };
 
+// Delegated tasks and follow-ups retain their author across queueing and
+// restart. They require a grant even when they have no Tracker wake flag.
+// Only schedules and wakes opt in to sibling account selection.
+export const requiresStartAdmission = (
+  message: Pick<
+    OrchestrationV2ConversationMessage,
+    "id" | "systemWake" | "scheduledTaskId" | "createdBy"
+  >,
+): boolean =>
+  message.scheduledTaskId !== undefined || message.systemWake === true
+    ? isAutomaticStart(message)
+    : message.createdBy !== "user";
+
 const replySchema = Schema.Union([
   Schema.Struct({
     schemaVersion: Schema.Literal(1),
@@ -272,6 +285,13 @@ export const layer = Layer.effect(
         );
       let reading = yield* read;
       let response = reading && (yield* reserve(reading));
+      if (
+        response?._tag === "Success" &&
+        response.success.kind === "deferred" &&
+        response.success.reason === "execution-stopped"
+      ) {
+        return { kind: "hold", reason: "execution-stopped" } satisfies Admission;
+      }
       if (
         !skipRefresh &&
         (!response || (response._tag === "Success" && response.success.kind === "deferred"))

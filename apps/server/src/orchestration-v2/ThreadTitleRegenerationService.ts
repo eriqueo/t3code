@@ -12,6 +12,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as DateTime from "effect/DateTime";
@@ -23,6 +24,7 @@ import * as Schema from "effect/Schema";
 
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import { requiresStartAdmission } from "../tracker/AutomaticStartAdmission.ts";
 import { LinkedWorkTitles } from "../tracker/TrackerHub.ts";
 import type { OrchestratorV2Error } from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -82,6 +84,7 @@ function failureMessage(cause: Cause.Cause<unknown>): string {
 }
 
 const make = Effect.gen(function* () {
+  const managed = yield* Config.option(Config.String("T3CODE_RELEASE_DRIVER")).pipe(Effect.orDie);
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -193,6 +196,10 @@ const make = Effect.gen(function* () {
         const message = projection.messages.find(
           (candidate) => candidate.id === messageId && !candidate.streaming,
         );
+        // Title generation can race turn admission and has no grant of its own.
+        if (Option.isSome(managed) && (!message || requiresStartAdmission(message))) {
+          return { status: "unchanged" as const };
+        }
         context =
           message === undefined
             ? { message: "", attachments: [] }

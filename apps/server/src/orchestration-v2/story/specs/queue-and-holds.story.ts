@@ -15,6 +15,27 @@ const altModel = { instanceId: ProviderInstanceId.make("codex_alt"), model: "gpt
 const claudeModel = { instanceId: ProviderInstanceId.make("claude"), model: "claude-sonnet-4-6" };
 
 describe("Spec: Queue and Holds", () => {
+  it.effect("stops agent dispatch before the provider and leaves direct requests available", () => {
+    const story = Story.make({
+      name: "automatic-start-agent-stop",
+      automaticStartAdmission: () => Effect.succeed({ kind: "hold", reason: "execution-stopped" }),
+    });
+    const thread = Thread.ref("automatic-start-agent-stop");
+    return story(
+      Story.when(Thread.create(thread)),
+      Story.when(
+        Thread.send(thread, "agent dispatch", { createdBy: "agent", creationSource: "mcp" }),
+      ),
+      Story.runs(thread, ["failed"]),
+      Story.when(Thread.send(thread, "direct request")),
+      Story.call(Provider.startTurn, { threadId: thread, text: /direct request/ }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(thread)),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["failed", "completed"]),
+    );
+  });
+
   it.effect.each(["schedule", "relay"] as const)(
     "holds %s work and reuses its attempt identity after refresh",
     (source) => {
