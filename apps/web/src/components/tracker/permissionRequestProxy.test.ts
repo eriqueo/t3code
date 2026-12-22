@@ -303,4 +303,62 @@ describe("permissionRequest trackerEricProxy client", () => {
       ),
     ).toBe(true);
   });
+
+  it("falls back to canonical Caddy Tracker proxy origins when the desktop catalog only has Tailscale Serve URLs", async () => {
+    const localEnv = EnvironmentId.make("env-laptop-only");
+    const fetchTrackerEricProxy = vi
+      .fn()
+      .mockResolvedValueOnce({
+        status: 404,
+        ok: false,
+        proxyHeader: null,
+        text: "Not Found",
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        ok: true,
+        proxyHeader: "1",
+        text: JSON.stringify(makeTrackerPayload("approved")),
+      });
+
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: {
+        location: { protocol: "http:" },
+        desktopBridge: { fetchTrackerEricProxy },
+      },
+    });
+    vi.spyOn(appAtomRegistry, "get").mockReturnValue({
+      entries: new Map([
+        [
+          localEnv,
+          {
+            enabled: true,
+            target: {
+              _tag: "PrimaryConnectionTarget",
+              httpBaseUrl: "https://hwc-laptop.ocelot-wahoo.ts.net/",
+            },
+            profile: Option.none(),
+          },
+        ],
+      ]),
+    } as never);
+
+    const approved = await requestTrackerGrantDecision(localEnv, "grant-test-1", "approve", {
+      expectedScopeHash: "scope-hash-abc123",
+    });
+
+    expect(approved.status).toBe("approved");
+    expect(fetchTrackerEricProxy).toHaveBeenCalledTimes(2);
+    expect(fetchTrackerEricProxy.mock.calls[0]?.[0]).toMatchObject({
+      origin: "https://hwc-laptop.ocelot-wahoo.ts.net",
+      path: "/api/tracker-eric/v1/grants/grant-test-1/approve",
+      method: "POST",
+    });
+    expect(fetchTrackerEricProxy.mock.calls[1]?.[0]).toMatchObject({
+      origin: "https://t3-work.hwc.iheartwoodcraft.com",
+      path: "/api/tracker-eric/v1/grants/grant-test-1/approve",
+      method: "POST",
+    });
+  });
 });

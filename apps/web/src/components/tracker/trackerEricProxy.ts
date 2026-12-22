@@ -72,6 +72,11 @@ function desktopProxyConnection(environmentId: EnvironmentId): ProxyConnection |
   return makeDesktopProxyConnection(bridge.fetchTrackerEricProxy, host.origin);
 }
 
+const DEFAULT_DESKTOP_TRACKER_ERIC_PROXY_ORIGINS = [
+  "https://t3-work.hwc.iheartwoodcraft.com",
+  "https://t3.hwc.iheartwoodcraft.com",
+] as const;
+
 function desktopGrantProxyConnections(
   environmentId: EnvironmentId,
 ): ReadonlyArray<ProxyConnection> {
@@ -99,7 +104,8 @@ function desktopGrantProxyConnections(
 
   // Local desktop environments (for example Tailscale Serve on a laptop) expose HTTPS
   // without Caddy's /api/tracker-eric/* proxy. Fall over to other enabled linked
-  // environments in the catalog; every response still requires X-Hwc-Tracker-Proxy: 1.
+  // environments in the catalog, then the canonical Caddy-fronted Tracker proxy vhosts;
+  // every response still requires X-Hwc-Tracker-Proxy: 1.
   for (const [id, candidate] of catalog) {
     if (id === environmentId || !candidate.enabled) continue;
     addHttpsOrigins([
@@ -107,6 +113,7 @@ function desktopGrantProxyConnections(
       ...connectionRoutes(candidate).map(routeHttpBaseUrl),
     ]);
   }
+  addHttpsOrigins(DEFAULT_DESKTOP_TRACKER_ERIC_PROXY_ORIGINS);
 
   return origins.map((origin) => makeDesktopProxyConnection(bridge.fetchTrackerEricProxy, origin));
 }
