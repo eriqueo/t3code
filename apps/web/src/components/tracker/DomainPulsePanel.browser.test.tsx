@@ -1349,7 +1349,7 @@ it("classifies trains, PR waits, soaks, timers and dependencies with drill-down 
     screen.container.querySelector<HTMLElement>(`[data-hold-section="${id}"]`)!;
   expect(section("trains").textContent).toContain("Release Trains2");
   expect(section("pr").textContent).toContain("PR & Deploy Waits2");
-  expect(section("soaks").textContent).toContain("Soaks & Timers3");
+  expect(section("soaks").textContent).toContain("Timers & Waits3");
   expect(section("deps").textContent).toContain("Dependency Watches1");
 
   // Compact CEO-grade Release Trains rows: status badge, title, repo and branch, start time and
@@ -1480,7 +1480,7 @@ it("says when the hub predates holds and lists the domain's timers from any conv
   await expect
     .element(
       screen.getByText(
-        "This tracker hub does not report PR waits or soaks yet. Update the hub to see them.",
+        "This tracker hub does not report PR waits or timers yet. Update the hub to see them.",
       ),
     )
     .toBeVisible();

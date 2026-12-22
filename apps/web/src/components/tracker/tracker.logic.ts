@@ -1,5 +1,8 @@
 import type {
+  TrackerAutomationSummary,
   TrackerCard,
+  TrackerDomain,
+  TrackerDomainOrchestration,
   TrackerPhase,
   TrackerPortfolio,
   TrackerProgress,
@@ -54,8 +57,104 @@ export interface TrackerDomainSection {
   readonly id: string;
   readonly label: string;
   readonly colour: string | null;
+  readonly orchestration: TrackerDomainOrchestration | null;
+  readonly orchestratorRecord: string | null;
+  readonly routinePauseUntil: string | null;
   readonly needYou: number;
   readonly works: ReadonlyArray<TrackerWorkSummary>;
+}
+
+export type DomainRunState = "paused" | "stopped" | "live" | "manual";
+
+function isRoutinePaused(
+  routinePauseUntil: string | null | undefined,
+  nowMs = Date.now(),
+): boolean {
+  if (!routinePauseUntil) return false;
+  const until = Date.parse(routinePauseUntil);
+  return Number.isFinite(until) && until > nowMs;
+}
+
+export function domainRunState(
+  domain: Pick<TrackerDomain, "orchestration" | "routinePauseUntil">,
+  automationEnabled: boolean | null | undefined,
+  nowMs = Date.now(),
+): DomainRunState {
+  if (domain.orchestration === "manual") return "manual";
+  if (isRoutinePaused(domain.routinePauseUntil, nowMs)) return "paused";
+  if (automationEnabled === false) return "stopped";
+  return "live";
+}
+
+export function domainRunStatus(
+  state: DomainRunState,
+  resolve: MessageResolver = m,
+): { readonly label: string; readonly tone: TrackerTone } {
+  switch (state) {
+    case "paused":
+      return {
+        label: resolve(msg({ context: "domain automation state" })`Paused`),
+        tone: "attention",
+      };
+    case "stopped":
+      return {
+        label: resolve(msg({ context: "domain automation state" })`Stopped`),
+        tone: "problem",
+      };
+    case "live":
+      return { label: resolve(msg({ context: "domain automation state" })`Live`), tone: "ok" };
+    case "manual":
+      return { label: resolve(msg({ context: "domain automation state" })`Manual`), tone: "quiet" };
+  }
+}
+
+function compactNumber(value: number): string {
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  if (value >= 1_000) return `${Math.round(value / 1_000)}k`;
+  return String(value);
+}
+
+export function formatAutomationSummary(
+  automation: TrackerAutomationSummary,
+  resolve: MessageResolver = m,
+): { readonly label: string; readonly tone: TrackerTone } {
+  if (!automation.enabled) {
+    return {
+      label: resolve(msg("Automation stopped")),
+      tone: "problem",
+    };
+  }
+  const hasAttempts =
+    automation.weeklyAttemptsCap !== undefined && automation.weeklyAttemptsCap > 0;
+  const hasTokens = automation.weeklyTokensCap !== undefined && automation.weeklyTokensCap > 0;
+  if (hasAttempts && hasTokens) {
+    return {
+      label: resolve(
+        msg`Automation live · ${{ attempts: `${automation.weeklyAttemptsUsed ?? 0}/${automation.weeklyAttemptsCap}` }} runs · ${{ tokens: `${compactNumber(automation.weeklyTokensUsed ?? 0)}/${compactNumber(automation.weeklyTokensCap!)}` }} tok`,
+      ),
+      tone: "ok",
+    };
+  }
+  if (hasAttempts) {
+    return {
+      label: resolve(
+        msg`Automation live · ${{ attempts: `${automation.weeklyAttemptsUsed ?? 0}/${automation.weeklyAttemptsCap}` }} runs`,
+      ),
+      tone: "ok",
+    };
+  }
+  if (hasTokens) {
+    return {
+      label: resolve(
+        msg`Automation live · ${{ tokens: `${compactNumber(automation.weeklyTokensUsed ?? 0)}/${compactNumber(automation.weeklyTokensCap!)}` }} tok`,
+      ),
+      tone: "ok",
+    };
+  }
+  return {
+    label: resolve(msg("Automation live")),
+    tone: "ok",
+  };
 }
 
 const UNFILED_DOMAIN = "unfiled";
@@ -93,6 +192,9 @@ export function domainSections(
       id: domain.id,
       label: domain.label,
       colour: domain.colour,
+      orchestration: domain.orchestration ?? null,
+      orchestratorRecord: domain.orchestratorRecord ?? null,
+      routinePauseUntil: domain.routinePauseUntil ?? null,
       needYou: works.filter((work) => work.waitingOnYou).length,
       works,
     };
@@ -103,6 +205,9 @@ export function domainSections(
       id: UNFILED_DOMAIN,
       label: resolve(msg("Parked and unfiled")),
       colour: null,
+      orchestration: null,
+      orchestratorRecord: null,
+      routinePauseUntil: null,
       needYou: unfiled.filter((work) => work.waitingOnYou).length,
       works: unfiled,
     });

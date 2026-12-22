@@ -38,6 +38,8 @@ export const TrackerDomain = Schema.Struct({
   orchestration: Schema.optionalKey(Schema.NullOr(TrackerDomainOrchestration)),
   /** Standing orchestrator record pinned to the domain when orchestrated; absent on older servers. */
   orchestratorRecord: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** RFC3339 timestamp while routine dispatch for this domain is paused; absent on older servers. */
+  routinePauseUntil: Schema.optionalKey(Schema.NullOr(Schema.String)),
   count: Schema.Number,
   needYou: Schema.Number,
   workIds: Schema.Array(Schema.String),
@@ -118,6 +120,15 @@ export const TrackerCatalogueDomain = Schema.Struct({
 });
 export type TrackerCatalogueDomain = typeof TrackerCatalogueDomain.Type;
 
+export const TrackerAutomationSummary = Schema.Struct({
+  enabled: Schema.Boolean,
+  weeklyTokensUsed: Schema.optionalKey(Schema.Number),
+  weeklyTokensCap: Schema.optionalKey(Schema.Number),
+  weeklyAttemptsUsed: Schema.optionalKey(Schema.Number),
+  weeklyAttemptsCap: Schema.optionalKey(Schema.Number),
+});
+export type TrackerAutomationSummary = typeof TrackerAutomationSummary.Type;
+
 export const TrackerPortfolio = Schema.Struct({
   /** The host name this server reports to the hub; links are scoped to it. */
   host: Schema.String,
@@ -126,6 +137,8 @@ export const TrackerPortfolio = Schema.Struct({
   today: Schema.String,
   liveCap: Schema.NullOr(Schema.Number),
   liveProjects: Schema.Number,
+  /** Global unattended automation stop and weekly budget from the hub; absent on older servers. */
+  automation: Schema.optionalKey(Schema.NullOr(TrackerAutomationSummary)),
   domains: Schema.Array(TrackerDomain),
   works: Schema.Array(TrackerWorkSummary),
   attention: Schema.Array(TrackerAttentionItem),

@@ -243,14 +243,18 @@ export const portfolioFromHub = (
     {
       readonly orchestration: TrackerDomainOrchestration | null;
       readonly orchestratorRecord: string | null;
+      readonly routinePauseUntil: string | null;
     }
   >();
   for (const domain of list(portfolio.domains).map(record)) {
     const id = text(domain.id);
     if (id === "") continue;
+    const policy = record(domain.policy);
     domainMeta.set(id, {
       orchestration: orchestrationOf(domain.orchestration),
       orchestratorRecord: textOrNull(domain.orchestratorRecord),
+      routinePauseUntil:
+        textOrNull(policy.routinePauseUntil) ?? textOrNull(domain.routinePauseUntil),
     });
   }
   const works = Object.values(record(portfolio.projects))
@@ -275,16 +279,41 @@ export const portfolioFromHub = (
     }))
     .filter((work) => work.id !== "");
   const shown = new Set(works.map((work) => work.id));
+  const automationRaw = record(portfolio.automation);
+  const automation =
+    typeof automationRaw.enabled === "boolean"
+      ? {
+          enabled: automationRaw.enabled,
+          ...(typeof automationRaw.weeklyTokensUsed === "number"
+            ? { weeklyTokensUsed: automationRaw.weeklyTokensUsed }
+            : {}),
+          ...(typeof automationRaw.weeklyTokensCap === "number"
+            ? { weeklyTokensCap: automationRaw.weeklyTokensCap }
+            : {}),
+          ...(typeof automationRaw.weeklyAttemptsUsed === "number"
+            ? { weeklyAttemptsUsed: automationRaw.weeklyAttemptsUsed }
+            : {}),
+          ...(typeof automationRaw.weeklyAttemptsCap === "number"
+            ? { weeklyAttemptsCap: automationRaw.weeklyAttemptsCap }
+            : {}),
+        }
+      : undefined;
   return {
     ...context,
     today: text(portfolio.today),
     liveCap: typeof portfolio.liveCap === "number" ? portfolio.liveCap : null,
     liveProjects: count(record(portfolio.counts).projects),
+    ...(automation === undefined ? {} : { automation }),
     domains: list(portfolio.groups)
       .map(record)
       .map((group) => {
         const id = text(group.domain) || text(group.group);
         const meta = domainMeta.get(id);
+        const routinePauseUntil =
+          textOrNull(record(group.policy).routinePauseUntil) ??
+          textOrNull(group.routinePauseUntil) ??
+          meta?.routinePauseUntil ??
+          null;
         return {
           id,
           label: text(group.label) || text(group.domain),
@@ -292,6 +321,7 @@ export const portfolioFromHub = (
           orchestration: orchestrationOf(group.orchestration) ?? meta?.orchestration ?? null,
           orchestratorRecord:
             textOrNull(group.orchestratorRecord) ?? meta?.orchestratorRecord ?? null,
+          ...(routinePauseUntil === null ? {} : { routinePauseUntil }),
           count: count(group.count),
           needYou: count(group.needYou),
           subdomains: list(group.subdomains)

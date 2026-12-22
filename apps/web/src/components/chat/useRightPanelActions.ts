@@ -73,6 +73,7 @@ interface RightPanelActionsInput {
   readonly diffOpen: boolean;
   readonly previewPanelOpen: boolean;
   readonly rightPanelOpen: boolean;
+  readonly trackerHubAvailable?: boolean;
   readonly canMaximizeRightPanel: boolean;
   readonly rightPanelMaximized: boolean;
   readonly supportsPullRequests: boolean;
@@ -113,6 +114,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     diffOpen,
     previewPanelOpen,
     rightPanelOpen,
+    trackerHubAvailable = false,
     canMaximizeRightPanel,
     rightPanelMaximized,
     supportsPullRequests,
@@ -288,7 +290,13 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       closePreviewPanel();
       return;
     }
-    useRightPanelStore.getState().toggleVisibility(activeThreadRef, view !== window);
+    const store = useRightPanelStore.getState();
+    const threadState = selectThreadRightPanelState(store.byThreadKey, activeThreadRef);
+    if (trackerHubAvailable && threadState.surfaces.length === 0) {
+      store.open(activeThreadRef, "tracker");
+    } else {
+      store.toggleVisibility(activeThreadRef, view !== window);
+    }
     dockFloatingPreviewInPanel(activeThreadRef);
     focusActivePanelTerminal(activeThreadRef);
   };

@@ -501,6 +501,7 @@ describe("rightPanelStore", () => {
       }),
     ).toEqual({
       byThreadKey: {},
+      sidebarHidden: false,
       threadPanelVisibilityByThreadKey: {
         "env-1:thread-B": { inlineOpen: true, popoverOpen: false },
       },
@@ -1028,5 +1029,42 @@ describe("rightPanelStore", () => {
       "diff",
       "file:src/next.ts",
     ]);
+  });
+
+  it("keeps the right sidebar hidden across threads and reload until reopened", async () => {
+    const store = useRightPanelStore.getState();
+    store.open(refA, "tracker");
+    store.open(refB, "diff");
+    expect(useRightPanelStore.getState().sidebarHidden).toBe(false);
+
+    store.close(refA);
+    expect(useRightPanelStore.getState().sidebarHidden).toBe(true);
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA),
+    ).toMatchObject({
+      isOpen: false,
+      activeSurfaceId: "tracker",
+    });
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refB),
+    ).toMatchObject({
+      isOpen: false,
+      activeSurfaceId: "diff",
+    });
+
+    await reloadRightPanelStore();
+    expect(useRightPanelStore.getState().sidebarHidden).toBe(true);
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refB).isOpen,
+    ).toBe(false);
+
+    useRightPanelStore.getState().toggleVisibility(refB);
+    expect(useRightPanelStore.getState().sidebarHidden).toBe(false);
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refB),
+    ).toMatchObject({
+      isOpen: true,
+      activeSurfaceId: "diff",
+    });
   });
 });

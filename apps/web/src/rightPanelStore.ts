@@ -147,7 +147,7 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
 }
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
-const RIGHT_PANEL_STORAGE_VERSION = 17;
+const RIGHT_PANEL_STORAGE_VERSION = 18;
 
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
   EnvironmentId.make("pull-requests-panel"),
@@ -187,6 +187,8 @@ export interface ThreadPanelVisibility {
 
 interface RightPanelStoreState {
   byThreadKey: Record<string, ThreadRightPanelState>;
+  /** Persisted global preference: hiding the right sidebar keeps it hidden across thread switches until reopened. */
+  sidebarHidden: boolean;
   pendingMaximizeThreadKey: string | null;
   requestMaximize: (ref: ScopedThreadRef) => void;
   consumeMaximizeRequest: (ref: ScopedThreadRef) => boolean;
@@ -632,12 +634,29 @@ const userAction = (
   return userActionOnThread(state, threadKey, updater, closesView);
 };
 
+const hideThreadPanels = (
+  byThreadKey: Record<string, ThreadRightPanelState>,
+): Record<string, ThreadRightPanelState> => {
+  let changed = false;
+  const nextEntries: Array<[string, ThreadRightPanelState]> = [];
+  for (const [key, value] of Object.entries(byThreadKey)) {
+    if (isPullRequestsPanelKey(key) || !value.isOpen) {
+      nextEntries.push([key, value]);
+      continue;
+    }
+    changed = true;
+    nextEntries.push([key, { ...value, isOpen: false }]);
+  }
+  return changed ? Object.fromEntries(nextEntries) : byThreadKey;
+};
+
 const userActionOnThread = (
   state: RightPanelStoreState,
   threadKey: string,
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
   closesView: boolean,
 ): Partial<RightPanelStoreState> => {
+  const wasOpen = (state.byThreadKey[threadKey] ?? EMPTY_THREAD_STATE).isOpen;
   const updated = updateThread(state, threadKey, (current) => {
     const next = updater(current);
     if (next === current) return current;
@@ -657,6 +676,11 @@ const userActionOnThread = (
     };
   });
   const nextThread = updated.byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
+  const isThreadPanel = !isPullRequestsPanelKey(threadKey);
+  const hidSidebar = isThreadPanel && wasOpen && !nextThread.isOpen;
+  const openedSidebar = isThreadPanel && nextThread.isOpen && !closesView;
+  const byThreadKey = hidSidebar ? hideThreadPanels(updated.byThreadKey) : updated.byThreadKey;
+  const sidebarHidden = hidSidebar ? true : openedSidebar ? false : state.sidebarHidden;
   const threadPanelVisibilityByThreadKey =
     nextThread.isOpen && !closesView
       ? updateThreadPanelVisibilityMap(
@@ -667,7 +691,8 @@ const userActionOnThread = (
         )
       : updated.threadPanelVisibilityByThreadKey;
   return {
-    byThreadKey: updated.byThreadKey,
+    byThreadKey,
+    sidebarHidden,
     threadPanelVisibilityByThreadKey,
     userActionRevisionByThreadKey: {
       ...state.userActionRevisionByThreadKey,
@@ -743,10 +768,11 @@ function normalizeRevealLine(line: number | undefined): number | null {
 
 export function migratePersistedRightPanelState(persistedState: unknown): {
   byThreadKey: Record<string, ThreadRightPanelState>;
+  sidebarHidden: boolean;
   threadPanelVisibilityByThreadKey: Record<string, ThreadPanelVisibility>;
 } {
   if (!persistedState || typeof persistedState !== "object") {
-    return { byThreadKey: {}, threadPanelVisibilityByThreadKey: {} };
+    return { byThreadKey: {}, sidebarHidden: false, threadPanelVisibilityByThreadKey: {} };
   }
   const byThreadKey =
     "byThreadKey" in persistedState &&
@@ -970,7 +996,12 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
           }),
         )
       : {};
-  return { byThreadKey, threadPanelVisibilityByThreadKey };
+  const sidebarHidden = "sidebarHidden" in persistedState && persistedState.sidebarHidden === true;
+  return {
+    byThreadKey: sidebarHidden ? hideThreadPanels(byThreadKey) : byThreadKey,
+    sidebarHidden,
+    threadPanelVisibilityByThreadKey,
+  };
 }
 
 // One counter for every file tab, so a reopened tab never reuses a request a viewer already handled.
@@ -1000,6 +1031,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
   persist(
     (set, get) => ({
       byThreadKey: {},
+      sidebarHidden: false,
       pendingMaximizeThreadKey: null,
       requestMaximize: (ref) => set({ pendingMaximizeThreadKey: scopedThreadKey(ref) }),
       consumeMaximizeRequest: (ref) => {
@@ -1741,6 +1773,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 ],
           ),
         ),
+        sidebarHidden: state.sidebarHidden,
         threadPanelVisibilityByThreadKey: Object.fromEntries(
           Object.entries(state.threadPanelVisibilityByThreadKey).flatMap(
             ([threadKey, visibility]) =>

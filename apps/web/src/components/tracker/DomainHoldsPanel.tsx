@@ -604,7 +604,7 @@ function SoakRow(props: {
               ? gt`Due ${{ date: soak.until }} · overdue`
               : gt`Until ${{ date: soak.until }}`
             : soak.on === "agent"
-              ? gt`Agent soak`
+              ? gt`Agent timer`
               : gt`Waiting on others`}
         </Badge>
         <span className="min-w-0 text-sm font-medium wrap-anywhere text-foreground">
@@ -855,7 +855,7 @@ export function DomainHoldsPanel(props: {
   const pillOptions: ReadonlyArray<TogglePillOption> = [
     { id: "trains", label: gt`Release Trains`, count: counts.trains, active: show("trains") },
     { id: "pr", label: gt`PR Waits`, count: counts.pr, active: show("pr") },
-    { id: "soaks", label: gt`Soaks & Timers`, count: counts.soaks, active: show("soaks") },
+    { id: "soaks", label: gt`Timers & Waits`, count: counts.soaks, active: show("soaks") },
     { id: "deps", label: gt`Dependencies`, count: counts.deps, active: show("deps") },
   ];
 
@@ -863,7 +863,9 @@ export function DomainHoldsPanel(props: {
     <div className="flex min-w-0 flex-col gap-3" data-domain-holds="true">
       {props.holds === undefined ? (
         <p role="status" className="text-xs text-foreground">
-          <T>This tracker hub does not report PR waits or soaks yet. Update the hub to see them.</T>
+          <T>
+            This tracker hub does not report PR waits or timers yet. Update the hub to see them.
+          </T>
         </p>
       ) : null}
       {props.holds?.watchesTruncated === true || props.holds?.soaksTruncated === true ? (
@@ -953,12 +955,12 @@ export function DomainHoldsPanel(props: {
       {show("soaks") ? (
         <HoldSection
           id="soaks"
-          title={gt`Soaks & Timers`}
+          title={gt`Timers & Waits`}
           count={counts.soaks}
           hint={
             props.timersFailed
-              ? gt`No soaks or dated waits. Timers could not be read.`
-              : gt`No soaks, dated waits or timers.`
+              ? gt`No timers or dated waits. Timers could not be read.`
+              : gt`No timers or dated waits.`
           }
         >
           <ul className="flex min-w-0 flex-col gap-2">

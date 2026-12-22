@@ -2466,17 +2466,26 @@ export default function ChatView(props: ChatViewProps) {
     isServerThread &&
     activeProject !== null &&
     !prefersPlanSidebarSheet;
-  const trackerDefaultedForRef = useRef<string | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Opens the tracker in the right panel store once per conversation visit on wide layouts, so it is the default side view; a panel already open is left alone.
+  const rightPanelSidebarHidden = useRightPanelStore((state) => state.sidebarHidden);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps the right sidebar open across conversation switches until the user hides it, defaulting empty threads to Tracker on wide layouts.
   useEffect(() => {
-    if (!trackerDefaultOpen || activeThreadRef === null || activeThreadKey === null) return;
-    if (trackerDefaultedForRef.current === activeThreadKey) return;
-    trackerDefaultedForRef.current = activeThreadKey;
+    if (
+      !trackerDefaultOpen ||
+      rightPanelSidebarHidden ||
+      activeThreadRef === null ||
+      activeThreadKey === null
+    ) {
+      return;
+    }
     const panels = useRightPanelStore.getState();
-    if (!selectThreadRightPanelState(panels.byThreadKey, activeThreadRef).isOpen) {
+    const threadState = selectThreadRightPanelState(panels.byThreadKey, activeThreadRef);
+    if (threadState.isOpen) return;
+    if (threadState.surfaces.length > 0) {
+      panels.show(activeThreadRef);
+    } else {
       panels.open(activeThreadRef, "tracker");
     }
-  }, [trackerDefaultOpen, activeThreadRef, activeThreadKey]);
+  }, [trackerDefaultOpen, rightPanelSidebarHidden, activeThreadRef, activeThreadKey]);
   useProactivePanels({
     threadRef: isServerThread && !embedded ? activeThreadRef : null,
     enabled: settings.proactivePanelsEnabled && !shouldUsePlanSidebarSheet && !embedded,
@@ -2895,6 +2904,7 @@ export default function ChatView(props: ChatViewProps) {
     diffOpen,
     previewPanelOpen,
     rightPanelOpen,
+    trackerHubAvailable: serverConfig?.environment.capabilities.trackerHub === true,
     canMaximizeRightPanel,
     rightPanelMaximized,
     supportsPullRequests,

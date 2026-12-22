@@ -11,7 +11,10 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { SidebarInset } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
 import {
+  domainRunState,
+  domainRunStatus,
   domainSections,
+  formatAutomationSummary,
   workMatchesQuery,
   workStatus,
   type TrackerDomainSection,
@@ -132,19 +135,28 @@ function DomainFilter(props: {
   );
 }
 
-function DomainSection(props: { section: TrackerDomainSection; onOpen: (workId: string) => void }) {
+function DomainSection(props: {
+  section: TrackerDomainSection;
+  automationEnabled: boolean | null | undefined;
+  onOpen: (workId: string) => void;
+}) {
   const { section } = props;
   const gt = useGT();
   const resolve = useMessages();
+  const runStatus =
+    section.id !== "unfiled"
+      ? domainRunStatus(domainRunState(section, props.automationEnabled), resolve)
+      : null;
   return (
     <section className="flex flex-col gap-3">
-      <div className="flex items-baseline gap-3 border-border border-b pb-1">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-border border-b pb-1">
         <h2
           className="font-serif text-lg"
           style={section.colour ? { color: section.colour } : undefined}
         >
           {section.label}
         </h2>
+        {runStatus ? <TrackerStatusText label={runStatus.label} tone={runStatus.tone} /> : null}
         <span className="text-muted-foreground text-xs">
           {section.needYou > 0
             ? gt`${{ live: section.works.length }} live · ${{ waiting: section.needYou }} waiting on you`
@@ -267,6 +279,11 @@ export function TrackerPage() {
                     {gt`${{ live: portfolio.value.works.filter((work) => work.status === "active").length }} live`}
                   </span>
                 ) : null}
+                {portfolio.value?.automation ? (
+                  <TrackerStatusText
+                    {...formatAutomationSummary(portfolio.value.automation, resolve)}
+                  />
+                ) : null}
               </header>
               {portfolio.error ? (
                 <TrackerHubNotice error={portfolio.error} stale={portfolio.value !== null} />
@@ -288,7 +305,12 @@ export function TrackerPage() {
                     onChange={setDomain}
                   />
                   {sections.map((section) => (
-                    <DomainSection key={section.id} section={section} onOpen={openWork} />
+                    <DomainSection
+                      key={section.id}
+                      section={section}
+                      automationEnabled={portfolio.value?.automation?.enabled}
+                      onOpen={openWork}
+                    />
                   ))}
                   {sections.length === 0 ? (
                     <p className="text-muted-foreground text-sm">

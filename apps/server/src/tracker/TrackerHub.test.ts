@@ -155,12 +155,20 @@ describe("TrackerHub", () => {
     const portfolio = TrackerHub.portfolioFromHub(
       {
         portfolio: {
+          automation: {
+            enabled: false,
+            weeklyTokensUsed: 12000,
+            weeklyTokensCap: 500000,
+            weeklyAttemptsUsed: 1,
+            weeklyAttemptsCap: 20,
+          },
           domains: [
             {
               id: "datax",
               label: "DataX",
               orchestration: "orchestrated",
               orchestratorRecord: "datax-orchestrator",
+              policy: { routinePauseUntil: "2030-01-01T00:00:00Z" },
             },
             { id: "mail", label: "Mail", orchestration: "manual", orchestratorRecord: null },
           ],
@@ -204,8 +212,17 @@ describe("TrackerHub", () => {
 
     assert.strictEqual(portfolio.domains[0]?.orchestration, "orchestrated");
     assert.strictEqual(portfolio.domains[0]?.orchestratorRecord, "datax-orchestrator");
+    assert.strictEqual(portfolio.domains[0]?.routinePauseUntil, "2030-01-01T00:00:00Z");
     assert.strictEqual(portfolio.domains[1]?.orchestration, "manual");
     assert.strictEqual(portfolio.domains[1]?.orchestratorRecord, null);
+    assert.strictEqual(portfolio.domains[1]?.routinePauseUntil, undefined);
+    assert.deepStrictEqual(portfolio.automation, {
+      enabled: false,
+      weeklyTokensUsed: 12000,
+      weeklyTokensCap: 500000,
+      weeklyAttemptsUsed: 1,
+      weeklyAttemptsCap: 20,
+    });
     assert.strictEqual(portfolio.works.find((w) => w.id === "datax-orchestrator")?.standing, true);
     assert.strictEqual(portfolio.works.find((w) => w.id === "mail-commitments")?.standing, false);
   });

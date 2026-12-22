@@ -79,6 +79,7 @@ import {
   LinkIcon,
   MessageSquareIcon,
   PaletteIcon,
+  PanelRightIcon,
   RotateCcwIcon,
   SettingsIcon,
   MonitorIcon,
@@ -194,6 +195,7 @@ import {
   ISSUES_PANEL_REF,
   PULL_REQUESTS_PANEL_REF,
   selectActiveRightPanel,
+  selectThreadRightPanelState,
   useRightPanelStore,
 } from "../rightPanelStore";
 import { getLatestThreadForProject, sortThreads } from "@t3tools/client-runtime/state/thread-sort";
@@ -1656,6 +1658,32 @@ function OpenCommandPaletteDialog(props: {
           ],
         },
       ],
+    });
+  }
+
+  if (paletteRouteTarget?.kind === "server") {
+    const threadRef = paletteRouteTarget.threadRef;
+    actionItems.push({
+      kind: "action",
+      value: "action:toggle-right-panel",
+      searchTerms: ["right", "sidebar", "panel", "tracker", "hide", "show", "toggle"],
+      title: gt`Toggle right panel`,
+      icon: <PanelRightIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "rightPanel.toggle",
+      run: async () => {
+        const store = useRightPanelStore.getState();
+        const threadState = selectThreadRightPanelState(store.byThreadKey, threadRef);
+        if (threadState.isOpen) {
+          store.close(threadRef);
+        } else if (
+          trackerEnvironmentId === threadRef.environmentId &&
+          threadState.surfaces.length === 0
+        ) {
+          store.open(threadRef, "tracker");
+        } else {
+          store.toggleVisibility(threadRef);
+        }
+      },
     });
   }
 

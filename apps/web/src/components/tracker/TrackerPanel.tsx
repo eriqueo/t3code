@@ -6,12 +6,15 @@ import {
 import type {
   ScopedThreadRef,
   TrackerAction,
+  TrackerDomain,
   TrackerPortfolio,
   TrackerWorkDetail,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
   EllipsisIcon,
   FolderPlusIcon,
   LinkIcon,
@@ -22,6 +25,7 @@ import { T, useGT, useMessages, Var } from "gt-react";
 import { type ReactNode, useState } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
+import { cn } from "~/lib/utils";
 import { serverEnvironment } from "~/state/server";
 import { errorText, useTrackerPortfolio, useTrackerWork } from "~/state/tracker";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -32,6 +36,9 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Skeleton } from "../ui/skeleton";
 import { toastManager } from "../ui/toast";
 import {
+  domainRunState,
+  domainRunStatus,
+  formatAutomationSummary,
   linkedWorkIdForThread,
   trackerActionRefusal,
   workMatchesQuery,
@@ -366,6 +373,122 @@ function WorkPicker(props: {
   );
 }
 
+function DomainStatusStrip(props: {
+  portfolio: TrackerPortfolio;
+  activeDomainId: string | null;
+  defaultExpanded: boolean;
+  onSelectDomain: (domain: TrackerDomain) => void;
+}) {
+  const resolve = useMessages();
+  const gt = useGT();
+  const [expandedOverride, setExpandedOverride] = useState<boolean | null>(null);
+  const expanded = expandedOverride ?? props.defaultExpanded;
+  const automation = props.portfolio.automation ?? null;
+  const automationStatus = automation ? formatAutomationSummary(automation, resolve) : null;
+
+  if (props.portfolio.domains.length === 0 && automationStatus === null) return null;
+
+  return (
+    <section
+      className="flex flex-col gap-2 rounded-lg border border-border bg-card/60 p-2.5"
+      aria-label={gt`Domain status`}
+      data-tracker-domain-strip
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button"
+          className="inline-flex items-center gap-1 rounded-sm font-mono text-muted-foreground text-xs uppercase tracking-wide hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          aria-expanded={expanded}
+          onClick={() => setExpandedOverride(!expanded)}
+        >
+          {expanded ? (
+            <ChevronDownIcon className="size-3.5" aria-hidden />
+          ) : (
+            <ChevronRightIcon className="size-3.5" aria-hidden />
+          )}
+          <T>Domains</T>
+        </button>
+        {automationStatus ? (
+          <TrackerStatusText label={automationStatus.label} tone={automationStatus.tone} />
+        ) : null}
+      </div>
+      {expanded ? (
+        <ul className="flex flex-col gap-1">
+          {props.portfolio.domains.map((domain) => {
+            const runState = domainRunState(domain, automation?.enabled);
+            const status = domainRunStatus(runState, resolve);
+            const selected = props.activeDomainId === domain.id;
+            return (
+              <li key={domain.id}>
+                <button
+                  type="button"
+                  data-tracker-domain-row={domain.id}
+                  className={cn(
+                    "flex min-h-9 w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none sm:min-h-8",
+                    selected && "bg-accent",
+                  )}
+                  onClick={() => props.onSelectDomain(domain)}
+                >
+                  <span
+                    aria-hidden
+                    className="size-2 shrink-0 rounded-full bg-muted-foreground"
+                    style={domain.colour ? { backgroundColor: domain.colour } : undefined}
+                  />
+                  <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                    {domain.label}
+                  </span>
+                  <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
+                    {domain.count}
+                  </span>
+                  {domain.needYou > 0 ? (
+                    <span className="shrink-0 font-mono text-warning-foreground tabular-nums">
+                      {gt`${{ count: domain.needYou }} waiting`}
+                    </span>
+                  ) : null}
+                  <TrackerStatusText label={status.label} tone={status.tone} />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <div className="flex flex-wrap gap-1.5">
+          {props.portfolio.domains.map((domain) => {
+            const runState = domainRunState(domain, automation?.enabled);
+            const status = domainRunStatus(runState, resolve);
+            const selected = props.activeDomainId === domain.id;
+            return (
+              <button
+                key={domain.id}
+                type="button"
+                data-tracker-domain-chip={domain.id}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none",
+                  selected && "border-primary bg-accent",
+                )}
+                onClick={() => props.onSelectDomain(domain)}
+              >
+                <span
+                  aria-hidden
+                  className="size-1.5 shrink-0 rounded-full bg-muted-foreground"
+                  style={domain.colour ? { backgroundColor: domain.colour } : undefined}
+                />
+                <span className="font-medium text-foreground">{domain.label}</span>
+                <span className="text-muted-foreground">{status.label}</span>
+                {domain.needYou > 0 ? (
+                  <span className="font-mono text-warning-foreground tabular-nums">
+                    · {domain.needYou}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function TrackerPanel(props: {
   threadRef: ScopedThreadRef;
   /** Sends a message into this conversation, queued behind a running turn; absent before the thread starts. */
@@ -384,7 +507,7 @@ export function TrackerPanel(props: {
   const [justUnlinkedId, setJustUnlinkedId] = useState<string | null>(null);
   const [browsingId, setBrowsingId] = useState<string | null>(null);
   const linkedId = (hubLinkedId === justUnlinkedId ? null : hubLinkedId) ?? justLinkedId;
-  const shownId = linkedId ?? browsingId;
+  const shownId = browsingId ?? linkedId;
   const work = useTrackerWork(environmentId, shownId);
   const error = portfolio.error ?? work.error;
   const currentWork = work.value && work.value.id === shownId ? work.value : null;
@@ -396,6 +519,14 @@ export function TrackerPanel(props: {
             (entry.orchestration === "orchestrated" || entry.orchestration === undefined),
         ) ?? null)
       : null;
+  const activeDomainId = orchestratedDomain?.id ?? currentWork?.domain ?? null;
+  const selectDomain = (domain: TrackerDomain) => {
+    if (domain.orchestratorRecord) {
+      setBrowsingId(domain.orchestratorRecord === linkedId ? null : domain.orchestratorRecord);
+      return;
+    }
+    void navigate({ to: "/tracker", search: { domain: domain.id } });
+  };
 
   const workAgentActions =
     work.value && work.value.id === shownId && props.onSendToConversation ? (
@@ -447,6 +578,14 @@ export function TrackerPanel(props: {
         {error ? (
           <TrackerHubNotice error={error} stale={portfolio.value !== null || work.value !== null} />
         ) : null}
+        {portfolio.value ? (
+          <DomainStatusStrip
+            portfolio={portfolio.value}
+            activeDomainId={activeDomainId}
+            defaultExpanded={shownId === null}
+            onSelectDomain={selectDomain}
+          />
+        ) : null}
         {shownId === null ? (
           portfolio.value ? (
             <WorkPicker
@@ -466,11 +605,11 @@ export function TrackerPanel(props: {
           ) : null
         ) : work.value && work.value.id === shownId ? (
           <>
-            {linkedId === null ? (
+            {browsingId !== null ? (
               <div>
                 <Button size="sm" variant="ghost" onClick={() => setBrowsingId(null)}>
                   <ArrowLeftIcon />
-                  <T>All Work</T>
+                  {linkedId !== null ? <T>Back to linked work</T> : <T>All Work</T>}
                 </Button>
               </div>
             ) : null}
