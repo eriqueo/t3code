@@ -28,26 +28,15 @@ import { readPreparedConnection } from "../../state/session";
 
 type ProxyConnection = NonNullable<Parameters<typeof request>[3]>;
 
-function desktopProxyConnection(environmentId: EnvironmentId): ProxyConnection | undefined {
-  const bridge = window.desktopBridge;
-  if (typeof bridge?.fetchTrackerEricProxy !== "function") return undefined;
-
-  const active = readPreparedConnection(environmentId);
-  const entry = appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.get(environmentId);
-  // Use HTTPS routes only for the environment that supplied the Tracker data.
-  const host = [
-    active?.httpBaseUrl,
-    ...(entry?.enabled ? connectionRoutes(entry).map(routeHttpBaseUrl) : []),
-  ]
-    .map((url) => (url ? URL.parse(url) : null))
-    .find((url) => url?.protocol === "https:");
-  if (!host) return undefined;
-
+function makeDesktopProxyConnection(
+  fetchTrackerEricProxy: NonNullable<NonNullable<Window["desktopBridge"]>["fetchTrackerEricProxy"]>,
+  origin: string,
+): ProxyConnection {
   return {
-    origin: host.origin,
+    origin,
     fetch: async (url, init) => {
-      const response = await bridge.fetchTrackerEricProxy({
-        origin: host.origin,
+      const response = await fetchTrackerEricProxy({
+        origin,
         path: new URL(url).pathname,
         method: init.method === "POST" ? "POST" : "GET",
         ...(typeof init.body === "string" ? { body: init.body } : {}),
@@ -63,6 +52,63 @@ function desktopProxyConnection(environmentId: EnvironmentId): ProxyConnection |
       };
     },
   };
+}
+
+function desktopProxyConnection(environmentId: EnvironmentId): ProxyConnection | undefined {
+  const bridge = window.desktopBridge;
+  if (typeof bridge?.fetchTrackerEricProxy !== "function") return undefined;
+
+  const active = readPreparedConnection(environmentId);
+  const entry = appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.get(environmentId);
+  // Use HTTPS routes only for the environment that supplied the Tracker data.
+  const host = [
+    active?.httpBaseUrl,
+    ...(entry?.enabled ? connectionRoutes(entry).map(routeHttpBaseUrl) : []),
+  ]
+    .map((url) => (url ? URL.parse(url) : null))
+    .find((url) => url?.protocol === "https:");
+  if (!host) return undefined;
+
+  return makeDesktopProxyConnection(bridge.fetchTrackerEricProxy, host.origin);
+}
+
+function desktopGrantProxyConnections(
+  environmentId: EnvironmentId,
+): ReadonlyArray<ProxyConnection> {
+  const bridge = window.desktopBridge;
+  if (typeof bridge?.fetchTrackerEricProxy !== "function") return [];
+
+  const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries;
+  const origins: string[] = [];
+  const addHttpsOrigins = (urls: ReadonlyArray<string | null | undefined>) => {
+    for (const raw of urls) {
+      const parsed = raw ? URL.parse(raw) : null;
+      if (parsed?.protocol === "https:" && !origins.includes(parsed.origin)) {
+        origins.push(parsed.origin);
+      }
+    }
+  };
+
+  // Prefer the environment that supplied the grant card first.
+  const active = readPreparedConnection(environmentId);
+  const entry = catalog.get(environmentId);
+  addHttpsOrigins([
+    active?.httpBaseUrl,
+    ...(entry?.enabled ? connectionRoutes(entry).map(routeHttpBaseUrl) : []),
+  ]);
+
+  // Local desktop environments (for example Tailscale Serve on a laptop) expose HTTPS
+  // without Caddy's /api/tracker-eric/* proxy. Fall over to other enabled linked
+  // environments in the catalog; every response still requires X-Hwc-Tracker-Proxy: 1.
+  for (const [id, candidate] of catalog) {
+    if (id === environmentId || !candidate.enabled) continue;
+    addHttpsOrigins([
+      readPreparedConnection(id)?.httpBaseUrl,
+      ...connectionRoutes(candidate).map(routeHttpBaseUrl),
+    ]);
+  }
+
+  return origins.map((origin) => makeDesktopProxyConnection(bridge.fetchTrackerEricProxy, origin));
 }
 
 export function withTrackerEricProxy<A>(
@@ -141,20 +187,43 @@ async function sendTrackerGrantRequest(
 }> {
   const payload = body === undefined ? undefined : JSON.stringify(body);
   if (window.location.protocol !== "https:" && window.desktopBridge) {
-    const connection = desktopProxyConnection(environmentId);
-    if (!connection) {
+    const connections = desktopGrantProxyConnections(environmentId);
+    if (connections.length === 0) {
       throw new Error("No HTTPS Tracker Eric proxy route is available for this environment.");
     }
-    const response = await connection.fetch(`${connection.origin}${path}`, {
-      method,
-      ...(payload === undefined ? {} : { body: payload }),
-    });
-    return {
-      status: response.status,
-      ok: response.ok,
-      proxyHeader: response.headers.get("X-Hwc-Tracker-Proxy"),
-      text: await response.text(),
-    };
+    let lastUnverified:
+      | {
+          readonly status: number;
+          readonly ok: boolean;
+          readonly proxyHeader: string | null;
+          readonly text: string;
+        }
+      | undefined;
+    let lastError: unknown;
+    for (const connection of connections) {
+      try {
+        const response = await connection.fetch(`${connection.origin}${path}`, {
+          method,
+          ...(payload === undefined ? {} : { body: payload }),
+        });
+        const result = {
+          status: response.status,
+          ok: response.ok,
+          proxyHeader: response.headers.get("X-Hwc-Tracker-Proxy"),
+          text: await response.text(),
+        };
+        if (result.proxyHeader === "1") {
+          return result;
+        }
+        lastUnverified = result;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    if (lastUnverified !== undefined) {
+      return lastUnverified;
+    }
+    throw lastError instanceof Error ? lastError : new Error("Tracker Eric proxy request failed.");
   }
   const headers: Record<string, string> = { Accept: "application/json" };
   if (payload !== undefined) headers["Content-Type"] = "application/json";

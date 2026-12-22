@@ -1,6 +1,8 @@
 import { EnvironmentId } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import {
   fetchTrackerGrant,
   requestTrackerGrantDecision,
@@ -164,5 +166,141 @@ describe("permissionRequest trackerEricProxy client", () => {
     expect(grant.id).toBe("grant-test-1");
     expect(grant.status).toBe("exhausted");
     expect(grant.uses).toBe(2);
+  });
+
+  it("falls over to a linked Caddy-proxied environment in desktop mode when the local HTTPS route lacks the proxy marker", async () => {
+    const localEnv = EnvironmentId.make("env-laptop");
+    const workEnv = EnvironmentId.make("env-work");
+    const fetchTrackerEricProxy = vi
+      .fn()
+      .mockResolvedValueOnce({
+        status: 404,
+        ok: false,
+        proxyHeader: null,
+        text: "Not Found",
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        ok: true,
+        proxyHeader: "1",
+        text: JSON.stringify(makeTrackerPayload("approved")),
+      });
+
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: {
+        location: { protocol: "http:" },
+        desktopBridge: { fetchTrackerEricProxy },
+      },
+    });
+    vi.spyOn(appAtomRegistry, "get").mockReturnValue({
+      entries: new Map([
+        [
+          localEnv,
+          {
+            enabled: true,
+            target: {
+              _tag: "PrimaryConnectionTarget",
+              httpBaseUrl: "https://hwc-laptop.example.ts.net/",
+            },
+            profile: Option.none(),
+          },
+        ],
+        [
+          workEnv,
+          {
+            enabled: true,
+            target: {
+              _tag: "PrimaryConnectionTarget",
+              httpBaseUrl: "https://t3-work.example.test/",
+            },
+            profile: Option.none(),
+          },
+        ],
+      ]),
+    } as never);
+
+    const approved = await requestTrackerGrantDecision(localEnv, "grant-test-1", "approve", {
+      expectedScopeHash: "scope-hash-abc123",
+    });
+
+    expect(approved.status).toBe("approved");
+    expect(fetchTrackerEricProxy).toHaveBeenCalledTimes(2);
+    expect(fetchTrackerEricProxy.mock.calls[0]?.[0]).toMatchObject({
+      origin: "https://hwc-laptop.example.ts.net",
+      path: "/api/tracker-eric/v1/grants/grant-test-1/approve",
+      method: "POST",
+    });
+    expect(fetchTrackerEricProxy.mock.calls[1]?.[0]).toMatchObject({
+      origin: "https://t3-work.example.test",
+      path: "/api/tracker-eric/v1/grants/grant-test-1/approve",
+      method: "POST",
+    });
+  });
+
+  it("does not fail over when the primary environment returns a verified proxy error", async () => {
+    const localEnv = EnvironmentId.make("env-work-primary");
+    const backupEnv = EnvironmentId.make("env-home-backup");
+    const fetchTrackerEricProxy = vi
+      .fn()
+      .mockResolvedValueOnce({
+        status: 409,
+        ok: false,
+        proxyHeader: "1",
+        text: JSON.stringify({ error: "grant already decided" }),
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        ok: true,
+        proxyHeader: "1",
+        text: JSON.stringify(makeTrackerPayload("denied")),
+      });
+
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: {
+        location: { protocol: "http:" },
+        desktopBridge: { fetchTrackerEricProxy },
+      },
+    });
+    vi.spyOn(appAtomRegistry, "get").mockReturnValue({
+      entries: new Map([
+        [
+          localEnv,
+          {
+            enabled: true,
+            target: {
+              _tag: "PrimaryConnectionTarget",
+              httpBaseUrl: "https://t3-work.example.test/",
+            },
+            profile: Option.none(),
+          },
+        ],
+        [
+          backupEnv,
+          {
+            enabled: true,
+            target: {
+              _tag: "PrimaryConnectionTarget",
+              httpBaseUrl: "https://t3.example.test/",
+            },
+            profile: Option.none(),
+          },
+        ],
+      ]),
+    } as never);
+
+    await expect(
+      requestTrackerGrantDecision(localEnv, "grant-test-1", "approve", {
+        expectedScopeHash: "scope-hash-abc123",
+      }),
+    ).rejects.toThrow("grant already decided");
+    // 1 POST to primary (verified 409) + 1 GET reconcile to primary (no call to backup).
+    expect(fetchTrackerEricProxy).toHaveBeenCalledTimes(2);
+    expect(
+      fetchTrackerEricProxy.mock.calls.every(
+        ([call]) => call.origin === "https://t3-work.example.test",
+      ),
+    ).toBe(true);
   });
 });
