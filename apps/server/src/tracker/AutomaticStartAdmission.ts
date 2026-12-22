@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- deterministic synchronous attempt-id hash for Tracker's 256-byte limit
+import * as NodeCrypto from "node:crypto";
 import {
   resolveProjectProviderInstanceEnabled,
   type ModelSelection,
@@ -19,6 +21,15 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import { localHostName, readTrackerCallerKey, trackerBaseUrl } from "./trackerCaller.ts";
 
 const AUTOMATIC_START_USED_LIMIT_PERCENT = 95;
+const TRACKER_ATTEMPT_ID_MAX = 256;
+const TRACKER_ID_PATTERN = /^[A-Za-z0-9\-_:.%]+$/;
+
+export const normalizeAttemptId = (attemptId: string): string =>
+  attemptId.length >= 1 &&
+  attemptId.length <= TRACKER_ATTEMPT_ID_MAX &&
+  TRACKER_ID_PATTERN.test(attemptId)
+    ? attemptId
+    : `sha256:${NodeCrypto.createHash("sha256").update(attemptId).digest("hex")}`;
 
 // These are the shared account IDs in the managed deployment's provider catalog.
 // Two hosts with the same configured instance use one account. A new alias needs
@@ -44,18 +55,16 @@ export const isAutomaticStart = (
   return !(message.id.startsWith(prefix) && /^\d+:manual$/.test(message.id.slice(prefix.length)));
 };
 
-// Delegated tasks and follow-ups retain their author across queueing and
-// restart. They require a grant even when they have no Tracker wake flag.
-// Only schedules and wakes opt in to sibling account selection.
+// Only external unattended triggers (Tracker relay wakes and automatic
+// scheduled tasks) require automatic-start admission. Interactive user turns,
+// their delegated subagents, background-activity continuations, and server
+// restart continuations run under the active turn that spawned them.
 export const requiresStartAdmission = (
   message: Pick<
     OrchestrationV2ConversationMessage,
     "id" | "systemWake" | "scheduledTaskId" | "createdBy"
   >,
-): boolean =>
-  message.scheduledTaskId !== undefined || message.systemWake === true
-    ? isAutomaticStart(message)
-    : message.createdBy !== "user";
+): boolean => isAutomaticStart(message);
 
 const replySchema = Schema.Union([
   Schema.Struct({
@@ -250,6 +259,7 @@ export const layer = Layer.effect(
           yield* Clock.currentTimeMillis,
         );
       });
+      const normalizedAttemptId = normalizeAttemptId(attemptId);
       const reserve = (reading: Reading) =>
         HttpClientRequest.post(`${base}/api/v1/automatic-starts/reserve`).pipe(
           HttpClientRequest.setHeaders({
@@ -260,7 +270,7 @@ export const layer = Layer.effect(
           }),
           HttpClientRequest.bodyJsonUnsafe({
             schemaVersion: 1,
-            attemptId,
+            attemptId: normalizedAttemptId,
             accountId,
             ...(threadId !== undefined && executionId !== undefined
               ? { threadId, executionId }

@@ -7,7 +7,10 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
-import { selectAvailableSiblingSelection } from "../../../tracker/AutomaticStartAdmission.ts";
+import {
+  normalizeAttemptId,
+  selectAvailableSiblingSelection,
+} from "../../../tracker/AutomaticStartAdmission.ts";
 import { Provider, Story, Thread } from "../Story.ts";
 
 const codexModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
@@ -15,25 +18,52 @@ const altModel = { instanceId: ProviderInstanceId.make("codex_alt"), model: "gpt
 const claudeModel = { instanceId: ProviderInstanceId.make("claude"), model: "claude-sonnet-4-6" };
 
 describe("Spec: Queue and Holds", () => {
-  it.effect("stops agent dispatch before the provider and leaves direct requests available", () => {
-    const story = Story.make({
-      name: "automatic-start-agent-stop",
-      automaticStartAdmission: () => Effect.succeed({ kind: "hold", reason: "execution-stopped" }),
-    });
-    const thread = Thread.ref("automatic-start-agent-stop");
-    return story(
-      Story.when(Thread.create(thread)),
-      Story.when(
-        Thread.send(thread, "agent dispatch", { createdBy: "agent", creationSource: "mcp" }),
-      ),
-      Story.runs(thread, ["failed"]),
-      Story.when(Thread.send(thread, "direct request")),
-      Story.call(Provider.startTurn, { threadId: thread, text: /direct request/ }),
-      Story.succeed(Provider.startTurn),
-      Story.emit(Provider.turnRunning(thread)),
-      Story.emit(Provider.turnCompleted(thread)),
-      Story.runs(thread, ["failed", "completed"]),
-    );
+  it.effect(
+    "stops unattended wakes before the provider while preserving direct and interactive agent turns",
+    () => {
+      const story = Story.make({
+        name: "automatic-start-wake-stop",
+        automaticStartAdmission: () =>
+          Effect.succeed({ kind: "hold", reason: "execution-stopped" }),
+      });
+      const thread = Thread.ref("automatic-start-wake-stop");
+      return story(
+        Story.when(Thread.create(thread)),
+        Story.when(
+          Thread.send(thread, "unattended relay wake", {
+            systemWake: true,
+            creationSource: "server",
+          }),
+        ),
+        Story.runs(thread, ["failed"]),
+        Story.when(Thread.send(thread, "direct request")),
+        Story.call(Provider.startTurn, { threadId: thread, text: /direct request/ }),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(thread)),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(
+          Thread.send(thread, "interactive agent follow-up", {
+            createdBy: "agent",
+            creationSource: "mcp",
+          }),
+        ),
+        Story.call(Provider.startTurn, { threadId: thread, text: /interactive agent follow-up/ }),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(thread)),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.runs(thread, ["failed", "completed", "completed"]),
+      );
+    },
+  );
+
+  it("normalizes long delegated attempt identifiers into Tracker's 256-byte limit", () => {
+    const shortId = "run:thread:abc:ordinal:1:attempt:1";
+    assert.strictEqual(normalizeAttemptId(shortId), shortId);
+    const longId = `run:thread:delegated-task:${"a".repeat(340)}:ordinal:1:attempt:1`;
+    const normalized = normalizeAttemptId(longId);
+    assert.isTrue(normalized.startsWith("sha256:"));
+    assert.isAtMost(normalized.length, 256);
+    assert.strictEqual(normalized, normalizeAttemptId(longId));
   });
 
   it.effect.each(["schedule", "relay"] as const)(
