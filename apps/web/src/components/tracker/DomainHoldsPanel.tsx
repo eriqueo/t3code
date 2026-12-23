@@ -39,7 +39,7 @@ function isPrWatch(watch: TrackerHoldWatch): boolean {
 /** Per-class counts for the tab badge and the filter row. */
 export function holdCounts(
   holds: TrackerDomainHolds | undefined,
-  extras: { readonly pendingReleases: number; readonly timers: number },
+  extras: { readonly timers: number },
 ): Readonly<Record<HoldClassId, number>> {
   const trainItems =
     (holds?.trains ?? []).reduce((sum, train) => sum + train.items.length, 0) +
@@ -47,7 +47,7 @@ export function holdCounts(
   const watches = holds?.watches ?? [];
   const pr = watches.filter(isPrWatch).length;
   return {
-    trains: trainItems + extras.pendingReleases,
+    trains: trainItems,
     pr,
     soaks: (holds?.soaks.length ?? 0) + extras.timers,
     deps: watches.length - pr,
@@ -821,8 +821,7 @@ export function DomainHoldsPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly domainId: string;
   readonly holds: TrackerDomainHolds | undefined;
-  readonly pendingReleaseCount: number;
-  /** Pending release approvals and the auto-run switch, kept with the trains. */
+  /** The auto-run switch, kept with the trains. */
   readonly trainControls: ReactNode;
   readonly timers: ReadonlyArray<ScheduledTask>;
   readonly timeZone: string | undefined;
@@ -835,7 +834,6 @@ export function DomainHoldsPanel(props: {
     () => new Set<HoldClassId>(["trains", "pr", "soaks", "deps"]),
   );
   const counts = holdCounts(props.holds, {
-    pendingReleases: props.pendingReleaseCount,
     timers: props.timers.length,
   });
   const watches = props.holds?.watches ?? [];

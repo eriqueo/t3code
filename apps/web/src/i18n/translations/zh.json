@@ -21198,35 +21198,6 @@
   "80333d31cd8f1f16": "Only the newest waits are listed here. Open the domain on the tracker hub for the full list.",
   "e9f274a0a472dec7": "Timers could not be read from this T3 server, so none are listed.",
   "d248daff67bf0034": "过去一天内移除",
-  "fc8f0c56a63972b3": "Release approved",
-  "2a05ee579f33babe": "Release rejected",
-  "4f319b95c7e9a874": "Direct release approval requires T3 Code over HTTPS via Caddy. Approve in the Projects hub instead.",
-  "d6e8843830523554": ["Release ", ["action"], " refused (", ["status"], "): ", ["reason"]],
-  "ff3df39abd9cb2f8": [
-    "Release ",
-    ["action"],
-    " refused (",
-    ["status"],
-    "). Use T3 Code over HTTPS via Caddy or open the Projects hub."
-  ],
-  "a22f63018cef20f2": "Could not approve release",
-  "88e7f5488bae033a": "Could not reject release",
-  "167b4e0a84cf58e4": [
-    "Could not reach the release approval endpoint (",
-    ["detail"],
-    "). Approve in the Projects hub instead."
-  ],
-  "f3522ebdfcca5f9f": "Pending release approvals",
-  "4844b2d32124283a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " risky path"],
-        "other": [["count"], " risky paths"]
-      }
-    ]
-  ],
   "efb46507a9401534": [["phase"], " · Action"],
   "458c299acbe72b6c": "Stopped · needs approval",
   "699babdfad1e9e74": "Stopped · needs your answer",
@@ -21414,12 +21385,6 @@
   "2e9e06dff0460b3a": "Stuck",
   "0fa62ad2c852ebd5": "Its owner stopped making progress; it needs attention.",
   "3c36652b7d209b9e": "On hold",
-  "9b9a01fe40d42dbd": "Projects hub",
-  "95690e2424abe165": "Risky paths",
-  "30ff41e82482fa32": "Approving…",
-  "5c3e70a96631e57c": "Approve release",
-  "4acba2119889d0d9": "Rejecting…",
-  "75b2c755dec16c33": "Open Projects hub",
   "7953acfaf61eba46": "Acknowledge",
   "8dd1af28f77c440a": "Reply",
   "30a1a27ec9002058": "Send Reply",

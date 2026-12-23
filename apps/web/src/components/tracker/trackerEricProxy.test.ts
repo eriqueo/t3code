@@ -1,7 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
-import { requestTrackerReleaseDecision, withTrackerEricProxy } from "./trackerEricProxy";
+import { withTrackerEricProxy } from "./trackerEricProxy";
 
 const { readPreparedConnection } = vi.hoisted(() => ({ readPreparedConnection: vi.fn() }));
 vi.mock("../../state/session", () => ({ readPreparedConnection }));
@@ -67,42 +67,6 @@ it.each(["http:", "file:"])("answers via desktop IPC from a %s renderer", async 
       },
     ],
   ]);
-});
-
-it("uses the linked HTTPS environment for releases from a loopback desktop renderer", async () => {
-  const primary = EnvironmentId.make("desktop-local");
-  const linked = EnvironmentId.make("work");
-  const origin = "https://t3-work.example.test";
-  readPreparedConnection.mockImplementation((environmentId) => ({
-    httpBaseUrl: environmentId === linked ? origin : "http://127.0.0.1:3773",
-  }));
-  const fetchTrackerEricProxy = vi.fn().mockResolvedValue({
-    status: 200,
-    ok: true,
-    proxyHeader: null,
-    text: "{}",
-  });
-  vi.stubGlobal("window", {
-    location: { protocol: "http:" },
-    desktopBridge: { fetchTrackerEricProxy },
-  });
-  const fetch = mockFetch();
-
-  await expect(
-    requestTrackerReleaseDecision(primary, "release-1", "approve"),
-  ).resolves.toBeUndefined();
-  await expect(
-    requestTrackerReleaseDecision(linked, "release-1", "approve"),
-  ).resolves.toMatchObject({ ok: true });
-  await expect(requestTrackerReleaseDecision(linked, "release-2", "reject")).resolves.toMatchObject(
-    { ok: true },
-  );
-
-  expect(fetchTrackerEricProxy.mock.calls).toEqual([
-    [{ origin, method: "POST", path: "/api/tracker-eric/v1/releases/release-1/approve" }],
-    [{ origin, method: "POST", path: "/api/tracker-eric/v1/releases/release-2/reject" }],
-  ]);
-  expect(fetch).not.toHaveBeenCalled();
 });
 
 it("rechecks the card before retrying a stale revision", async () => {

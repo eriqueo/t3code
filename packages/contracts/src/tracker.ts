@@ -767,18 +767,6 @@ export const TrackerDomainPulseHeld = Schema.Struct({
 });
 export type TrackerDomainPulseHeld = typeof TrackerDomainPulseHeld.Type;
 
-export const TrackerPendingRelease = Schema.Struct({
-  id: Schema.String,
-  repo: Schema.String,
-  commitSha: Schema.String,
-  checksHash: Schema.String,
-  riskyPaths: Schema.Array(Schema.String),
-  summary: Schema.String,
-  status: Schema.String,
-  requestedAt: Schema.String,
-});
-export type TrackerPendingRelease = typeof TrackerPendingRelease.Type;
-
 /**
  * Live read of a domain's pulse from `GET /api/v1/domains/{domain}/pulse`.
  * Unlike queued chat deliveries, this read digest omits delivery-only `digestId`/`generation`/`generatedAt`
@@ -868,8 +856,6 @@ export const TrackerDomainPulse = Schema.Struct({
    * predates the switch, where the sidebar shows it disabled.
    */
   trainAutoStart: Schema.optionalKey(Schema.Boolean),
-  /** Pending risky-release approvals from `GET /api/v1/releases` (`status === "pending"`). */
-  pendingReleases: Schema.optionalKey(Schema.Array(TrackerPendingRelease)),
   /** Scoped permission grants in this domain (pending and active approved), if hub supports them. */
   permissionGrants: Schema.optionalKey(Schema.Array(TrackerPermissionGrantSummary)),
   /** Trains, watches and soaks in this domain; absent on older hubs. */
@@ -917,8 +903,8 @@ export type TrackerGetDomainPulseInput = typeof TrackerGetDomainPulseInput.Type;
 
 /**
  * Turns the hub's automatic release-train starts on or off for every domain, and returns
- * the refreshed pulse of the domain the sidebar shows. Run train and release approvals
- * are unaffected.
+ * the refreshed pulse of the domain the sidebar shows. Run train is
+ * unaffected.
  */
 export const TrackerSetTrainAutoStartInput = Schema.Struct({
   domain: TrimmedNonEmptyString.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,63}$/)),

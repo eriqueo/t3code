@@ -133,24 +133,6 @@ export function withTrackerEricProxy<A>(
   );
 }
 
-export async function requestTrackerReleaseDecision(
-  environmentId: EnvironmentId,
-  releaseId: string,
-  kind: "approve" | "reject",
-) {
-  const path = `/api/tracker-eric/v1/releases/${encodeURIComponent(releaseId)}/${kind}`;
-  if (window.location.protocol !== "https:" && window.desktopBridge) {
-    const connection = desktopProxyConnection(environmentId);
-    return connection?.fetch(`${connection.origin}${path}`, { method: "POST" });
-  }
-  return fetch(path, {
-    method: "POST",
-    credentials: "same-origin",
-    headers: { Accept: "application/json" },
-    redirect: "error",
-  });
-}
-
 export interface TrackerPermissionGrant {
   readonly id: string;
   readonly enforcer: string;
