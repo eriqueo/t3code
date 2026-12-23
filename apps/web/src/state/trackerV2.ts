@@ -112,25 +112,51 @@ export function pickThreadWork(
   return linked[0] ?? null;
 }
 
-/** `pending` only while the hub's first answers are out; a hub that is out reads as unlinked. */
-export function useThreadTrackerV2Work(threadRef: ScopedThreadRef): {
-  readonly workId: string | null;
-  readonly pending: boolean;
-} {
+type ThreadWork =
+  | { readonly status: "checking" }
+  | { readonly status: "unavailable" }
+  | { readonly status: "unlinked" }
+  | { readonly status: "failed"; readonly error: string }
+  | { readonly status: "linked"; readonly workId: string };
+
+/** `unavailable` means the server cannot reach the hub at all; one failed read is `failed`. */
+export function resolveThreadWork(
+  hubState: HubState,
+  list: { readonly items: readonly TrackerV2WorkSummary[] | null; readonly error: string | null },
+  threadId: string,
+): ThreadWork {
+  if (hubState !== "available") return { status: hubState };
+  if (list.items === null) {
+    return list.error === null ? { status: "checking" } : { status: "failed", error: list.error };
+  }
+  const work = pickThreadWork(list.items, threadId);
+  return work === null ? { status: "unlinked" } : { status: "linked", workId: work.id };
+}
+
+export function useThreadTrackerV2Work(threadRef: ScopedThreadRef): ThreadWork {
   const { environmentId, threadId } = threadRef;
   const hubState = useAtomValue(hubStateAtom(environmentId));
-  const available = hubState === "available";
   const list = useTrackerV2WorkList(
     environmentId,
-    available ? { sessionId: threadId, status: "all" } : null,
+    hubState === "available" ? { sessionId: threadId, status: "all" } : null,
   );
-  if (!available || list.data === null) {
-    return {
-      workId: null,
-      pending: hubState === "checking" || (available && list.error === null),
-    };
-  }
-  return { workId: pickThreadWork(list.data.items, threadId)?.id ?? null, pending: false };
+  return resolveThreadWork(
+    hubState,
+    { items: list.data?.items ?? null, error: list.error },
+    threadId,
+  );
+}
+
+/** The session that links a work item to this conversation. */
+export function useThreadSession(threadRef: ScopedThreadRef): TrackerV2SessionRef {
+  const environment = useAtomValue(
+    serverEnvironment.configValueAtom(threadRef.environmentId),
+  )?.environment;
+  return {
+    surface: T3_SURFACE,
+    host: environment?.trackerHost ?? environment?.label ?? threadRef.environmentId,
+    id: threadRef.threadId,
+  };
 }
 
 const threadRefByIdAtom = Atom.family((threadId: string) =>

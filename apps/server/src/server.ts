@@ -113,6 +113,9 @@ import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerClientPairingHttp from "./peer/http.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PermissionRequests from "./tracker/PermissionRequests.ts";
+import * as TrackerAskWakes from "./tracker/TrackerAskWakes.ts";
+import * as TrackerV2Hub from "./tracker/TrackerV2Hub.ts";
+import * as TrackerWakeHttp from "./tracker/trackerWakeHttp.ts";
 import * as HandoffGit from "./peer/handoff/HandoffGit.ts";
 import * as HandoffImport from "./peer/handoff/HandoffImport.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
@@ -997,6 +1000,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,
     LinkThreadHttp.layer,
+    TrackerWakeHttp.layer,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
     PreviewTunnel.routeLayer,
@@ -1039,10 +1043,14 @@ const layerMakeRoutes = Layer.mergeAll(
   // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.
   Layer.provide(PeerLinkRequests.layer),
   // Scoped expiring permission grants: created in Tracker from /mcp, decided via Caddy Eric proxy.
+  // Merged with the wakes that carry an ask's answer to its thread: `.pipe` stops at 20 steps.
   Layer.provide(
-    PermissionRequests.layer.pipe(
-      Layer.provide(TrackerHub.layer),
-      Layer.provide(RuntimeLayer.layerProjectService),
+    Layer.merge(
+      PermissionRequests.layer.pipe(
+        Layer.provide(TrackerHub.layer),
+        Layer.provide(RuntimeLayer.layerProjectService),
+      ),
+      TrackerAskWakes.layer.pipe(Layer.provide(TrackerV2Hub.layer)),
     ),
   ),
   // Moving a thread to a linked environment, from Settings, menus and agents,

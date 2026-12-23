@@ -59,6 +59,11 @@ export function createTrackerV2EnvironmentAtoms<R, E>(
       tag: WS_METHODS.trackerV2UpdateDomain,
       ...refreshReads,
     }),
+    workCreate: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:tracker-v2:work-create",
+      tag: WS_METHODS.trackerV2WorkCreate,
+      ...refreshReads,
+    }),
     workUpdate: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:tracker-v2:work-update",
       tag: WS_METHODS.trackerV2WorkUpdate,

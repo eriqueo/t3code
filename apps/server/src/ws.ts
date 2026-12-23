@@ -317,6 +317,7 @@ import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReact
 import * as SourceControlDiscovery from "./sourceControl/SourceControlDiscovery.ts";
 import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
 import * as TrackerHub from "./tracker/TrackerHub.ts";
+import * as TrackerAskWakes from "./tracker/TrackerAskWakes.ts";
 import * as TrackerV2Hub from "./tracker/TrackerV2Hub.ts";
 import * as TrackerThreadTitles from "./tracker/TrackerThreadTitles.ts";
 import * as TextGenerators from "./textGeneration/TextGenerators.ts";
@@ -2187,6 +2188,7 @@ export const layerWsRpc = (
       const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
       const trackerHub = yield* TrackerHub.TrackerHub;
       const trackerV2 = yield* TrackerV2Hub.TrackerV2Hub;
+      const trackerAskWakes = yield* TrackerAskWakes.TrackerAskWakes;
       const trackerThreadTitles = yield* TrackerThreadTitles.TrackerThreadTitles;
       const textGenerators = yield* TextGenerators.TextGenerators;
       const sourceControlRepositories =
@@ -3778,7 +3780,7 @@ export const layerWsRpc = (
         [WS_METHODS.trackerV2WorkUpdate]: (input) => trackerV2.workUpdate(input),
         [WS_METHODS.trackerV2Inbox]: (input) => trackerV2.inbox(input),
         [WS_METHODS.trackerV2AskCreate]: (input) => trackerV2.askCreate(input),
-        [WS_METHODS.trackerV2AskAnswer]: (input) => trackerV2.askAnswer(input),
+        [WS_METHODS.trackerV2AskAnswer]: (input) => trackerAskWakes.answerAsk(input),
         [WS_METHODS.trackerV2AskDismiss]: (input) => trackerV2.askDismiss(input),
         [WS_METHODS.trackerV2EventAdd]: (input) => trackerV2.eventAdd(input),
         [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
@@ -4788,6 +4790,7 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const trackerAskWakes = yield* TrackerAskWakes.TrackerAskWakes;
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -4907,7 +4910,13 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests)),
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
-              Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
+              Layer.provide(
+                Layer.merge(
+                  Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff),
+                  // Outlives a client that disconnects right after answering.
+                  Layer.succeed(TrackerAskWakes.TrackerAskWakes, trackerAskWakes),
+                ),
+              ),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(

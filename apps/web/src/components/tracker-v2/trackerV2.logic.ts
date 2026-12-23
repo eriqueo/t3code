@@ -62,6 +62,30 @@ export function workSections(
     .filter((section) => section.items.length > 0);
 }
 
+/** A readable id for new work. `suffix` keeps two items with one title apart. */
+export function newWorkId(title: string, suffix: string): string {
+  const slug = title
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/\p{M}/gu, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .slice(0, 48)
+    .replace(/^-+|-+$/g, "");
+  return `${slug || "work"}-${suffix}`;
+}
+
+/** Work whose title, summary or id holds every word typed. */
+export function searchWork(
+  items: readonly TrackerV2WorkSummary[],
+  query: string,
+): readonly TrackerV2WorkSummary[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return items.filter((item) => {
+    const text = `${item.title} ${item.summary} ${item.id}`.toLowerCase();
+    return words.every((word) => text.includes(word));
+  });
+}
+
 /** A log reference as Markdown, so chat's renderer opens pull requests, files and threads in T3. */
 export function eventRefMarkdown(ref: TrackerV2EventRef): string {
   const label = ref.label.replace(/[\\[\]]/g, "\\$&");

@@ -231,6 +231,24 @@ export const TrackerV2AskAnswerInput = Schema.Struct({
 });
 export type TrackerV2AskAnswerInput = typeof TrackerV2AskAnswerInput.Type;
 
+/** What the hub posts to `/api/tracker/wake` once an ask is answered. `wakeId` is `ask:<askId>`. */
+export const TrackerAskAnsweredWake = Schema.Struct({
+  schemaVersion,
+  event: Schema.Literal("ask_answered"),
+  wakeId: TrimmedNonEmptyString,
+  workId: Schema.String,
+  domainId: Schema.String,
+  workTitle: Schema.String,
+  askId: Schema.String,
+  askTitle: Schema.String,
+  answerOptionId: Schema.NullOr(Schema.String),
+  answerLabel: Schema.NullOr(Schema.String),
+  answerNote: Schema.NullOr(Schema.String),
+  answeredBy: Schema.NullOr(Schema.String),
+  session: Schema.NullOr(TrackerV2SessionRef),
+});
+export type TrackerAskAnsweredWake = typeof TrackerAskAnsweredWake.Type;
+
 export const TrackerV2AskDismissInput = Schema.Struct({
   id: TrimmedNonEmptyString,
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),

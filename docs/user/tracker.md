@@ -21,6 +21,9 @@ Open **Tracker** from the sidebar footer or the command palette. Every domain ha
 work. Press a tag above the list to filter it, or the tag on a row to change it. Finished work
 stays hidden until you press **Show Done**.
 
+Press **New Work** to add an item. **Archive Work** marks one Done, and its status brings it back.
+Hide the domain list with the button above it when you want the room.
+
 **Inbox** gathers permission requests and open questions from every domain. The recommended choice
 is in bold italics. A note you type is sent with the choice you press. **Open Tracker Inbox** in
 the command palette goes straight there.
@@ -30,8 +33,17 @@ it, T3 Code asks before replacing that version.
 
 ## See a conversation's work
 
-When a work item names the conversation, the Tracker panel shows that item's questions, plan and
-activity. Every other conversation gets the panel described below.
+When a work item is linked to the conversation, the Tracker panel shows that item's questions, plan
+and activity. Otherwise, search there for work to link, or create some that starts out linked.
+**Unlink Conversation** undoes it.
+
+Your answer to a question goes to the linked conversation right away and starts its agent if it is
+idle. Archived conversations are not woken. A hub that takes answers elsewhere, such as from a phone,
+can pass them on by posting to `/api/tracker/wake` on the T3 Code server of the same machine.
+
+## While the hub is out of reach
+
+Conversations then get the older panel, described here.
 
 Open the project name above a linked chat to see the problem, expected outcome and current update.
 Use the tagline for the problem people experience and the goal for the result they should see.

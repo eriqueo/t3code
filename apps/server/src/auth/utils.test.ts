@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   deriveAuthClientMetadata,
   isDirectRouteRequest,
+  isLocalProcessRequest,
   isTailscalePeerRequest,
   resolveSessionCookieName,
 } from "./utils.ts";
@@ -34,7 +35,21 @@ describe("deriveAuthClientMetadata", () => {
 
 describe("isDirectRouteRequest", () => {
   it.each([
-    { route: "this machine", peer: "127.0.0.1", headers: {}, direct: true },
+    { route: "this machine", peer: "127.0.0.1", headers: {}, direct: true, local: true },
+    {
+      route: "this machine over mapped IPv4",
+      peer: "::ffff:127.0.0.1",
+      headers: {},
+      direct: true,
+      local: true,
+    },
+    { route: "this machine over IPv6", peer: "::1", headers: {}, direct: true, local: true },
+    {
+      route: "a page in a local browser",
+      peer: "127.0.0.1",
+      headers: { origin: "https://evil.example" },
+      direct: true,
+    },
     {
       route: "a tailnet peer",
       peer: "100.101.102.103",
@@ -83,12 +98,17 @@ describe("isDirectRouteRequest", () => {
     },
     { route: "a LAN peer", peer: "192.168.1.20", headers: {}, direct: false },
     { route: "a public peer", peer: "203.0.113.7", headers: {}, direct: false },
-  ])("$route is direct: $direct", ({ peer, headers, direct, tailscalePeer = false }) => {
-    const request = { headers, source: { remoteAddress: peer } } as never;
-    expect(isDirectRouteRequest(request)).toBe(direct);
-    // Only a peer the server sees on Tailscale itself vouches for a name the client dialed.
-    expect(isTailscalePeerRequest(request)).toBe(tailscalePeer);
-  });
+  ])(
+    "$route is direct: $direct",
+    ({ peer, headers, direct, tailscalePeer = false, local = false }) => {
+      const request = { headers, source: { remoteAddress: peer } } as never;
+      expect(isDirectRouteRequest(request)).toBe(direct);
+      // Only a peer the server sees on Tailscale itself vouches for a name the client dialed.
+      expect(isTailscalePeerRequest(request)).toBe(tailscalePeer);
+      // Routes without a login accept only this.
+      expect(isLocalProcessRequest(request)).toBe(local);
+    },
+  );
 });
 
 describe("session cookie isolation", () => {

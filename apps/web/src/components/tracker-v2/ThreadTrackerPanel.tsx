@@ -10,10 +10,12 @@ import { TrackerPanel } from "../tracker/TrackerPanel";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 import { TrackerV2Inspector } from "./TrackerV2Inspector";
+import { TrackerV2Notice } from "./TrackerV2Notice";
+import { UnlinkedThreadPanel } from "./UnlinkedThreadPanel";
 
 /**
- * A conversation's Tracker tab: its work item, or the older panel when no item names this
- * conversation or the hub is out.
+ * A conversation's Tracker tab: its work item, or a way to link one. The older panel shows only
+ * while the hub is out of reach.
  */
 export function ThreadTrackerPanel(props: {
   threadRef: ScopedThreadRef;
@@ -22,10 +24,19 @@ export function ThreadTrackerPanel(props: {
   const { threadRef } = props;
   const gt = useGT();
   const navigate = useNavigate();
-  const { workId, pending } = useThreadTrackerV2Work(threadRef);
+  const work = useThreadTrackerV2Work(threadRef);
 
-  if (pending) return <Skeleton className="m-4 h-64" />;
-  if (workId === null) return <TrackerPanel {...props} />;
+  if (work.status === "checking") return <Skeleton className="m-4 h-64" />;
+  if (work.status === "unavailable") return <TrackerPanel {...props} />;
+  if (work.status === "failed") {
+    return (
+      <div className="p-4">
+        <TrackerV2Notice error={work.error} stale={false} />
+      </div>
+    );
+  }
+  if (work.status === "unlinked") return <UnlinkedThreadPanel threadRef={threadRef} />;
+  const { workId } = work;
   return (
     <TrackerV2Inspector
       key={workId}

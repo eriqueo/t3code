@@ -1,9 +1,18 @@
 import type { EnvironmentId, TrackerV2Domain, TrackerV2WorkSummary } from "@t3tools/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { InboxIcon, PauseIcon, PlayIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import * as Schema from "effect/Schema";
+import {
+  InboxIcon,
+  PanelLeftCloseIcon,
+  PanelLeftOpenIcon,
+  PauseIcon,
+  PlayIcon,
+  PlusIcon,
+} from "lucide-react";
+import { type ReactNode, useState } from "react";
 
+import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { cn } from "~/lib/utils";
 import {
   trackerV2Environment,
@@ -13,13 +22,17 @@ import {
 } from "~/state/trackerV2";
 
 import { Button } from "../ui/button";
+import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { SidebarInset } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
+import { NewWorkForm } from "./NewWorkForm";
 import { TagEditor } from "./TagEditor";
 import { TrackerV2Inbox } from "./TrackerV2Inbox";
 import { TrackerV2Inspector } from "./TrackerV2Inspector";
 import { TrackerV2Notice } from "./TrackerV2Notice";
 import { domainTags, WORK_STATUS_LABEL, workSections } from "./trackerV2.logic";
+
+const DOMAINS_COLLAPSED_KEY = "t3code:tracker:domains-collapsed:v1";
 
 function NavRow(props: { selected: boolean; onSelect: () => void; children: ReactNode }) {
   return (
@@ -156,6 +169,7 @@ function DomainWork(props: {
   onGrouped: (grouped: boolean) => void;
   onShowDone: (showDone: boolean) => void;
   onOpenWork: (workId: string) => void;
+  onNewWork: () => void;
 }) {
   const { domain, tag, grouped, showDone } = props;
   const gt = useGT();
@@ -169,13 +183,19 @@ function DomainWork(props: {
   return (
     <div className="flex max-w-4xl flex-col gap-4">
       <header className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-baseline gap-x-3">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <h1 className="font-semibold text-xl">{domain.label}</h1>
           {domain.paused ? (
             <p className="text-muted-foreground text-sm">
               {domain.pauseReason ? gt`Paused: ${{ reason: domain.pauseReason }}` : gt`Paused`}
             </p>
           ) : null}
+          <div className="ml-auto">
+            <Button size="sm" variant="outline" onClick={props.onNewWork}>
+              <PlusIcon aria-hidden />
+              <T>New Work</T>
+            </Button>
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-1">
           <div
@@ -259,15 +279,31 @@ export function TrackerV2Workspace(props: { environmentId: EnvironmentId }) {
   const domain = showsInbox
     ? null
     : (list.find((entry) => entry.id === search.domain) ?? list[0] ?? null);
+  const [collapsed, setCollapsed] = useLocalStorage(DOMAINS_COLLAPSED_KEY, false, Schema.Boolean);
+  const [creating, setCreating] = useState(false);
   const openWork = (work: string) => void navigate({ search: (current) => ({ ...current, work }) });
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="flex h-full min-h-0 max-md:flex-col">
         <nav
           aria-label={gt`Work domains`}
-          className="shrink-0 border-border pt-12 max-md:overflow-x-auto max-md:border-b max-md:px-2 max-md:pb-2 md:w-56 md:overflow-y-auto md:border-r md:p-3 md:pt-12"
+          className={cn(
+            "flex shrink-0 gap-1 border-border pt-12 max-md:overflow-x-auto max-md:border-b max-md:px-2 max-md:pb-2 md:flex-col md:overflow-y-auto md:border-r md:p-3 md:pt-12",
+            !collapsed && "md:w-56",
+          )}
         >
-          <ul className="flex gap-0.5 md:flex-col">
+          <div className="shrink-0 max-md:self-center">
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-expanded={!collapsed}
+              aria-label={collapsed ? gt`Show Domains` : gt`Hide Domains`}
+              onClick={() => setCollapsed(!collapsed)}
+            >
+              {collapsed ? <PanelLeftOpenIcon aria-hidden /> : <PanelLeftCloseIcon aria-hidden />}
+            </Button>
+          </div>
+          <ul className={cn("flex gap-0.5 md:flex-col", collapsed && "hidden")}>
             <li className="flex shrink-0 md:pb-3">
               <NavRow
                 selected={showsInbox}
@@ -330,6 +366,7 @@ export function TrackerV2Workspace(props: { environmentId: EnvironmentId }) {
                 })
               }
               onOpenWork={openWork}
+              onNewWork={() => setCreating(true)}
             />
           ) : domains.data === null && !domains.error ? (
             <Skeleton className="h-64 w-full" />
@@ -349,6 +386,27 @@ export function TrackerV2Workspace(props: { environmentId: EnvironmentId }) {
           </aside>
         )}
       </div>
+      <Dialog open={creating} onOpenChange={setCreating}>
+        <DialogPopup>
+          <DialogHeader>
+            <DialogTitle>
+              <T>New Work</T>
+            </DialogTitle>
+          </DialogHeader>
+          <DialogPanel>
+            <NewWorkForm
+              environmentId={environmentId}
+              domains={list}
+              initialDomainId={domain?.id}
+              onCreated={(work) => {
+                setCreating(false);
+                void navigate({ search: { domain: work.domainId, work: work.id } });
+              }}
+              onCancel={() => setCreating(false)}
+            />
+          </DialogPanel>
+        </DialogPopup>
+      </Dialog>
     </SidebarInset>
   );
 }

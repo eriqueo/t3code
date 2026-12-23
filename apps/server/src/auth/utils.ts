@@ -230,3 +230,18 @@ export function deriveAuthClientMetadata(input: {
     ...(browser ? { browser } : {}),
   };
 }
+
+/**
+ * Whether a process on this machine sent the request itself. A tunnel or reverse proxy also
+ * connects from loopback, and so does a page open in a local browser; their headers show it.
+ */
+export function isLocalProcessRequest(request: HttpServerRequest.HttpServerRequest): boolean {
+  const peer = readRemoteAddressFromSource(request.source);
+  return (
+    peer !== undefined &&
+    isLoopbackIpAddress(peer) &&
+    ["cf-ray", "x-forwarded-for", "forwarded", "origin"].every(
+      (header) => request.headers[header] === undefined,
+    )
+  );
+}

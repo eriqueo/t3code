@@ -44,6 +44,9 @@ const accounts: ReadonlyMap<string, string> = new Map([
   ["antigravity_datax", "datax-antigravity"],
 ]);
 
+/** Leads the command and message ids of a wake that carries an answer to an agent's ask. */
+export const ASK_ANSWER_WAKE_PREFIX = "tracker-wake:";
+
 export const isAutomaticStart = (
   message: Pick<OrchestrationV2ConversationMessage, "id" | "systemWake" | "scheduledTaskId">,
 ): boolean => {
@@ -55,16 +58,17 @@ export const isAutomaticStart = (
   return !(message.id.startsWith(prefix) && /^\d+:manual$/.test(message.id.slice(prefix.length)));
 };
 
-// Only external unattended triggers (Tracker relay wakes and automatic
-// scheduled tasks) require automatic-start admission. Interactive user turns,
-// their delegated subagents, background-activity continuations, and server
-// restart continuations run under the active turn that spawned them.
+// Only unattended triggers (Tracker relay wakes, automatic scheduled tasks) need admission. Turns
+// that continue a person's turn run under it, and an answered ask is a person's reply: admission
+// would drop it, since that hub refuses every thread it does not own.
 export const requiresStartAdmission = (
   message: Pick<
     OrchestrationV2ConversationMessage,
     "id" | "systemWake" | "scheduledTaskId" | "createdBy"
   >,
-): boolean => isAutomaticStart(message);
+): boolean =>
+  isAutomaticStart(message) &&
+  !(message.createdBy === "user" && message.id.startsWith(ASK_ANSWER_WAKE_PREFIX));
 
 const replySchema = Schema.Union([
   Schema.Struct({

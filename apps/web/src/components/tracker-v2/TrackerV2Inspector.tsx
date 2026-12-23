@@ -1,10 +1,11 @@
 import type { EnvironmentId, ScopedThreadRef, TrackerV2Event } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { MessageSquareIcon, XIcon } from "lucide-react";
+import { ArchiveIcon, MessageSquareIcon, UnlinkIcon, XIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import ChatMarkdown from "~/components/ChatMarkdown";
+import { requestConfirmDialog } from "~/confirmDialog";
 import {
   trackerV2Environment,
   useSessionThreadRef,
@@ -18,6 +19,7 @@ import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Skeleton } from "../ui/skeleton";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { AskCard } from "./AskCard";
 import { TagEditor } from "./TagEditor";
 import { TrackerV2Notice } from "./TrackerV2Notice";
@@ -74,6 +76,32 @@ function ActivityLog(props: {
   );
 }
 
+function HeaderAction(props: {
+  label: string;
+  disabled: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-label={props.label}
+            disabled={props.disabled}
+            onClick={props.onClick}
+          />
+        }
+      >
+        {props.children}
+      </TooltipTrigger>
+      <TooltipPopup>{props.label}</TooltipPopup>
+    </Tooltip>
+  );
+}
+
 /** One work item: its open questions, the shared plan and its log, all editable in place. */
 export function TrackerV2Inspector(props: {
   environmentId: EnvironmentId;
@@ -94,10 +122,26 @@ export function TrackerV2Inspector(props: {
     trackerV2Environment.workUpdate,
     gt`Could not change the status`,
   );
+  const unlink = useTrackerV2Write(
+    environmentId,
+    trackerV2Environment.workUpdate,
+    gt`Could not unlink the conversation`,
+  );
+  const archive = useTrackerV2Write(
+    environmentId,
+    trackerV2Environment.workUpdate,
+    gt`Could not archive the work`,
+  );
   const work = detail.data?.work ?? null;
   const sessionThread = useSessionThreadRef(work?.session ?? null);
   const domain = domains.data?.domains.find((entry) => entry.id === work?.domainId);
   const openAsks = detail.data?.asks.filter((ask) => ask.state === "open") ?? [];
+  const confirmArchive = async (title: string) => {
+    const approved = await requestConfirmDialog(
+      gt`Archive “${{ title }}”? It leaves the work list and becomes Done. Show Done lists it again.`,
+    );
+    if (approved === true) await archive.run({ id: workId, status: "done", actor: "eric" });
+  };
   const isBesideItsThread =
     props.besideThread !== undefined && props.besideThread.threadId === work?.session?.id;
 
@@ -117,6 +161,24 @@ export function TrackerV2Inspector(props: {
                   {work.title}
                 </h2>
                 {props.actions}
+                {work.session === null ? null : (
+                  <HeaderAction
+                    label={gt`Unlink Conversation`}
+                    disabled={unlink.disabled}
+                    onClick={() => void unlink.run({ id: work.id, session: null, actor: "eric" })}
+                  >
+                    <UnlinkIcon aria-hidden />
+                  </HeaderAction>
+                )}
+                {work.status === "done" ? null : (
+                  <HeaderAction
+                    label={gt`Archive Work`}
+                    disabled={archive.disabled}
+                    onClick={() => void confirmArchive(work.title)}
+                  >
+                    <ArchiveIcon aria-hidden />
+                  </HeaderAction>
+                )}
                 {props.onClose ? (
                   <Button
                     size="icon-xs"
