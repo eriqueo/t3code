@@ -20,7 +20,6 @@ import { Route as ChatIndexRouteImport } from './routes/_chat.index'
 import { Route as ProjectsProjectKeyRouteImport } from './routes/projects.$projectKey'
 import { Route as ChatWorkflowsRouteImport } from './routes/_chat.workflows'
 import { Route as ChatUsageRouteImport } from './routes/_chat.usage'
-import { Route as ChatTrackerV2RouteImport } from './routes/_chat.tracker-v2'
 import { Route as ChatTrackerRouteImport } from './routes/_chat.tracker'
 import { Route as ChatSettingsRouteImport } from './routes/_chat.settings'
 import { Route as ChatPullRequestsRouteImport } from './routes/_chat.pull-requests'
@@ -111,11 +110,6 @@ const ChatWorkflowsRoute = ChatWorkflowsRouteImport.update({
 const ChatUsageRoute = ChatUsageRouteImport.update({
   id: '/usage',
   path: '/usage',
-  getParentRoute: () => ChatRoute,
-} as any)
-const ChatTrackerV2Route = ChatTrackerV2RouteImport.update({
-  id: '/tracker-v2',
-  path: '/tracker-v2',
   getParentRoute: () => ChatRoute,
 } as any)
 const ChatTrackerRoute = ChatTrackerRouteImport.update({
@@ -326,7 +320,6 @@ export interface FileRoutesByFullPath {
   '/pull-requests': typeof ChatPullRequestsRoute
   '/settings': typeof ChatSettingsRouteWithChildren
   '/tracker': typeof ChatTrackerRoute
-  '/tracker-v2': typeof ChatTrackerV2Route
   '/usage': typeof ChatUsageRoute
   '/workflows': typeof ChatWorkflowsRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
@@ -375,7 +368,6 @@ export interface FileRoutesByTo {
   '/pull-requests': typeof ChatPullRequestsRoute
   '/settings': typeof ChatSettingsRouteWithChildren
   '/tracker': typeof ChatTrackerRoute
-  '/tracker-v2': typeof ChatTrackerV2Route
   '/usage': typeof ChatUsageRoute
   '/workflows': typeof ChatWorkflowsRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
@@ -427,7 +419,6 @@ export interface FileRoutesById {
   '/_chat/pull-requests': typeof ChatPullRequestsRoute
   '/_chat/settings': typeof ChatSettingsRouteWithChildren
   '/_chat/tracker': typeof ChatTrackerRoute
-  '/_chat/tracker-v2': typeof ChatTrackerV2Route
   '/_chat/usage': typeof ChatUsageRoute
   '/_chat/workflows': typeof ChatWorkflowsRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
@@ -480,7 +471,6 @@ export interface FileRouteTypes {
     | '/pull-requests'
     | '/settings'
     | '/tracker'
-    | '/tracker-v2'
     | '/usage'
     | '/workflows'
     | '/projects/$projectKey'
@@ -529,7 +519,6 @@ export interface FileRouteTypes {
     | '/pull-requests'
     | '/settings'
     | '/tracker'
-    | '/tracker-v2'
     | '/usage'
     | '/workflows'
     | '/projects/$projectKey'
@@ -580,7 +569,6 @@ export interface FileRouteTypes {
     | '/_chat/pull-requests'
     | '/_chat/settings'
     | '/_chat/tracker'
-    | '/_chat/tracker-v2'
     | '/_chat/usage'
     | '/_chat/workflows'
     | '/projects/$projectKey'
@@ -708,13 +696,6 @@ declare module '@tanstack/react-router' {
       path: '/usage'
       fullPath: '/usage'
       preLoaderRoute: typeof ChatUsageRouteImport
-      parentRoute: typeof ChatRoute
-    }
-    '/_chat/tracker-v2': {
-      id: '/_chat/tracker-v2'
-      path: '/tracker-v2'
-      fullPath: '/tracker-v2'
-      preLoaderRoute: typeof ChatTrackerV2RouteImport
       parentRoute: typeof ChatRoute
     }
     '/_chat/tracker': {
@@ -1051,7 +1032,6 @@ interface ChatRouteChildren {
   ChatPullRequestsRoute: typeof ChatPullRequestsRoute
   ChatSettingsRoute: typeof ChatSettingsRouteWithChildren
   ChatTrackerRoute: typeof ChatTrackerRoute
-  ChatTrackerV2Route: typeof ChatTrackerV2Route
   ChatUsageRoute: typeof ChatUsageRoute
   ChatWorkflowsRoute: typeof ChatWorkflowsRoute
   ChatIndexRoute: typeof ChatIndexRoute
@@ -1066,7 +1046,6 @@ const ChatRouteChildren: ChatRouteChildren = {
   ChatPullRequestsRoute: ChatPullRequestsRoute,
   ChatSettingsRoute: ChatSettingsRouteWithChildren,
   ChatTrackerRoute: ChatTrackerRoute,
-  ChatTrackerV2Route: ChatTrackerV2Route,
   ChatUsageRoute: ChatUsageRoute,
   ChatWorkflowsRoute: ChatWorkflowsRoute,
   ChatIndexRoute: ChatIndexRoute,

@@ -3,7 +3,6 @@ import {
   ArrowRightIcon,
   ChartNoAxesColumnIcon,
   KanbanSquareIcon,
-  ListTodoIcon,
   SettingsIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -268,10 +267,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     closeMobileSidebar();
     void navigate({ to: "/tracker" });
   };
-  const handleWorkClick = () => {
-    closeMobileSidebar();
-    void navigate({ to: "/tracker-v2" });
-  };
   const handleSettingsClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/settings" });
@@ -321,14 +316,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleIssuesClick}
             />
           ) : null}
-          {trackerV2EnvironmentId !== null ? (
-            <SidebarUtilityItem
-              icon={<ListTodoIcon />}
-              label={gt({ context: "sidebar link to the list of work items" })`Work`}
-              onClick={handleWorkClick}
-            />
-          ) : null}
-          {trackerEnvironmentId !== null ? (
+          {trackerEnvironmentId !== null || trackerV2EnvironmentId !== null ? (
             <SidebarUtilityItem
               icon={<KanbanSquareIcon />}
               label={gt({ context: "sidebar link to the project tracker" })`Tracker`}

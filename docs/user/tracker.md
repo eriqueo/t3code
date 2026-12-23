@@ -5,17 +5,33 @@ records; T3 Code reads them through its own server and stores no copy.
 
 ## Set the hub
 
-The server reads the hub address from `T3CODE_TRACKER_HUB_URL`, then `TRACKER_URL`, and
-otherwise uses `http://hwc-work:8765`. Each environment's server calls the hub itself, so a
-remote browser needs no route to it.
+Work, plans and questions come from the hub at `TRACKER_V2_URL`, which defaults to
+`http://127.0.0.1:8766`, so a machine without its own hub needs the address set. If the hub asks
+for a caller key, set `TRACKER_V2_CALLER_KEY` or `TRACKER_V2_CALLER_KEY_FILE`.
+
+Permission requests, conversation links and agent launches come from the hub at
+`T3CODE_TRACKER_HUB_URL`, then `TRACKER_URL`, and otherwise `http://hwc-work:8765`. While the
+first hub is out of reach, Tracker shows this hub's work in a simpler page.
+
+Each environment's server calls the hubs itself, so a remote browser needs no route to them.
 
 ## Browse work
 
-Open **Tracker** from the sidebar footer or the command palette. Decisions that wait on you
-come first, then live work by domain. Open a work item for its progress, roadmap and runs.
-Decisions are answered on the hub; the links there open it.
+Open **Tracker** from the sidebar footer or the command palette. Every domain has one list of
+work. Press a tag above the list to filter it, or the tag on a row to change it. Finished work
+stays hidden until you press **Show Done**.
+
+**Inbox** gathers permission requests and open questions from every domain. The recommended choice
+is in bold italics. A note you type is sent with the choice you press. **Open Tracker Inbox** in
+the command palette goes straight there.
+
+A work item has one plan, shared with your agents. If an agent saves the plan while you are editing
+it, T3 Code asks before replacing that version.
 
 ## See a conversation's work
+
+When a work item names the conversation, the Tracker panel shows that item's questions, plan and
+activity. Every other conversation gets the panel described below.
 
 Open the project name above a linked chat to see the problem, expected outcome and current update.
 Use the tagline for the problem people experience and the goal for the result they should see.
@@ -49,22 +65,3 @@ issue in the conversation name.
 **Launch Agent** on a work item takes an optional note and a model (your most recent composer
 pick by default), then asks the hub to start the agent in the work's own workspace. The new
 conversation becomes the one that receives your decisions, and opens once it exists.
-
-## Work in Tracker v2
-
-When the server can reach a Tracker v2 hub, **Work** appears in the sidebar footer and the command
-palette. Each server reads the hub address from `TRACKER_V2_URL` and otherwise uses
-`http://127.0.0.1:8766`, so a machine without its own hub needs the address set. If the hub asks
-for a caller key, set `TRACKER_V2_CALLER_KEY` or `TRACKER_V2_CALLER_KEY_FILE`.
-
-Every domain has one list of work. Press a tag above the list to filter it, or the tag on a row to
-change it. Finished work stays hidden until you press **Show Done**.
-
-**Inbox** gathers permission requests and open questions from every domain. The recommended choice
-is in bold italics. A note you type is sent with the choice you press.
-
-A work item has one plan, shared with your agents. If an agent saves the plan while you are editing
-it, T3 Code asks before replacing that version.
-
-A conversation linked to a v2 work item shows that item in its Tracker panel. Any other
-conversation keeps the panel described above.

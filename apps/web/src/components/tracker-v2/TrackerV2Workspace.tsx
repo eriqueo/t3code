@@ -8,13 +8,11 @@ import { cn } from "~/lib/utils";
 import {
   trackerV2Environment,
   useTrackerV2Domains,
-  useTrackerV2EnvironmentId,
   useTrackerV2WorkList,
   useTrackerV2Write,
 } from "~/state/trackerV2";
 
 import { Button } from "../ui/button";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { SidebarInset } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
 import { TagEditor } from "./TagEditor";
@@ -249,131 +247,108 @@ function DomainWork(props: {
   );
 }
 
-function Workspace(props: { environmentId: EnvironmentId }) {
+/** `/tracker`: domains on the left, one work list, and the open item beside it. */
+export function TrackerV2Workspace(props: { environmentId: EnvironmentId }) {
   const { environmentId } = props;
   const gt = useGT();
-  const navigate = useNavigate({ from: "/tracker-v2" });
-  const search = useSearch({ from: "/_chat/tracker-v2" });
+  const navigate = useNavigate({ from: "/tracker" });
+  const search = useSearch({ from: "/_chat/tracker" });
   const domains = useTrackerV2Domains(environmentId);
   const list = domains.data?.domains ?? [];
-  const showsInbox = search.view === "inbox";
+  const showsInbox = search.tab === "inbox";
   const domain = showsInbox
     ? null
     : (list.find((entry) => entry.id === search.domain) ?? list[0] ?? null);
   const openWork = (work: string) => void navigate({ search: (current) => ({ ...current, work }) });
   return (
-    <div className="flex h-full min-h-0 max-md:flex-col">
-      <nav
-        aria-label={gt`Work domains`}
-        className="shrink-0 border-border pt-12 max-md:overflow-x-auto max-md:border-b max-md:px-2 max-md:pb-2 md:w-56 md:overflow-y-auto md:border-r md:p-3 md:pt-12"
-      >
-        <ul className="flex gap-0.5 md:flex-col">
-          <li className="flex shrink-0 md:pb-3">
-            <NavRow
-              selected={showsInbox}
-              onSelect={() => void navigate({ search: { view: "inbox" } })}
-            >
-              <InboxIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-              <span>
-                <T context="page title: questions waiting on the user">Inbox</T>
-              </span>
-              <OpenAskCount count={list.reduce((sum, entry) => sum + entry.openAskCount, 0)} />
-            </NavRow>
-          </li>
-          {list.map((entry) => (
-            <DomainRow
-              key={entry.id}
-              environmentId={environmentId}
-              domain={entry}
-              selected={entry.id === domain?.id}
-              onSelect={() => void navigate({ search: { domain: entry.id } })}
-            />
-          ))}
-        </ul>
-      </nav>
-      <main
-        className={cn(
-          "scrollbar-gutter-both min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 md:pt-12",
-          search.work !== undefined && "max-lg:hidden",
-        )}
-      >
-        {domains.error ? (
-          <div className="pb-4">
-            <TrackerV2Notice error={domains.error} stale={domains.data !== null} />
-          </div>
-        ) : null}
-        {showsInbox ? (
-          <TrackerV2Inbox environmentId={environmentId} onOpenWork={openWork} />
-        ) : domain !== null ? (
-          <DomainWork
-            key={domain.id}
-            environmentId={environmentId}
-            domain={domain}
-            tag={search.tag ?? null}
-            grouped={search.grouped === true}
-            showDone={search.done === true}
-            openWorkId={search.work ?? null}
-            onTag={(tag) =>
-              void navigate({
-                search: ({ tag: _tag, ...rest }) => (tag === null ? rest : { ...rest, tag }),
-              })
-            }
-            onGrouped={(on) =>
-              void navigate({
-                search: ({ grouped: _grouped, ...rest }) =>
-                  on ? { ...rest, grouped: true } : rest,
-              })
-            }
-            onShowDone={(on) =>
-              void navigate({
-                search: ({ done: _done, ...rest }) => (on ? { ...rest, done: true } : rest),
-              })
-            }
-            onOpenWork={openWork}
-          />
-        ) : domains.data === null && !domains.error ? (
-          <Skeleton className="h-64 w-full" />
-        ) : null}
-      </main>
-      {search.work === undefined ? null : (
-        <aside
-          aria-label={gt`Work item`}
-          className="min-h-0 min-w-0 border-border max-lg:flex-1 md:pt-9 lg:w-[28rem] lg:shrink-0 lg:border-l"
-        >
-          <TrackerV2Inspector
-            key={search.work}
-            environmentId={environmentId}
-            workId={search.work}
-            onClose={() => void navigate({ search: ({ work: _work, ...rest }) => rest })}
-          />
-        </aside>
-      )}
-    </div>
-  );
-}
-
-/** `/tracker-v2`: domains on the left, one work list, and the open item beside it. */
-export function TrackerV2Workspace() {
-  const environmentId = useTrackerV2EnvironmentId();
-  return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-      {environmentId === null ? (
-        <Empty className="flex-1">
-          <EmptyHeader className="max-w-md">
-            <EmptyTitle>
-              <T>Work is not available</T>
-            </EmptyTitle>
-            <EmptyDescription>
-              <T>
-                This environment's server cannot reach Tracker v2. This page opens by itself once it
-                can.
-              </T>
-            </EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      ) : (
-        <Workspace key={environmentId} environmentId={environmentId} />
-      )}
+      <div className="flex h-full min-h-0 max-md:flex-col">
+        <nav
+          aria-label={gt`Work domains`}
+          className="shrink-0 border-border pt-12 max-md:overflow-x-auto max-md:border-b max-md:px-2 max-md:pb-2 md:w-56 md:overflow-y-auto md:border-r md:p-3 md:pt-12"
+        >
+          <ul className="flex gap-0.5 md:flex-col">
+            <li className="flex shrink-0 md:pb-3">
+              <NavRow
+                selected={showsInbox}
+                onSelect={() => void navigate({ search: { tab: "inbox" } })}
+              >
+                <InboxIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                <span>
+                  <T context="page title: questions waiting on the user">Inbox</T>
+                </span>
+                <OpenAskCount count={list.reduce((sum, entry) => sum + entry.openAskCount, 0)} />
+              </NavRow>
+            </li>
+            {list.map((entry) => (
+              <DomainRow
+                key={entry.id}
+                environmentId={environmentId}
+                domain={entry}
+                selected={entry.id === domain?.id}
+                onSelect={() => void navigate({ search: { domain: entry.id } })}
+              />
+            ))}
+          </ul>
+        </nav>
+        <main
+          className={cn(
+            "scrollbar-gutter-both min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 md:pt-12",
+            search.work !== undefined && "max-lg:hidden",
+          )}
+        >
+          {domains.error ? (
+            <div className="pb-4">
+              <TrackerV2Notice error={domains.error} stale={domains.data !== null} />
+            </div>
+          ) : null}
+          {showsInbox ? (
+            <TrackerV2Inbox environmentId={environmentId} onOpenWork={openWork} />
+          ) : domain !== null ? (
+            <DomainWork
+              key={domain.id}
+              environmentId={environmentId}
+              domain={domain}
+              tag={search.tag ?? null}
+              grouped={search.grouped === true}
+              showDone={search.done === true}
+              openWorkId={search.work ?? null}
+              onTag={(tag) =>
+                void navigate({
+                  search: ({ tag: _tag, ...rest }) => (tag === null ? rest : { ...rest, tag }),
+                })
+              }
+              onGrouped={(on) =>
+                void navigate({
+                  search: ({ grouped: _grouped, ...rest }) =>
+                    on ? { ...rest, grouped: true } : rest,
+                })
+              }
+              onShowDone={(on) =>
+                void navigate({
+                  search: ({ done: _done, ...rest }) => (on ? { ...rest, done: true } : rest),
+                })
+              }
+              onOpenWork={openWork}
+            />
+          ) : domains.data === null && !domains.error ? (
+            <Skeleton className="h-64 w-full" />
+          ) : null}
+        </main>
+        {search.work === undefined ? null : (
+          <aside
+            aria-label={gt`Work item`}
+            className="min-h-0 min-w-0 border-border max-lg:flex-1 md:pt-9 lg:w-[28rem] lg:shrink-0 lg:border-l"
+          >
+            <TrackerV2Inspector
+              key={search.work}
+              environmentId={environmentId}
+              workId={search.work}
+              onClose={() => void navigate({ search: ({ work: _work, ...rest }) => rest })}
+            />
+          </aside>
+        )}
+      </div>
     </SidebarInset>
   );
 }

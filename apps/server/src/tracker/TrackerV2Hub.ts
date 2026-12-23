@@ -73,7 +73,7 @@ const refusalText = (body: unknown, status: number): string => {
   const text = [fields.error, fields.message, nested.message, nested.detail]
     .find((value): value is string => typeof value === "string" && value.trim().length > 0)
     ?.trim();
-  return text?.slice(0, MAX_DETAIL) ?? `Tracker v2 refused the request (HTTP ${status}).`;
+  return text?.slice(0, MAX_DETAIL) ?? `Tracker refused the request (HTTP ${status}).`;
 };
 
 const refusalReason = (status: number): TrackerV2Error["reason"] =>
@@ -99,7 +99,7 @@ const make = Effect.fn("TrackerV2Hub.make")(function* (options: {
           new TrackerV2Error({
             reason: "unreachable",
             status: null,
-            detail: "Could not reach Tracker v2.",
+            detail: "Could not reach Tracker.",
           }),
       ),
       Effect.flatMap((response) =>
@@ -113,7 +113,7 @@ const make = Effect.fn("TrackerV2Hub.make")(function* (options: {
                   new TrackerV2Error({
                     reason: "invalidResponse",
                     status: response.status,
-                    detail: "Tracker v2 sent an answer this server does not understand.",
+                    detail: "Tracker sent an answer this server does not understand.",
                   }),
               ),
             )
@@ -138,7 +138,7 @@ const make = Effect.fn("TrackerV2Hub.make")(function* (options: {
             new TrackerV2Error({
               reason: "unreachable",
               status: null,
-              detail: "Tracker v2 took too long to answer.",
+              detail: "Tracker took too long to answer.",
             }),
           ),
       }),

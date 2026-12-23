@@ -221,7 +221,7 @@ describe("TrackerV2Hub", () => {
   it.effect.each([
     [404, { error: "work x not found" }, "notFound", "work x not found"],
     [409, { error: { message: "already answered" } }, "conflict", "already answered"],
-    [500, null, "refused", "Tracker v2 refused the request (HTTP 500)."],
+    [500, null, "refused", "Tracker refused the request (HTTP 500)."],
     [200, { schemaVersion: 1, ask }, "invalidResponse", null],
   ] as const)("maps HTTP %s to a typed error", ([status, body, reason, detail]) =>
     Effect.gen(function* () {

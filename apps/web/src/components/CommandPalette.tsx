@@ -78,7 +78,6 @@ import {
   MessageSquareDashedIcon,
   InboxIcon,
   LinkIcon,
-  ListTodoIcon,
   MessageSquareIcon,
   PaletteIcon,
   PanelRightIcon,
@@ -2079,40 +2078,28 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
-  if (trackerV2EnvironmentId !== null) {
-    actionItems.push(
-      {
-        kind: "action",
-        value: "action:tracker-v2",
-        searchTerms: ["work", "tracker", "projects", "tickets", "plan", "domains"],
-        title: gt`Open work`,
-        icon: <ListTodoIcon className={ITEM_ICON_CLASS} />,
-        run: async () => {
-          await navigate({ to: "/tracker-v2" });
-        },
-      },
-      {
-        kind: "action",
-        value: "action:tracker-v2-inbox",
-        searchTerms: ["inbox", "questions", "asks", "decisions", "permissions", "tracker"],
-        title: gt`Open work inbox`,
-        icon: <InboxIcon className={ITEM_ICON_CLASS} />,
-        run: async () => {
-          await navigate({ to: "/tracker-v2", search: { view: "inbox" } });
-        },
-      },
-    );
-  }
-
-  if (trackerEnvironmentId !== null) {
+  if (trackerEnvironmentId !== null || trackerV2EnvironmentId !== null) {
     actionItems.push({
       kind: "action",
       value: "action:tracker",
       searchTerms: ["tracker", "projects", "tasks", "work", "roadmap", "decisions", "hub"],
-      title: gt`Open tracker`,
+      title: gt`Open Tracker`,
       icon: <KanbanSquareIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({ to: "/tracker" });
+      },
+    });
+  }
+
+  if (trackerV2EnvironmentId !== null) {
+    actionItems.push({
+      kind: "action",
+      value: "action:tracker-inbox",
+      searchTerms: ["inbox", "questions", "asks", "decisions", "permissions", "tracker"],
+      title: gt`Open Tracker Inbox`,
+      icon: <InboxIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/tracker", search: { tab: "inbox" } });
       },
     });
   }

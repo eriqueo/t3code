@@ -31,22 +31,37 @@ export const trackerV2Environment = createTrackerV2EnvironmentAtoms(connectionAt
 /** The surface name T3 writes in a work item's `session`. */
 const T3_SURFACE = "t3";
 
-/** True once this environment's server has reached a Tracker v2 hub, and false when it is out. */
-const availableAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make(
-    (get): boolean =>
-      get(serverEnvironment.configValueAtom(environmentId))?.environment.capabilities.trackerV2 ===
-        true &&
-      AsyncResult.isSuccess(get(trackerV2Environment.health({ environmentId, input: {} }))),
-  ),
+type HubState = "checking" | "available" | "unavailable";
+
+/** `checking` only until this environment's server first answers whether it reaches the hub. */
+const hubStateAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): HubState => {
+    const capabilities = get(serverEnvironment.configValueAtom(environmentId))?.environment
+      .capabilities;
+    if (capabilities?.trackerV2 !== true) return "unavailable";
+    const health = get(trackerV2Environment.health({ environmentId, input: {} }));
+    if (AsyncResult.isInitial(health)) return "checking";
+    return AsyncResult.isSuccess(health) ? "available" : "unavailable";
+  }),
 );
 
-const primaryAvailableAtom = Atom.make((get): EnvironmentId | null => {
+const primaryHubStateAtom = Atom.make((get): HubState => {
   const id = get(primaryServerConfigAtom)?.environment.environmentId;
-  return id !== undefined && get(availableAtom(id)) ? id : null;
+  return id === undefined ? "unavailable" : get(hubStateAtom(id));
 });
 
-/** The primary environment, while its server can reach a Tracker v2 hub. */
+const primaryAvailableAtom = Atom.make((get): EnvironmentId | null =>
+  get(primaryHubStateAtom) === "available"
+    ? (get(primaryServerConfigAtom)?.environment.environmentId ?? null)
+    : null,
+);
+
+/** True while it is not yet known which Tracker the primary environment should show. */
+export function useTrackerV2Checking(): boolean {
+  return useAtomValue(primaryHubStateAtom) === "checking";
+}
+
+/** The primary environment, while its server can reach the hub behind the workspace. */
 export function useTrackerV2EnvironmentId(): EnvironmentId | null {
   return useAtomValue(primaryAvailableAtom);
 }
@@ -97,19 +112,23 @@ export function pickThreadWork(
   return linked[0] ?? null;
 }
 
-/** `pending` only while a reachable hub has yet to answer; a hub that is out reads as unlinked. */
+/** `pending` only while the hub's first answers are out; a hub that is out reads as unlinked. */
 export function useThreadTrackerV2Work(threadRef: ScopedThreadRef): {
   readonly workId: string | null;
   readonly pending: boolean;
 } {
   const { environmentId, threadId } = threadRef;
-  const available = useAtomValue(availableAtom(environmentId));
+  const hubState = useAtomValue(hubStateAtom(environmentId));
+  const available = hubState === "available";
   const list = useTrackerV2WorkList(
     environmentId,
     available ? { sessionId: threadId, status: "all" } : null,
   );
   if (!available || list.data === null) {
-    return { workId: null, pending: available && list.error === null };
+    return {
+      workId: null,
+      pending: hubState === "checking" || (available && list.error === null),
+    };
   }
   return { workId: pickThreadWork(list.data.items, threadId)?.id ?? null, pending: false };
 }
@@ -162,7 +181,7 @@ export const trackerV2PlanDraftAtom = Atom.family((_key: string) =>
   Atom.make<PlanDraft | null>(null).pipe(Atom.keepAlive),
 );
 
-/** One Tracker v2 write: whether it may run, whether it is running, and a toast when it fails. */
+/** One Tracker write: whether it may run, whether it is running, and a toast when it fails. */
 export function useTrackerV2Write<Input, A, E>(
   environmentId: EnvironmentId,
   command: AtomCommand<{ readonly environmentId: EnvironmentId; readonly input: Input }, A, E> & {
