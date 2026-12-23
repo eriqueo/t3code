@@ -56,7 +56,7 @@ import {
   AutomaticStartAdmission,
   requiresStartAdmission,
 } from "../tracker/AutomaticStartAdmission.ts";
-import { judgeAutomaticStart } from "../tracker/automaticStartGate.ts";
+import { makeAutomaticStartGate } from "../tracker/automaticStartGate.ts";
 import {
   makeRestoreMissingWorktree,
   ThreadWorktreeRestore,
@@ -469,6 +469,7 @@ export const layer: Layer.Layer<
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
     const reserveAutomaticStart = yield* AutomaticStartAdmission;
+    const judgeAutomaticStart = makeAutomaticStartGate();
     const turnAnalytics = yield* ProviderUsageAnalytics.ProviderTurnAnalytics;
     const contextHandoffService = yield* ContextHandoffService.ContextHandoffServiceV2;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -1115,15 +1116,18 @@ export const layer: Layer.Layer<
       const automatic = requiresStartAdmission(message);
       const checkAutomaticStart = Effect.fn("ProviderTurnStartService.checkAutomaticStart")(
         function* (checkOnly: boolean) {
+          const attemptId = `${run.id}:${attempt.id}`;
           const admission = yield* reserveAutomaticStart({
-            attemptId: `${run.id}:${attempt.id}`,
+            attemptId,
             threadId,
             executionId: run.id,
             checkOnly,
             selection: run.modelSelection,
           });
           const now = yield* DateTime.now;
-          const verdict = judgeAutomaticStart(admission, run.requestedAt, now);
+          // Worktree setup can run between the check and the reservation, so each has its own window.
+          const phase = checkOnly ? "check" : "reserve";
+          const verdict = judgeAutomaticStart(`${attemptId}:${phase}`, admission, now);
           if (verdict.kind === "allow") return true;
           if (verdict.kind === "hold") {
             return yield* new ProviderTurnStartError({

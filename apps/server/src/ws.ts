@@ -317,6 +317,7 @@ import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReact
 import * as SourceControlDiscovery from "./sourceControl/SourceControlDiscovery.ts";
 import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
 import * as TrackerHub from "./tracker/TrackerHub.ts";
+import * as TrackerV2Hub from "./tracker/TrackerV2Hub.ts";
 import * as TrackerThreadTitles from "./tracker/TrackerThreadTitles.ts";
 import * as TextGenerators from "./textGeneration/TextGenerators.ts";
 import * as SourceControlRepositoryService from "./sourceControl/SourceControlRepositoryService.ts";
@@ -2185,6 +2186,7 @@ export const layerWsRpc = (
       const secretCheck = yield* SecretCheck.SecretCheck;
       const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
       const trackerHub = yield* TrackerHub.TrackerHub;
+      const trackerV2 = yield* TrackerV2Hub.TrackerV2Hub;
       const trackerThreadTitles = yield* TrackerThreadTitles.TrackerThreadTitles;
       const textGenerators = yield* TextGenerators.TextGenerators;
       const sourceControlRepositories =
@@ -3767,6 +3769,18 @@ export const layerWsRpc = (
         [WS_METHODS.trackerAckDomainWait]: (input) => trackerHub.ackDomainWait(input),
         [WS_METHODS.trackerDoneDeciding]: (input) => trackerHub.doneDeciding(input),
         [WS_METHODS.trackerUpdateWatch]: (input) => trackerHub.updateWatch(input),
+        [WS_METHODS.trackerV2Health]: () => trackerV2.health,
+        [WS_METHODS.trackerV2Domains]: () => trackerV2.domains,
+        [WS_METHODS.trackerV2UpdateDomain]: (input) => trackerV2.updateDomain(input),
+        [WS_METHODS.trackerV2WorkList]: (input) => trackerV2.workList(input),
+        [WS_METHODS.trackerV2WorkDetail]: (input) => trackerV2.workDetail(input),
+        [WS_METHODS.trackerV2WorkCreate]: (input) => trackerV2.workCreate(input),
+        [WS_METHODS.trackerV2WorkUpdate]: (input) => trackerV2.workUpdate(input),
+        [WS_METHODS.trackerV2Inbox]: (input) => trackerV2.inbox(input),
+        [WS_METHODS.trackerV2AskCreate]: (input) => trackerV2.askCreate(input),
+        [WS_METHODS.trackerV2AskAnswer]: (input) => trackerV2.askAnswer(input),
+        [WS_METHODS.trackerV2AskDismiss]: (input) => trackerV2.askDismiss(input),
+        [WS_METHODS.trackerV2EventAdd]: (input) => trackerV2.eventAdd(input),
         [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
         [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
         [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
@@ -4882,7 +4896,7 @@ export const layer = Layer.unwrap(
                 Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),
               ),
               Layer.provide(OtlpEndpointCheck.layer),
-              Layer.provide(TrackerHub.layer),
+              Layer.provide(Layer.merge(TrackerHub.layer, TrackerV2Hub.layer)),
               Layer.provide(
                 Layer.succeed(
                   PullRequestReviewGuideService.PullRequestReviewGuideService,

@@ -71,6 +71,7 @@ export * from "./previewAutomation.ts";
 export * from "./previewCapture.ts";
 export * from "./usage.ts";
 export * from "./tracker.ts";
+export * from "./trackerV2.ts";
 export * from "./scheduledTask.ts";
 export * from "./milestones.ts";
 export * from "./workflow.ts";

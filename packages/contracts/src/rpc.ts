@@ -469,6 +469,30 @@ import {
   TrackerWorkDetail,
 } from "./tracker.ts";
 import {
+  TrackerV2AskAnswerInput,
+  TrackerV2AskCreateInput,
+  TrackerV2AskDismissInput,
+  TrackerV2AskResult,
+  TrackerV2DomainResult,
+  TrackerV2DomainsInput,
+  TrackerV2DomainsResult,
+  TrackerV2Error,
+  TrackerV2EventAddInput,
+  TrackerV2EventResult,
+  TrackerV2HealthInput,
+  TrackerV2HealthResult,
+  TrackerV2InboxInput,
+  TrackerV2InboxResult,
+  TrackerV2UpdateDomainInput,
+  TrackerV2WorkCreateInput,
+  TrackerV2WorkDetailInput,
+  TrackerV2WorkDetailResult,
+  TrackerV2WorkListInput,
+  TrackerV2WorkListResult,
+  TrackerV2WorkResult,
+  TrackerV2WorkUpdateInput,
+} from "./trackerV2.ts";
+import {
   StorageCleanupReport,
   DatabaseReclaimError,
   DatabaseStorageStatus,
@@ -727,6 +751,18 @@ export const WS_METHODS = {
   trackerAckDomainWait: "tracker.ackDomainWait",
   trackerDoneDeciding: "tracker.doneDeciding",
   trackerUpdateWatch: "tracker.updateWatch",
+  trackerV2Health: "trackerV2.health",
+  trackerV2Domains: "trackerV2.domains",
+  trackerV2UpdateDomain: "trackerV2.updateDomain",
+  trackerV2WorkList: "trackerV2.workList",
+  trackerV2WorkDetail: "trackerV2.workDetail",
+  trackerV2WorkCreate: "trackerV2.workCreate",
+  trackerV2WorkUpdate: "trackerV2.workUpdate",
+  trackerV2Inbox: "trackerV2.inbox",
+  trackerV2AskCreate: "trackerV2.askCreate",
+  trackerV2AskAnswer: "trackerV2.askAnswer",
+  trackerV2AskDismiss: "trackerV2.askDismiss",
+  trackerV2EventAdd: "trackerV2.eventAdd",
   workflowsSubscribe: "workflows.subscribe",
   workflowsCounts: "workflows.counts",
   workflowsGet: "workflows.get",
@@ -1459,6 +1495,80 @@ const WsTrackerUpdateWatchRpc = Rpc.make(WS_METHODS.trackerUpdateWatch, {
   payload: TrackerUpdateWatchInput,
   success: TrackerWorkDetail,
   error: trackerRpcError,
+});
+
+const trackerV2RpcError = Schema.Union([EnvironmentAuthorizationError, TrackerV2Error]);
+
+const WsTrackerV2HealthRpc = Rpc.make(WS_METHODS.trackerV2Health, {
+  payload: TrackerV2HealthInput,
+  success: TrackerV2HealthResult,
+  error: trackerV2RpcError,
+});
+
+const WsTrackerV2DomainsRpc = Rpc.make(WS_METHODS.trackerV2Domains, {
+  payload: TrackerV2DomainsInput,
+  success: TrackerV2DomainsResult,
+  error: trackerV2RpcError,
+});
+
+const WsTrackerV2UpdateDomainRpc = Rpc.make(WS_METHODS.trackerV2UpdateDomain, {
+  payload: TrackerV2UpdateDomainInput,
+  success: TrackerV2DomainResult,
+  error: trackerV2RpcError,
+});
+
+const WsTrackerV2WorkListRpc = Rpc.make(WS_METHODS.trackerV2WorkList, {
+  payload: TrackerV2WorkListInput,
+  success: TrackerV2WorkListResult,
+  error: trackerV2RpcError,
+});
+
+const WsTrackerV2WorkDetailRpc = Rpc.make(WS_METHODS.trackerV2WorkDetail, {
+  payload: TrackerV2WorkDetailInput,
+  success: TrackerV2WorkDetailResult,
+  error: trackerV2RpcError,
+});
+
+const WsTrackerV2WorkCreateRpc = Rpc.make(WS_METHODS.trackerV2WorkCreate, {
+  payload: TrackerV2WorkCreateInput,
+  success: TrackerV2WorkResult,
+  error: trackerV2RpcError,
+});
+
+const WsTrackerV2WorkUpdateRpc = Rpc.make(WS_METHODS.trackerV2WorkUpdate, {
+  payload: TrackerV2WorkUpdateInput,
+  success: TrackerV2WorkResult,
+  error: trackerV2RpcError,
+});
+
+const WsTrackerV2InboxRpc = Rpc.make(WS_METHODS.trackerV2Inbox, {
+  payload: TrackerV2InboxInput,
+  success: TrackerV2InboxResult,
+  error: trackerV2RpcError,
+});
+
+const WsTrackerV2AskCreateRpc = Rpc.make(WS_METHODS.trackerV2AskCreate, {
+  payload: TrackerV2AskCreateInput,
+  success: TrackerV2AskResult,
+  error: trackerV2RpcError,
+});
+
+const WsTrackerV2AskAnswerRpc = Rpc.make(WS_METHODS.trackerV2AskAnswer, {
+  payload: TrackerV2AskAnswerInput,
+  success: TrackerV2AskResult,
+  error: trackerV2RpcError,
+});
+
+const WsTrackerV2AskDismissRpc = Rpc.make(WS_METHODS.trackerV2AskDismiss, {
+  payload: TrackerV2AskDismissInput,
+  success: TrackerV2AskResult,
+  error: trackerV2RpcError,
+});
+
+const WsTrackerV2EventAddRpc = Rpc.make(WS_METHODS.trackerV2EventAdd, {
+  payload: TrackerV2EventAddInput,
+  success: TrackerV2EventResult,
+  error: trackerV2RpcError,
 });
 
 const WsServerGetUsageSummaryRpc = Rpc.make(WS_METHODS.serverGetUsageSummary, {
@@ -2949,6 +3059,18 @@ export const WsRpcGroup = RpcGroup.make(
   WsTrackerAckDomainWaitRpc,
   WsTrackerDoneDecidingRpc,
   WsTrackerUpdateWatchRpc,
+  WsTrackerV2HealthRpc,
+  WsTrackerV2DomainsRpc,
+  WsTrackerV2UpdateDomainRpc,
+  WsTrackerV2WorkListRpc,
+  WsTrackerV2WorkDetailRpc,
+  WsTrackerV2WorkCreateRpc,
+  WsTrackerV2WorkUpdateRpc,
+  WsTrackerV2InboxRpc,
+  WsTrackerV2AskCreateRpc,
+  WsTrackerV2AskAnswerRpc,
+  WsTrackerV2AskDismissRpc,
+  WsTrackerV2EventAddRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerSignalProcessRpc,
   WsWorkflowsSubscribeRpc,

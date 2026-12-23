@@ -149,6 +149,7 @@ import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
 import * as TrackerHub from "./tracker/TrackerHub.ts";
 import * as TrackerThreadTitles from "./tracker/TrackerThreadTitles.ts";
+import * as TrackerV2Hub from "./tracker/TrackerV2Hub.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
@@ -1646,6 +1647,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(Orchestrator.OrchestratorV2)({}),
   Layer.mock(OtlpEndpointCheck.OtlpEndpointCheck)({}),
   Layer.mock(TrackerHub.TrackerHub)({}),
+  Layer.mock(TrackerV2Hub.TrackerV2Hub)({}),
   Layer.mock(TrackerThreadTitles.TrackerThreadTitles)({}),
   Layer.mock(PairingGrantStore.PairingGrantStore)({}),
   Layer.mock(PeerLinks.PeerLinks)({}),

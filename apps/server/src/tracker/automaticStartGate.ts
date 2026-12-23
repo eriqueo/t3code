@@ -6,6 +6,7 @@ import type { Admission } from "./AutomaticStartAdmission.ts";
 
 const TRANSIENT_HOLD_MAX_MS = 5 * 60_000;
 const RECONCILE_HOLD_MAX_MS = 30 * 60_000;
+const FORGET_FIRST_TRY_MS = 2 * RECONCILE_HOLD_MAX_MS;
 const TERMINAL_HOLD_REASONS: ReadonlySet<string> = new Set([
   "project-inactive",
   "owner-changed",
@@ -23,12 +24,29 @@ type AutomaticStartVerdict =
       readonly item: Pick<ErrorItem, "type" | "title" | "failure">;
     };
 
+/**
+ * Judges admissions and remembers when each `key` was first held. The hold window starts at that
+ * first try, never at the message's request time: a wake can wait far longer than the window
+ * behind other runs before anything asks for its admission. A server restart starts a new window.
+ */
+export function makeAutomaticStartGate() {
+  const firstHeldAt = new Map<string, number>();
+  return (key: string, admission: Admission, now: DateTime.Utc): AutomaticStartVerdict => {
+    const nowMs = DateTime.toEpochMillis(now);
+    // A run cancelled while held never comes back to clear its own entry.
+    for (const [other, at] of firstHeldAt) {
+      if (nowMs - at > FORGET_FIRST_TRY_MS) firstHeldAt.delete(other);
+    }
+    const heldSince = firstHeldAt.get(key) ?? nowMs;
+    const verdict = judgeAutomaticStart(admission, nowMs - heldSince);
+    if (verdict.kind === "hold") firstHeldAt.set(key, heldSince);
+    else firstHeldAt.delete(key);
+    return verdict;
+  };
+}
+
 /** Decides whether an automatic run starts, waits for a retry, or fails before it starts. */
-export function judgeAutomaticStart(
-  admission: Admission,
-  requestedAt: DateTime.Utc,
-  now: DateTime.Utc,
-): AutomaticStartVerdict {
+function judgeAutomaticStart(admission: Admission, heldMs: number): AutomaticStartVerdict {
   if (admission.kind === "allow") return admission;
   const { reason } = admission;
   if (reason === "account-headroom-low") {
@@ -65,9 +83,8 @@ export function judgeAutomaticStart(
       },
     };
   }
-  const ageMs = DateTime.toEpochMillis(now) - DateTime.toEpochMillis(requestedAt);
   const maxHoldMs = admission.kind === "reconcile" ? RECONCILE_HOLD_MAX_MS : TRANSIENT_HOLD_MAX_MS;
-  if (ageMs < maxHoldMs) return { kind: "hold", reason };
+  if (heldMs < maxHoldMs) return { kind: "hold", reason };
   return {
     kind: "stop",
     signal: "automatic-start-hold-timeout",

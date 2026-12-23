@@ -199,6 +199,45 @@ describe("Spec: Queue and Holds", () => {
   );
 
   it.effect(
+    "gives a wake that queued for 14 minutes its full admission window once it is dequeued",
+    () => {
+      let holding = true;
+      const story = Story.make({
+        name: "automatic-start-queue-wait",
+        automaticStartAdmission: () =>
+          Effect.sync(() =>
+            holding ? { kind: "hold", reason: "reading-spent" } : { kind: "allow" },
+          ),
+      });
+      const thread = Thread.ref("automatic-start-queue-wait");
+      return story(
+        Story.when(Thread.create(thread)),
+        Story.when(Thread.send(thread, "long human turn")),
+        Story.call(Provider.startTurn, { threadId: thread, text: /long human turn/ }),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(thread)),
+        Story.when(
+          Thread.queue(thread, "queued wake", { systemWake: true, creationSource: "server" }),
+        ),
+        Story.runs(thread, ["running", "queued"]),
+        Story.advance("14 minutes"),
+        Story.emit(Provider.turnCompleted(thread)),
+        // The first admission is held; the 14 minutes in the queue must not count against it.
+        Story.runs(thread, ["completed", "starting"]),
+        Story.projection(thread, () => {
+          holding = false;
+        }),
+        Story.advance("61 seconds"),
+        Story.call(Provider.startTurn, { threadId: thread, text: /queued wake/ }),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(thread)),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.runs(thread, ["completed", "completed"]),
+      );
+    },
+  );
+
+  it.effect(
     "fails over an automatic start to a healthy sibling account without touching human turns",
     () => {
       const story = Story.make({

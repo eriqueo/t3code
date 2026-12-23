@@ -1,0 +1,262 @@
+/**
+ * Wire contract for Tracker v2 (`/api/v2/*`). Each result is the hub's own JSON envelope, so the
+ * server passes one through without reshaping it. The hub rejects fields it does not know.
+ */
+import * as Schema from "effect/Schema";
+
+import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+
+export const TrackerV2WorkStatus = Schema.Literals([
+  "inbox",
+  "active",
+  "waiting",
+  "blocked",
+  "done",
+  "parked",
+]);
+export type TrackerV2WorkStatus = typeof TrackerV2WorkStatus.Type;
+
+export const TrackerV2AskState = Schema.Literals(["open", "answered", "dismissed"]);
+export type TrackerV2AskState = typeof TrackerV2AskState.Type;
+
+export const TrackerV2EventKind = Schema.Literals([
+  "brief",
+  "status",
+  "plan",
+  "tag",
+  "ask_created",
+  "ask_answered",
+  "evidence",
+  "note",
+]);
+export type TrackerV2EventKind = typeof TrackerV2EventKind.Type;
+
+export const TrackerV2Actor = Schema.Literals(["eric", "agent", "system"]);
+export type TrackerV2Actor = typeof TrackerV2Actor.Type;
+
+/** Where a work item's conversation lives. Opaque to the hub; T3 uses the surface `t3`. */
+export const TrackerV2SessionRef = Schema.Struct({
+  surface: Schema.String,
+  host: Schema.String,
+  id: Schema.String,
+});
+export type TrackerV2SessionRef = typeof TrackerV2SessionRef.Type;
+
+export const TrackerV2Domain = Schema.Struct({
+  id: Schema.String,
+  label: Schema.String,
+  paused: Schema.Boolean,
+  pauseReason: Schema.NullOr(Schema.String),
+  tags: Schema.Array(Schema.String),
+  activeCount: Schema.Number,
+  openAskCount: Schema.Number,
+  updatedAt: Schema.String,
+});
+export type TrackerV2Domain = typeof TrackerV2Domain.Type;
+
+export const TrackerV2WorkSummary = Schema.Struct({
+  id: Schema.String,
+  domainId: Schema.String,
+  title: Schema.String,
+  tag: Schema.String,
+  status: TrackerV2WorkStatus,
+  summary: Schema.String,
+  parentId: Schema.NullOr(Schema.String),
+  session: Schema.NullOr(TrackerV2SessionRef),
+  openAskCount: Schema.Number,
+  hasPlan: Schema.Boolean,
+  createdAt: Schema.String,
+  updatedAt: Schema.String,
+});
+export type TrackerV2WorkSummary = typeof TrackerV2WorkSummary.Type;
+
+export const TrackerV2WorkDetail = Schema.Struct({
+  ...TrackerV2WorkSummary.fields,
+  plan: Schema.String,
+});
+export type TrackerV2WorkDetail = typeof TrackerV2WorkDetail.Type;
+
+export const TrackerV2AskOption = Schema.Struct({
+  id: Schema.String,
+  label: Schema.String,
+  detail: Schema.String,
+  recommended: Schema.Boolean,
+});
+export type TrackerV2AskOption = typeof TrackerV2AskOption.Type;
+
+export const TrackerV2Ask = Schema.Struct({
+  id: Schema.String,
+  workId: Schema.String,
+  domainId: Schema.String,
+  title: Schema.String,
+  question: Schema.String,
+  options: Schema.Array(TrackerV2AskOption),
+  state: TrackerV2AskState,
+  answerOptionId: Schema.NullOr(Schema.String),
+  answerNote: Schema.NullOr(Schema.String),
+  answeredBy: Schema.NullOr(Schema.String),
+  answeredAt: Schema.NullOr(Schema.String),
+  createdAt: Schema.String,
+});
+export type TrackerV2Ask = typeof TrackerV2Ask.Type;
+
+export const TrackerV2InboxAsk = Schema.Struct({
+  ...TrackerV2Ask.fields,
+  workTitle: Schema.String,
+  workTag: Schema.String,
+  workSession: Schema.NullOr(TrackerV2SessionRef),
+});
+export type TrackerV2InboxAsk = typeof TrackerV2InboxAsk.Type;
+
+export const TrackerV2EventRef = Schema.Struct({
+  label: Schema.String,
+  url: Schema.NullOr(Schema.String),
+  path: Schema.NullOr(Schema.String),
+  kind: Schema.String,
+});
+export type TrackerV2EventRef = typeof TrackerV2EventRef.Type;
+
+export const TrackerV2Event = Schema.Struct({
+  id: Schema.Number,
+  workId: Schema.String,
+  at: Schema.String,
+  actor: TrackerV2Actor,
+  kind: TrackerV2EventKind,
+  summary: Schema.String,
+  refs: Schema.Array(TrackerV2EventRef),
+});
+export type TrackerV2Event = typeof TrackerV2Event.Type;
+
+const schemaVersion = Schema.Literal(2);
+
+export const TrackerV2HealthInput = Schema.Struct({});
+export const TrackerV2HealthResult = Schema.Struct({
+  schemaVersion,
+  status: Schema.Literal("ok"),
+  release: Schema.String,
+  counts: Schema.Struct({
+    domains: Schema.Number,
+    activeWork: Schema.Number,
+    openAsks: Schema.Number,
+  }),
+});
+
+export const TrackerV2DomainsInput = Schema.Struct({});
+export const TrackerV2DomainsResult = Schema.Struct({
+  schemaVersion,
+  domains: Schema.Array(TrackerV2Domain),
+});
+
+export const TrackerV2UpdateDomainInput = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  paused: Schema.optionalKey(Schema.Boolean),
+  pauseReason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  tags: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+export type TrackerV2UpdateDomainInput = typeof TrackerV2UpdateDomainInput.Type;
+export const TrackerV2DomainResult = Schema.Struct({ schemaVersion, domain: TrackerV2Domain });
+
+export const TrackerV2WorkListInput = Schema.Struct({
+  domain: Schema.optionalKey(Schema.String),
+  tag: Schema.optionalKey(Schema.String),
+  /** `all` or comma-separated statuses; the hub leaves out `done` when absent. */
+  status: Schema.optionalKey(Schema.String),
+  q: Schema.optionalKey(Schema.String),
+  sessionId: Schema.optionalKey(Schema.String),
+});
+export type TrackerV2WorkListInput = typeof TrackerV2WorkListInput.Type;
+export const TrackerV2WorkListResult = Schema.Struct({
+  schemaVersion,
+  items: Schema.Array(TrackerV2WorkSummary),
+});
+
+export const TrackerV2WorkDetailInput = Schema.Struct({ id: TrimmedNonEmptyString });
+export type TrackerV2WorkDetailInput = typeof TrackerV2WorkDetailInput.Type;
+export const TrackerV2WorkDetailResult = Schema.Struct({
+  schemaVersion,
+  work: TrackerV2WorkDetail,
+  asks: Schema.Array(TrackerV2Ask),
+  events: Schema.Array(TrackerV2Event),
+});
+
+const workPatchFields = {
+  tag: Schema.optionalKey(Schema.String),
+  status: Schema.optionalKey(TrackerV2WorkStatus),
+  summary: Schema.optionalKey(Schema.String),
+  plan: Schema.optionalKey(Schema.String),
+  parentId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  session: Schema.optionalKey(Schema.NullOr(TrackerV2SessionRef)),
+  actor: Schema.optionalKey(TrackerV2Actor),
+};
+
+export const TrackerV2WorkCreateInput = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  domainId: TrimmedNonEmptyString,
+  title: TrimmedNonEmptyString,
+  ...workPatchFields,
+});
+export type TrackerV2WorkCreateInput = typeof TrackerV2WorkCreateInput.Type;
+
+export const TrackerV2WorkUpdateInput = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  title: Schema.optionalKey(TrimmedNonEmptyString),
+  domainId: Schema.optionalKey(TrimmedNonEmptyString),
+  ...workPatchFields,
+});
+export type TrackerV2WorkUpdateInput = typeof TrackerV2WorkUpdateInput.Type;
+export const TrackerV2WorkResult = Schema.Struct({ schemaVersion, work: TrackerV2WorkDetail });
+
+export const TrackerV2InboxInput = Schema.Struct({ domain: Schema.optionalKey(Schema.String) });
+export type TrackerV2InboxInput = typeof TrackerV2InboxInput.Type;
+export const TrackerV2InboxResult = Schema.Struct({
+  schemaVersion,
+  asks: Schema.Array(TrackerV2InboxAsk),
+});
+
+export const TrackerV2AskCreateInput = Schema.Struct({
+  workId: TrimmedNonEmptyString,
+  id: Schema.optionalKey(TrimmedNonEmptyString),
+  title: TrimmedNonEmptyString,
+  question: TrimmedNonEmptyString,
+  options: Schema.optionalKey(Schema.Array(TrackerV2AskOption)),
+  actor: Schema.optionalKey(TrackerV2Actor),
+});
+export type TrackerV2AskCreateInput = typeof TrackerV2AskCreateInput.Type;
+
+export const TrackerV2AskAnswerInput = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  optionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  note: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  by: Schema.optionalKey(Schema.String),
+});
+export type TrackerV2AskAnswerInput = typeof TrackerV2AskAnswerInput.Type;
+
+export const TrackerV2AskDismissInput = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  by: Schema.optionalKey(Schema.String),
+});
+export type TrackerV2AskDismissInput = typeof TrackerV2AskDismissInput.Type;
+export const TrackerV2AskResult = Schema.Struct({ schemaVersion, ask: TrackerV2Ask });
+
+export const TrackerV2EventAddInput = Schema.Struct({
+  workId: TrimmedNonEmptyString,
+  kind: TrackerV2EventKind,
+  summary: TrimmedNonEmptyString,
+  refs: Schema.optionalKey(Schema.Array(TrackerV2EventRef)),
+  actor: Schema.optionalKey(TrackerV2Actor),
+});
+export type TrackerV2EventAddInput = typeof TrackerV2EventAddInput.Type;
+export const TrackerV2EventResult = Schema.Struct({ schemaVersion, event: TrackerV2Event });
+
+export class TrackerV2Error extends Schema.TaggedError<TrackerV2Error>()("TrackerV2Error", {
+  reason: Schema.Literals(["unreachable", "notFound", "conflict", "refused", "invalidResponse"]),
+  /** The hub's HTTP status; null when no answer arrived. */
+  status: Schema.NullOr(Schema.Number),
+  /** The hub's own refusal, or what the server saw, short enough to show. */
+  detail: TrimmedNonEmptyString,
+}) {
+  override get message(): string {
+    return this.detail;
+  }
+}

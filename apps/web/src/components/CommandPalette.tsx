@@ -76,7 +76,9 @@ import {
   FolderIcon,
   FolderPlusIcon,
   MessageSquareDashedIcon,
+  InboxIcon,
   LinkIcon,
+  ListTodoIcon,
   MessageSquareIcon,
   PaletteIcon,
   PanelRightIcon,
@@ -133,6 +135,7 @@ import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
 import { useTrackerEnvironmentId } from "../state/tracker";
+import { useTrackerV2EnvironmentId } from "../state/trackerV2";
 import { threadEnvironment } from "../state/threads";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { sourceControlEnvironment } from "../state/sourceControl";
@@ -568,6 +571,7 @@ function OpenCommandPaletteDialog(props: {
     useHandleNewThread();
   const paletteRouteTarget = useThreadRouteTarget();
   const trackerEnvironmentId = useTrackerEnvironmentId();
+  const trackerV2EnvironmentId = useTrackerV2EnvironmentId();
   const projects = useProjects();
   const issuesPanelEnvironmentId =
     environments.find((environment) => environment.serverConfig?.environment.capabilities.issues)
@@ -2074,6 +2078,31 @@ function OpenCommandPaletteDialog(props: {
       await navigate({ to: "/usage" });
     },
   });
+
+  if (trackerV2EnvironmentId !== null) {
+    actionItems.push(
+      {
+        kind: "action",
+        value: "action:tracker-v2",
+        searchTerms: ["work", "tracker", "projects", "tickets", "plan", "domains"],
+        title: gt`Open work`,
+        icon: <ListTodoIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          await navigate({ to: "/tracker-v2" });
+        },
+      },
+      {
+        kind: "action",
+        value: "action:tracker-v2-inbox",
+        searchTerms: ["inbox", "questions", "asks", "decisions", "permissions", "tracker"],
+        title: gt`Open work inbox`,
+        icon: <InboxIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          await navigate({ to: "/tracker-v2", search: { view: "inbox" } });
+        },
+      },
+    );
+  }
 
   if (trackerEnvironmentId !== null) {
     actionItems.push({

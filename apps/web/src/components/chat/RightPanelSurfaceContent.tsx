@@ -38,7 +38,7 @@ import {
   loadPullRequestDetailPanel,
   loadThreadPullRequestsPanel,
 } from "./rightPanelSurfacePreload";
-import { TrackerPanel } from "../tracker/TrackerPanel";
+import { ThreadTrackerPanel } from "../tracker-v2/ThreadTrackerPanel";
 
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
@@ -270,7 +270,7 @@ export function RightPanelSurfaceContent(props: {
       return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
     case "tracker":
       return (
-        <TrackerPanel
+        <ThreadTrackerPanel
           // A link made or a record browsed in one conversation must not carry to the next.
           key={scopedThreadKey(threadRef)}
           threadRef={threadRef}

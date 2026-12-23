@@ -79,6 +79,14 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.trackerDoneDeciding]: AuthOrchestrationOperateScope,
   // A snooze or cancel decides when, or whether, an agent is woken.
   [WS_METHODS.trackerUpdateWatch]: AuthOrchestrationOperateScope,
+  // Tracker v2 is shared by every host, and an answer or a resumed domain directs agents.
+  [WS_METHODS.trackerV2UpdateDomain]: AuthOrchestrationOperateScope,
+  [WS_METHODS.trackerV2WorkCreate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.trackerV2WorkUpdate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.trackerV2AskCreate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.trackerV2AskAnswer]: AuthOrchestrationOperateScope,
+  [WS_METHODS.trackerV2AskDismiss]: AuthOrchestrationOperateScope,
+  [WS_METHODS.trackerV2EventAdd]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadsMoveWorkspace]: AuthOrchestrationOperateScope,
   [WS_METHODS.sourceControlCloneRepository]: AuthSourceControlWriteScope,
   [WS_METHODS.sourceControlPublishRepository]: AuthSourceControlWriteScope,

@@ -49,3 +49,22 @@ issue in the conversation name.
 **Launch Agent** on a work item takes an optional note and a model (your most recent composer
 pick by default), then asks the hub to start the agent in the work's own workspace. The new
 conversation becomes the one that receives your decisions, and opens once it exists.
+
+## Work in Tracker v2
+
+When the server can reach a Tracker v2 hub, **Work** appears in the sidebar footer and the command
+palette. Each server reads the hub address from `TRACKER_V2_URL` and otherwise uses
+`http://127.0.0.1:8766`, so a machine without its own hub needs the address set. If the hub asks
+for a caller key, set `TRACKER_V2_CALLER_KEY` or `TRACKER_V2_CALLER_KEY_FILE`.
+
+Every domain has one list of work. Press a tag above the list to filter it, or the tag on a row to
+change it. Finished work stays hidden until you press **Show Done**.
+
+**Inbox** gathers permission requests and open questions from every domain. The recommended choice
+is in bold italics. A note you type is sent with the choice you press.
+
+A work item has one plan, shared with your agents. If an agent saves the plan while you are editing
+it, T3 Code asks before replacing that version.
+
+A conversation linked to a v2 work item shows that item in its Tracker panel. Any other
+conversation keeps the panel described above.

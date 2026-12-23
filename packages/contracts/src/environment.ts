@@ -127,6 +127,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   otlpEndpointCheck: Schema.optionalKey(Schema.Boolean),
   /** Serves the `tracker.*` methods; hide the Tracker where it is absent. */
   trackerHub: Schema.optionalKey(Schema.Boolean),
+  /** Serves the `trackerV2.*` methods. The hub itself may still be down; `trackerV2.health` says. */
+  trackerV2: Schema.optionalKey(Schema.Boolean),
   /** Settings patches take `{ update }` text generator entries; older servers reject them. */
   textGeneratorUpdates: Schema.optionalKey(Schema.Boolean),
   /** Serves `server.checkSecretSource`; hide the secret check where it is absent. */

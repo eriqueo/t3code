@@ -249,6 +249,7 @@ export const make = Effect.gen(function* () {
       databaseStorage: true,
       otlpEndpointCheck: true,
       trackerHub: true,
+      trackerV2: true,
       textGeneratorUpdates: true,
       secretSourceCheck: true,
       projectWorktreeCleanup: true,

@@ -8,7 +8,13 @@ const DEFAULT_CALLER_KEY_FILE = "/run/agenix/tracker-agent-caller-key";
 export function readTrackerCallerKey(): string | null {
   const inline = process.env.HWC_TRACKER_CALLER_KEY?.trim();
   if (inline) return inline;
-  const keyFile = process.env.HWC_TRACKER_CALLER_KEY_FILE?.trim() || DEFAULT_CALLER_KEY_FILE;
+  return readCallerKeyFile(
+    process.env.HWC_TRACKER_CALLER_KEY_FILE?.trim() || DEFAULT_CALLER_KEY_FILE,
+  );
+}
+
+/** The first key in a bare or `NAME=value` file; null when the file is missing or holds none. */
+export function readCallerKeyFile(keyFile: string): string | null {
   try {
     const raw = NodeFS.readFileSync(keyFile, "utf8");
     for (const line of raw.split(/\r?\n/)) {

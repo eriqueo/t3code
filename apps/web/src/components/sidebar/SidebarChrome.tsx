@@ -3,6 +3,7 @@ import {
   ArrowRightIcon,
   ChartNoAxesColumnIcon,
   KanbanSquareIcon,
+  ListTodoIcon,
   SettingsIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -23,6 +24,7 @@ import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 import { useTrackerEnvironmentId } from "../../state/tracker";
+import { useTrackerV2EnvironmentId } from "../../state/trackerV2";
 import { T3Wordmark } from "../T3Wordmark";
 import {
   resolveEnvironmentIdentificationPillLabel,
@@ -244,6 +246,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const trackerEnvironmentId = useTrackerEnvironmentId();
+  const trackerV2EnvironmentId = useTrackerV2EnvironmentId();
   const [hiddenEntries] = useHiddenNavigationEntries();
   const closeMobileSidebar = () => {
     if (isMobile) {
@@ -264,6 +267,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const handleTrackerClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/tracker" });
+  };
+  const handleWorkClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/tracker-v2" });
   };
   const handleSettingsClick = () => {
     closeMobileSidebar();
@@ -312,6 +319,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               icon={<IssueGlyph.issue />}
               label={gt({ context: "sidebar link to the list of issues" })`Issues`}
               onClick={handleIssuesClick}
+            />
+          ) : null}
+          {trackerV2EnvironmentId !== null ? (
+            <SidebarUtilityItem
+              icon={<ListTodoIcon />}
+              label={gt({ context: "sidebar link to the list of work items" })`Work`}
+              onClick={handleWorkClick}
             />
           ) : null}
           {trackerEnvironmentId !== null ? (
