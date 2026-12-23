@@ -1378,7 +1378,7 @@ export const layer = Layer.effect(
 
         // A bound thread can move to another project while this fires; follow it (at most
         // two retries; same ids replay safely). An archived bound thread is restored first,
-        // as Tracker's wakes do: its relay archives idle background threads (infra-284).
+        // as Tracker's wakes do (infra-284).
         // A thread Tracker replaced is not restored: the run goes to its successor (infra-353).
         const sendBound = (
           threadId: ThreadId,

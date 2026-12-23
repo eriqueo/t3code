@@ -129,8 +129,8 @@ export class TrackerHub extends Context.Service<
       readonly id: string;
     }) => Effect.Effect<TrackerTicketSummary | null, TrackerHubError>;
     /**
-     * The domains of the live records this host's thread works for, as their conversation or
-     * their hidden background thread. Fails when the hub cannot say.
+     * The domains of the live records this host's thread works for. Fails when the hub
+     * cannot say.
      */
     readonly threadDomains: (input: {
       readonly threadId: string;
@@ -284,11 +284,11 @@ export const portfolioFromHub = (
     typeof automationRaw.enabled === "boolean"
       ? {
           enabled: automationRaw.enabled,
-          ...(typeof automationRaw.weeklyTokensUsed === "number"
-            ? { weeklyTokensUsed: automationRaw.weeklyTokensUsed }
+          ...(typeof automationRaw.weeklyReportedTokens === "number"
+            ? { weeklyReportedTokens: automationRaw.weeklyReportedTokens }
             : {}),
-          ...(typeof automationRaw.weeklyTokensCap === "number"
-            ? { weeklyTokensCap: automationRaw.weeklyTokensCap }
+          ...(typeof automationRaw.weeklyCachedInputTokens === "number"
+            ? { weeklyCachedInputTokens: automationRaw.weeklyCachedInputTokens }
             : {}),
           ...(typeof automationRaw.weeklyAttemptsUsed === "number"
             ? { weeklyAttemptsUsed: automationRaw.weeklyAttemptsUsed }
@@ -1313,10 +1313,7 @@ export const ticketFromHub = (body: unknown): TrackerTicketSummary | null => {
   return { id, title, domain, status: text(ticket.status) };
 };
 
-/**
- * The domains of the live records whose conversation or background thread is `threadId` on
- * `host`: a domain orchestrator's hidden thread works for its domain as much as its pinned one.
- */
+/** The domains of the live records whose conversation is `threadId` on `host`. */
 export const threadDomainsFromHub = (
   portfolio: unknown,
   host: string,
@@ -1325,18 +1322,17 @@ export const threadDomainsFromHub = (
   const domains = new Set<string>();
   for (const work of Object.values(record(record(portfolio).projects)).map(record)) {
     if (TERMINAL_STATUSES.has(text(work.status)) || text(work.domain) === "") continue;
-    const runs = [record(work.thread), record(work.backgroundThread)].some(
-      (thread) => text(thread.threadId) === threadId && text(thread.host) === host,
-    );
-    if (runs) domains.add(text(work.domain));
+    const thread = record(work.thread);
+    if (text(thread.threadId) === threadId && text(thread.host) === host) {
+      domains.add(text(work.domain));
+    }
   }
   return [...domains].toSorted();
 };
 
-// Tracker names each background thread `tracker-bg-${id.slice(0, 48)}-${uuid}` and caps
-// `backgroundThread.earlier` at 32 rotations, so older bindings carry only this prefix.
-const TRACKER_BACKGROUND_THREAD =
-  /^tracker-bg-([A-Za-z0-9][A-Za-z0-9_-]{0,47})-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// Tracker no longer runs these. A schedule still bound to one must fail visibly: resolving to
+// null would let the scheduler unarchive the retired thread and run there.
+const RETIRED_BACKGROUND_THREAD_PREFIX = "tracker-bg-";
 
 /**
  * A replacement on this host, null if unrelated to a renewal, or undefined if Tracker
@@ -1347,46 +1343,17 @@ export const scheduledTaskSuccessorFromHub = (
   host: string,
   threadId: string,
 ): string | null | undefined => {
-  const projects = Object.entries(record(record(portfolio).projects)).flatMap(([key, value]) =>
-    typeof value === "object" && value !== null && !Array.isArray(value)
-      ? [{ key, work: record(value) }]
-      : [],
-  );
   const successors = new Set<string>();
-  let retired = false;
-  for (const { work } of projects) {
+  let retired = threadId.startsWith(RETIRED_BACKGROUND_THREAD_PREFIX);
+  for (const work of Object.values(record(record(portfolio).projects)).map(record)) {
     const live = !TERMINAL_STATUSES.has(text(work.status));
-    for (const current of [record(work.thread), record(work.backgroundThread)]) {
-      const currentId = text(current.threadId);
-      if (currentId === "" || text(current.host) !== host) continue;
-      if (live && currentId === threadId) return null;
-      if (!list(current.earlier).includes(threadId)) continue;
-      retired = true;
-      if (live) successors.add(currentId);
-    }
-  }
-  const backgroundPrefix = TRACKER_BACKGROUND_THREAD.exec(threadId)?.[1];
-  if (backgroundPrefix !== undefined) {
-    const listedInEarlier = retired;
+    const current = record(work.thread);
+    const currentId = text(current.threadId);
+    if (currentId === "" || text(current.host) !== host) continue;
+    if (live && currentId === threadId) return null;
+    if (!list(current.earlier).includes(threadId)) continue;
     retired = true;
-    const matching = projects.filter(({ key, work }) => {
-      const workId = text(work.id) || key;
-      return workId !== "" && workId.slice(0, 48) === backgroundPrefix;
-    });
-    const [onlyMatch, secondMatch] = matching;
-    if (onlyMatch !== undefined && secondMatch === undefined) {
-      const { work } = onlyMatch;
-      const live = !TERMINAL_STATUSES.has(text(work.status));
-      const background = record(work.backgroundThread);
-      const currentId = text(background.threadId);
-      if (live && currentId !== "" && text(background.host) === host) {
-        successors.add(currentId);
-      } else {
-        successors.clear();
-      }
-    } else if (!listedInEarlier) {
-      successors.clear();
-    }
+    if (live) successors.add(currentId);
   }
   return retired ? (successors.size === 1 ? [...successors][0] : undefined) : null;
 };

@@ -1,7 +1,7 @@
 import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t3tools/contracts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { isReviewInstance } from "../provider/reviewPolicy.ts";
+import { reviewTurnPolicy } from "../provider/reviewPolicy.ts";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
@@ -56,6 +56,7 @@ import {
   AutomaticStartAdmission,
   requiresStartAdmission,
 } from "../tracker/AutomaticStartAdmission.ts";
+import { judgeAutomaticStart } from "../tracker/automaticStartGate.ts";
 import {
   makeRestoreMissingWorktree,
   ThreadWorktreeRestore,
@@ -132,14 +133,6 @@ class WorktreeSetupScriptFailedError extends Schema.TaggedError<WorktreeSetupScr
     return `Setup script exited with ${this.exitCode ?? "no exit code"} in '${this.worktreePath}'.`;
   }
 }
-
-const AUTOMATIC_START_TRANSIENT_HOLD_MAX_MS = 5 * 60_000;
-const AUTOMATIC_START_RECONCILE_HOLD_MAX_MS = 30 * 60_000;
-const TERMINAL_AUTOMATIC_START_HOLD_REASONS: ReadonlySet<string> = new Set([
-  "project-inactive",
-  "owner-changed",
-  "execution-stopped",
-]);
 
 /** Runs that ended without completing: their provider turn may still project as running. */
 const NON_COMPLETING_TERMINAL_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
@@ -434,7 +427,6 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly threadId: ThreadId;
     readonly runId: RunId;
     readonly willRetry?: boolean;
-    readonly probeAutomaticStart?: boolean;
   }) => Effect.Effect<void, ProviderTurnStartError>;
   readonly failStartingRun: (input: {
     readonly threadId: ThreadId;
@@ -944,7 +936,6 @@ export const layer: Layer.Layer<
         readonly threadId: ThreadId;
         readonly runId: RunId;
         readonly willRetry?: boolean;
-        readonly probeAutomaticStart?: boolean;
       },
       captureStartingRun: (run: OrchestrationV2Run) => void,
     ) {
@@ -1124,104 +1115,40 @@ export const layer: Layer.Layer<
       const automatic = requiresStartAdmission(message);
       const checkAutomaticStart = Effect.fn("ProviderTurnStartService.checkAutomaticStart")(
         function* (checkOnly: boolean) {
-          const reservation = yield* reserveAutomaticStart({
+          const admission = yield* reserveAutomaticStart({
             attemptId: `${run.id}:${attempt.id}`,
             threadId,
             executionId: run.id,
             checkOnly,
             selection: run.modelSelection,
           });
-          if (reservation.kind === "allow") return true;
           const now = yield* DateTime.now;
-          if (reservation.reason === "account-headroom-low") {
-            const resetAt = reservation.resetAt ?? undefined;
-            yield* writeBeforeStart({
-              run,
-              rootNode,
-              attempt,
-              turnItems: projection.turnItems,
-              signal: "automatic-start-usage-limit",
-              status: "failed",
-              now,
-              providerInstanceId: run.providerInstanceId,
-              itemProviderThreadId: providerThread.id,
-              item: {
-                type: "error",
-                title: "Automatic run paused for usage limit",
-                failure: makeProviderFailure({
-                  message: resetAt
-                    ? `Automatic run paused: account usage is at or above 95% until ${resetAt}.`
-                    : "Automatic run paused: account usage is at or above 95%.",
-                  class: "usage_limit",
-                  code: "account-headroom-low",
-                  ...(resetAt === undefined ? {} : { resetAt }),
-                }),
-              },
+          const verdict = judgeAutomaticStart(admission, run.requestedAt, now);
+          if (verdict.kind === "allow") return true;
+          if (verdict.kind === "hold") {
+            return yield* new ProviderTurnStartError({
+              runId,
+              attemptId: attempt.id,
+              rootNodeId: rootNode.id,
+              automaticStartHoldReason: verdict.reason,
             });
-            return false;
           }
-          if (TERMINAL_AUTOMATIC_START_HOLD_REASONS.has(reservation.reason)) {
-            yield* writeBeforeStart({
-              run,
-              rootNode,
-              attempt,
-              turnItems: projection.turnItems,
-              signal: "automatic-start-skipped",
-              status: "failed",
-              now,
-              providerInstanceId: run.providerInstanceId,
-              itemProviderThreadId: providerThread.id,
-              item: {
-                type: "error",
-                title: "Automatic run skipped",
-                failure: makeProviderFailure({
-                  message: `Automatic run skipped (${reservation.reason}).`,
-                  class: "provider_error",
-                  code: reservation.reason,
-                }),
-              },
-            });
-            return false;
-          }
-          const ageMs = DateTime.toEpochMillis(now) - DateTime.toEpochMillis(run.requestedAt);
-          const maxHoldMs =
-            reservation.kind === "reconcile"
-              ? AUTOMATIC_START_RECONCILE_HOLD_MAX_MS
-              : AUTOMATIC_START_TRANSIENT_HOLD_MAX_MS;
-          if (ageMs >= maxHoldMs) {
-            yield* writeBeforeStart({
-              run,
-              rootNode,
-              attempt,
-              turnItems: projection.turnItems,
-              signal: "automatic-start-hold-timeout",
-              status: "failed",
-              now,
-              providerInstanceId: run.providerInstanceId,
-              itemProviderThreadId: providerThread.id,
-              item: {
-                type: "error",
-                title: "Automatic run timed out before starting",
-                failure: makeProviderFailure({
-                  message: `Automatic run stopped waiting for usage admission (${reservation.reason}).`,
-                  class: "provider_error",
-                  code: reservation.reason,
-                }),
-              },
-            });
-            return false;
-          }
-          return yield* new ProviderTurnStartError({
-            runId,
-            attemptId: attempt.id,
-            rootNodeId: rootNode.id,
-            automaticStartHoldReason: reservation.reason,
+          yield* writeBeforeStart({
+            run,
+            rootNode,
+            attempt,
+            turnItems: projection.turnItems,
+            signal: verdict.signal,
+            status: "failed",
+            now,
+            providerInstanceId: run.providerInstanceId,
+            itemProviderThreadId: providerThread.id,
+            item: verdict.item,
           });
+          return false;
         },
       );
-      if (automatic) {
-        if (!(yield* checkAutomaticStart(true))) return;
-      }
+      if (automatic && !(yield* checkAutomaticStart(true))) return;
       if (
         carriedSideChatHandoffs.length > 0 &&
         run.freshContext === true &&
@@ -1288,23 +1215,15 @@ export const layer: Layer.Layer<
           });
         },
       );
-      const review =
-        isReviewInstance(
-          run.providerInstanceId,
-          providerThread?.providerInstanceId,
-          projection.thread.modelSelection?.instanceId,
-        ) || projection.runs.some((prior) => isReviewInstance(prior.providerInstanceId));
-      if (
-        review &&
-        (!isReviewInstance(run.providerInstanceId) ||
-          !isReviewInstance(providerThread?.providerInstanceId) ||
-          !isReviewInstance(projection.thread.modelSelection?.instanceId) ||
-          projection.runs.some(
-            (prior) => prior.ordinal < run.ordinal && !isReviewInstance(prior.providerInstanceId),
-          ) ||
-          handoffs.length > 0 ||
-          providerMessage.text.trim().toLowerCase() === "/compact")
-      ) {
+      const { review, refused: reviewRefused } = reviewTurnPolicy({
+        run,
+        runs: projection.runs,
+        providerThreadInstanceId: providerThread?.providerInstanceId,
+        threadInstanceId: projection.thread.modelSelection?.instanceId,
+        hasHandoff: handoffs.length > 0,
+        text: providerMessage.text,
+      });
+      if (reviewRefused) {
         return yield* new ProviderTurnStartError({
           runId,
           cause:

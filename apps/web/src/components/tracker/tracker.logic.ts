@@ -124,29 +124,14 @@ export function formatAutomationSummary(
       tone: "problem",
     };
   }
-  const hasAttempts =
-    automation.weeklyAttemptsCap !== undefined && automation.weeklyAttemptsCap > 0;
-  const hasTokens = automation.weeklyTokensCap !== undefined && automation.weeklyTokensCap > 0;
-  if (hasAttempts && hasTokens) {
+  if (automation.weeklyAttemptsCap !== undefined && automation.weeklyAttemptsCap > 0) {
+    const attempts = `${automation.weeklyAttemptsUsed ?? 0}/${automation.weeklyAttemptsCap}`;
+    // Only starts have a weekly limit; tokens are recorded usage.
     return {
       label: resolve(
-        msg`Automation live · ${{ attempts: `${automation.weeklyAttemptsUsed ?? 0}/${automation.weeklyAttemptsCap}` }} runs · ${{ tokens: `${compactNumber(automation.weeklyTokensUsed ?? 0)}/${compactNumber(automation.weeklyTokensCap!)}` }} tok`,
-      ),
-      tone: "ok",
-    };
-  }
-  if (hasAttempts) {
-    return {
-      label: resolve(
-        msg`Automation live · ${{ attempts: `${automation.weeklyAttemptsUsed ?? 0}/${automation.weeklyAttemptsCap}` }} runs`,
-      ),
-      tone: "ok",
-    };
-  }
-  if (hasTokens) {
-    return {
-      label: resolve(
-        msg`Automation live · ${{ tokens: `${compactNumber(automation.weeklyTokensUsed ?? 0)}/${compactNumber(automation.weeklyTokensCap!)}` }} tok`,
+        automation.weeklyReportedTokens === undefined
+          ? msg`Automation live · ${{ attempts }} runs`
+          : msg`Automation live · ${{ attempts }} runs · ${{ tokens: compactNumber(automation.weeklyReportedTokens) }} tok used (${{ cached: compactNumber(automation.weeklyCachedInputTokens ?? 0) }} cached)`,
       ),
       tone: "ok",
     };

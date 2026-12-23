@@ -157,8 +157,8 @@ describe("TrackerHub", () => {
         portfolio: {
           automation: {
             enabled: false,
-            weeklyTokensUsed: 12000,
-            weeklyTokensCap: 500000,
+            weeklyReportedTokens: 46_038_334,
+            weeklyCachedInputTokens: 43_828_382,
             weeklyAttemptsUsed: 1,
             weeklyAttemptsCap: 20,
           },
@@ -218,8 +218,8 @@ describe("TrackerHub", () => {
     assert.strictEqual(portfolio.domains[1]?.routinePauseUntil, undefined);
     assert.deepStrictEqual(portfolio.automation, {
       enabled: false,
-      weeklyTokensUsed: 12000,
-      weeklyTokensCap: 500000,
+      weeklyReportedTokens: 46_038_334,
+      weeklyCachedInputTokens: 43_828_382,
       weeklyAttemptsUsed: 1,
       weeklyAttemptsCap: 20,
     });
@@ -2295,7 +2295,6 @@ describe("native ticket reads (infra-269)", () => {
         domain: "datax",
         status: "active",
         thread: { host: "hwc-work", threadId: "pinned" },
-        backgroundThread: { host: "hwc-work", threadId: "bg-datax" },
       },
       "workbench-fix": {
         id: "workbench-fix",
@@ -2307,15 +2306,12 @@ describe("native ticket reads (infra-269)", () => {
         id: "old-infra",
         domain: "infra",
         status: "complete",
-        thread: { host: "hwc-work", threadId: "bg-datax" },
+        thread: { host: "hwc-work", threadId: "pinned" },
       },
     },
   };
 
-  it("finds a thread's domains through its live records, hidden background threads included", () => {
-    assert.deepStrictEqual(TrackerHub.threadDomainsFromHub(portfolio, "hwc-work", "bg-datax"), [
-      "datax",
-    ]);
+  it("finds a thread's domains through its live records", () => {
     assert.deepStrictEqual(TrackerHub.threadDomainsFromHub(portfolio, "hwc-work", "pinned"), [
       "datax",
     ]);
@@ -2341,138 +2337,26 @@ describe("native ticket reads (infra-269)", () => {
     assert.strictEqual(lookup({ thread: { ...active.thread, threadId: "other" } }), undefined);
   });
 
-  it("names the live background thread that replaced an earlier one, and only that", () => {
+  it("never sends a schedule back to a thread Tracker retired without a live successor", () => {
     const folio = {
       projects: {
         lane: {
           status: "active",
-          backgroundThread: {
-            host: "hwc-work",
-            threadId: "bg-current",
-            earlier: ["bg-first", "bg-second"],
-          },
+          thread: { host: "hwc-work", threadId: "tracker-bg-promoted" },
         },
         closed: {
           status: "complete",
-          backgroundThread: { host: "hwc-work", threadId: "bg-closed", earlier: ["bg-dead"] },
-        },
-        plain: { status: "active", backgroundThread: { host: "hwc-work", threadId: "bg-plain" } },
-      },
-    };
-    for (const old of ["bg-first", "bg-second"]) {
-      assert.strictEqual(
-        TrackerHub.scheduledTaskSuccessorFromHub(folio, "hwc-work", old),
-        "bg-current",
-      );
-    }
-    // A known retired thread from a finished record has no live destination.
-    assert.strictEqual(
-      TrackerHub.scheduledTaskSuccessorFromHub(folio, "hwc-work", "bg-dead"),
-      undefined,
-    );
-    // The current thread, unrelated threads, and other hosts need no redirect.
-    for (const [host, threadId] of [
-      ["hwc-work", "bg-current"],
-      ["hwc-work", "thread:unrelated"],
-      ["hwc-work", "bg-plain"],
-      ["hwc-home", "bg-first"],
-    ] as const) {
-      assert.strictEqual(TrackerHub.scheduledTaskSuccessorFromHub(folio, host, threadId), null);
-    }
-
-    const bg = (slug: string, n: number) =>
-      `tracker-bg-${slug}-00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
-    const longPrefix = "dx1-agent-22mx6tqupiur-jy2bzegnljqptur6nucf--7b2";
-    const longA = `${longPrefix}8ad01`;
-    const longB = `${longPrefix}9be02`;
-    const rotated = {
-      projects: {
-        "datax-orchestrator": {
-          id: "datax-orchestrator",
-          status: "active",
-          backgroundThread: {
-            host: "hwc-work",
-            threadId: bg("datax-orchestrator", 35),
-            earlier: Array.from({ length: 32 }, (_, index) => bg("datax-orchestrator", index + 3)),
-          },
-        },
-        datax: {
-          id: "datax",
-          status: "active",
-          backgroundThread: { host: "hwc-work", threadId: bg("datax", 9) },
-        },
-        "personal-orchestrator": {
-          id: "personal-orchestrator",
-          status: "active",
-          backgroundThread: {
-            host: "hwc-home",
-            threadId: bg("personal-orchestrator", 4),
-            earlier: [bg("personal-orchestrator", 3)],
-          },
-        },
-        "scout-orchestrator": {
-          id: "scout-orchestrator",
-          status: "superseded",
-          backgroundThread: {
-            host: "hwc-work",
-            threadId: bg("scout-orchestrator", 40),
-            earlier: Array.from({ length: 32 }, (_, index) => bg("scout-orchestrator", index + 8)),
-          },
-        },
-        "unlinked-orchestrator": {
-          id: "unlinked-orchestrator",
-          status: "active",
-          backgroundThread: null,
-        },
-        [longA]: {
-          id: longA,
-          status: "active",
-          backgroundThread: {
-            host: "hwc-work",
-            threadId: bg(longPrefix, 50),
-            earlier: [bg(longPrefix, 49)],
-          },
-        },
-        [longB]: {
-          id: longB,
-          status: "complete",
-          backgroundThread: null,
+          thread: { host: "hwc-work", threadId: "closed", earlier: ["dead"] },
         },
       },
     };
-    assert.strictEqual(
-      TrackerHub.scheduledTaskSuccessorFromHub(rotated, "hwc-work", bg("datax-orchestrator", 0)),
-      bg("datax-orchestrator", 35),
-    );
-    assert.strictEqual(
-      TrackerHub.scheduledTaskSuccessorFromHub(rotated, "hwc-work", bg("datax", 0)),
-      bg("datax", 9),
-    );
-    assert.strictEqual(
-      TrackerHub.scheduledTaskSuccessorFromHub(rotated, "hwc-work", bg("datax-orchestrator", 35)),
-      null,
-    );
-    assert.strictEqual(
-      TrackerHub.scheduledTaskSuccessorFromHub(rotated, "hwc-home", bg("personal-orchestrator", 0)),
-      bg("personal-orchestrator", 4),
-    );
-    assert.strictEqual(
-      TrackerHub.scheduledTaskSuccessorFromHub(rotated, "hwc-work", bg(longPrefix, 49)),
-      bg(longPrefix, 50),
-    );
-    for (const retiredWithoutDestination of [
-      bg("scout-orchestrator", 0),
-      bg("scout-orchestrator", 40),
-      bg("personal-orchestrator", 0),
-      bg("unlinked-orchestrator", 0),
-      bg("missing-orchestrator", 0),
-      bg(longPrefix, 0),
-    ]) {
-      assert.strictEqual(
-        TrackerHub.scheduledTaskSuccessorFromHub(rotated, "hwc-work", retiredWithoutDestination),
-        undefined,
-      );
-    }
+    const lookup = (threadId: string, host = "hwc-work") =>
+      TrackerHub.scheduledTaskSuccessorFromHub(folio, host, threadId);
+    assert.strictEqual(lookup("dead"), undefined);
+    assert.strictEqual(lookup("tracker-bg-lane-old"), undefined);
+    assert.strictEqual(lookup("tracker-bg-promoted"), null);
+    assert.strictEqual(lookup("thread:unrelated"), null);
+    assert.strictEqual(lookup("dead", "hwc-home"), null);
   });
 
   it("reads a ticket summary and refuses one without an id, title or domain", () => {

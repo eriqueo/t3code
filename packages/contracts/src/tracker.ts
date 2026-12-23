@@ -122,8 +122,10 @@ export type TrackerCatalogueDomain = typeof TrackerCatalogueDomain.Type;
 
 export const TrackerAutomationSummary = Schema.Struct({
   enabled: Schema.Boolean,
-  weeklyTokensUsed: Schema.optionalKey(Schema.Number),
-  weeklyTokensCap: Schema.optionalKey(Schema.Number),
+  /** Input plus output tokens providers reported this week; usage only, it blocks nothing. */
+  weeklyReportedTokens: Schema.optionalKey(Schema.Number),
+  /** The part of `weeklyReportedTokens` read from cache. */
+  weeklyCachedInputTokens: Schema.optionalKey(Schema.Number),
   weeklyAttemptsUsed: Schema.optionalKey(Schema.Number),
   weeklyAttemptsCap: Schema.optionalKey(Schema.Number),
 });
@@ -137,7 +139,7 @@ export const TrackerPortfolio = Schema.Struct({
   today: Schema.String,
   liveCap: Schema.NullOr(Schema.Number),
   liveProjects: Schema.Number,
-  /** Global unattended automation stop and weekly budget from the hub; absent on older servers. */
+  /** Global unattended automation stop, weekly start guard and recorded usage from the hub; absent on older servers. */
   automation: Schema.optionalKey(Schema.NullOr(TrackerAutomationSummary)),
   domains: Schema.Array(TrackerDomain),
   works: Schema.Array(TrackerWorkSummary),
@@ -872,7 +874,7 @@ export const TrackerDomainPulse = Schema.Struct({
   permissionGrants: Schema.optionalKey(Schema.Array(TrackerPermissionGrantSummary)),
   /** Trains, watches and soaks in this domain; absent on older hubs. */
   holds: Schema.optionalKey(TrackerDomainHolds),
-  /** True while the domain orchestrator's background sweep is pending delivery or actively running. */
+  /** True while the domain orchestrator's sweep is pending delivery or actively running. */
   sweepActive: Schema.optionalKey(Schema.Boolean),
   /** With `sweepActive`: `queued` (wake not yet delivered) or `running`. */
   sweepState: Schema.optionalKey(Schema.Literals(["queued", "running"])),

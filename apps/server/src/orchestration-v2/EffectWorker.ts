@@ -133,8 +133,6 @@ export const layerExecutor: Layer.Layer<
           threadId: effect.threadId,
           runId,
           willRetry,
-          probeAutomaticStart:
-            effect.lastError?.startsWith(EffectOutbox.AUTOMATIC_START_HOLD_PREFIX) === true,
         })
         .pipe(
           Effect.catchCauseIf(

@@ -564,25 +564,10 @@ const layerProjectDeletionTest = Layer.mergeAll(
   Layer.provideMerge(layerPlatformTest),
 );
 
-const agedOutBackground = (slug: string, n: number) =>
-  `tracker-bg-${slug}-00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
-
 it.effect.each([
   { from: "prior-foreground", to: "current-foreground", archive: true, hub: "healthy" },
   { from: "prior-foreground", to: "current-foreground", archive: false, hub: "healthy" },
-  { from: "tracker-bg-prior", to: "tracker-bg-current", archive: true, hub: "healthy" },
-  {
-    from: agedOutBackground("datax-orchestrator", 0),
-    to: agedOutBackground("datax-orchestrator", 35),
-    archive: true,
-    hub: "healthy",
-  },
-  {
-    from: agedOutBackground("scout-orchestrator", 0),
-    to: null,
-    archive: true,
-    hub: "healthy",
-  },
+  { from: "tracker-bg-lane-retired", to: null, archive: true, hub: "healthy" },
   { from: "unrelated", to: "unrelated", archive: true, hub: "healthy" },
   { from: "prior-foreground", to: null, archive: true, hub: "unreachable" },
   { from: "prior-foreground", to: null, archive: true, hub: "unreachable-gated" },
@@ -620,33 +605,6 @@ it.effect.each([
           lane: {
             status: "active",
             thread: { host, threadId: "current-foreground", earlier: ["prior-foreground"] },
-            backgroundThread: {
-              host,
-              threadId: "tracker-bg-current",
-              earlier: ["tracker-bg-prior"],
-            },
-          },
-          "datax-orchestrator": {
-            id: "datax-orchestrator",
-            status: "active",
-            backgroundThread: {
-              host,
-              threadId: agedOutBackground("datax-orchestrator", 35),
-              earlier: Array.from({ length: 32 }, (_, index) =>
-                agedOutBackground("datax-orchestrator", index + 3),
-              ),
-            },
-          },
-          "scout-orchestrator": {
-            id: "scout-orchestrator",
-            status: "superseded",
-            backgroundThread: {
-              host,
-              threadId: agedOutBackground("scout-orchestrator", 35),
-              earlier: Array.from({ length: 32 }, (_, index) =>
-                agedOutBackground("scout-orchestrator", index + 3),
-              ),
-            },
           },
           ...(hub === "ambiguous"
             ? {

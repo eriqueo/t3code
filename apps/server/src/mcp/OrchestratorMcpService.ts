@@ -3275,292 +3275,286 @@ const make = Effect.gen(function* () {
         },
       };
     }),
-    delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(
-      function* (callerScope, input, options) {
-        const title = firstLineTitle(input.title);
-        const { worktreeBase } = input;
-        const environmentId =
-          input.target === undefined
-            ? undefined
-            : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
-        if (input.target !== undefined && environmentId !== undefined) {
-          yield* requireCapability(callerScope);
-          const scope = yield* requireThreadScope(callerScope, "delegate_task");
-          if (worktreeBase !== undefined) {
-            return yield* failure("invalid_request", "worktreeBase is only for local delegation.");
-          }
-          // The task's child runs as an ordinary thread there; this thread keeps the task.
-          const { taskId } = yield* remoteDelegation.delegate(scope, {
-            ...input,
-            ...(title === undefined ? {} : { title }),
-            target: { ...input.target, environmentId },
-          });
-          return yield* input.mode === "wait"
-            ? awaitTask(scope, taskId, taskId, input.timeoutMs)
-            : readTask(scope, taskId, false, true);
+    delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (caller, input, opts) {
+      const title = firstLineTitle(input.title);
+      const { worktreeBase } = input;
+      const environmentId =
+        input.target === undefined
+          ? undefined
+          : PeerForwarding.remoteTarget(caller, input.target.environmentId);
+      if (input.target !== undefined && environmentId !== undefined) {
+        yield* requireCapability(caller);
+        const scope = yield* requireThreadScope(caller, "delegate_task");
+        if (worktreeBase !== undefined) {
+          return yield* failure("invalid_request", "worktreeBase is only for local delegation.");
         }
-        const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
-        // A child in another local project works in its own checkout of that project.
-        const otherProjectId =
-          input.target?.projectId !== undefined &&
-          input.target.projectId !== parent.thread.projectId
-            ? input.target.projectId
-            : undefined;
-        if (
-          worktreeBase !== undefined &&
-          (otherProjectId === undefined || input.isolation !== "worktree")
-        ) {
-          return yield* failure(
-            "invalid_request",
-            'worktreeBase requires isolation "worktree" and a different local target.projectId.',
-          );
-        }
-        if (otherProjectId !== undefined && input.isolation !== "worktree") {
-          return yield* failure(
-            "invalid_request",
-            'A local task in another project runs in its own checkout of that project. Pass isolation "worktree" with target.projectId, or omit target.projectId to run in this thread\'s project.',
-          );
-        }
-        const otherProject =
-          otherProjectId === undefined ? undefined : yield* requireProject(otherProjectId);
-        const parentRun =
-          ThreadManagementService.latestActiveRun(parent) ??
-          (yield* backgroundSubagentRun(scope, parent.thread.id));
-        if (
-          parentRun === undefined ||
-          parentRun.rootNodeId === null ||
-          parentRun.providerInstanceId !== scope.thread.providerInstanceId
-        ) {
-          return yield* failure(
-            "parent_not_active",
-            "Delegated tasks require an active run owned by this MCP provider session.",
-          );
-        }
-        const providers = yield* loadProviders;
-        const key = yield* requestKey(input.clientRequestId);
-        const commandId = stableCommandId({
-          scope,
-          requestKey: key,
-          operation: "delegate-task",
+        // The task's child runs as an ordinary thread there; this thread keeps the task.
+        const { taskId } = yield* remoteDelegation.delegate(scope, {
+          ...input,
+          ...(title === undefined ? {} : { title }),
+          target: { ...input.target, environmentId },
         });
-        const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
-        // Refused here, or the child appears started and then fails to resolve its repository.
-        if (otherProject !== undefined && !isRetryOfAcceptedDelegation) {
-          const readableFolder = yield* fileSystem.stat(otherProject.workspaceRoot).pipe(
-            Effect.flatMap((info) =>
-              info.type === "Directory"
-                ? fileSystem
-                    .access(otherProject.workspaceRoot, { readable: true })
-                    .pipe(Effect.as(true))
-                : Effect.succeed(false),
+        return yield* input.mode === "wait"
+          ? awaitTask(scope, taskId, taskId, input.timeoutMs)
+          : readTask(scope, taskId, false, true);
+      }
+      const { scope, parent } = yield* loadThreadCaller(caller, "delegate_task");
+      // A child in another local project works in its own checkout of that project.
+      const otherProjectId =
+        input.target?.projectId !== undefined && input.target.projectId !== parent.thread.projectId
+          ? input.target.projectId
+          : undefined;
+      if (
+        worktreeBase !== undefined &&
+        (otherProjectId === undefined || input.isolation !== "worktree")
+      ) {
+        return yield* failure(
+          "invalid_request",
+          'worktreeBase requires isolation "worktree" and a different local target.projectId.',
+        );
+      }
+      if (otherProjectId !== undefined && input.isolation !== "worktree") {
+        return yield* failure(
+          "invalid_request",
+          'A local task in another project runs in its own checkout of that project. Pass isolation "worktree" with target.projectId, or omit target.projectId to run in this thread\'s project.',
+        );
+      }
+      const otherProject =
+        otherProjectId === undefined ? undefined : yield* requireProject(otherProjectId);
+      const parentRun =
+        ThreadManagementService.latestActiveRun(parent) ??
+        (yield* backgroundSubagentRun(scope, parent.thread.id));
+      if (
+        parentRun === undefined ||
+        parentRun.rootNodeId === null ||
+        parentRun.providerInstanceId !== scope.thread.providerInstanceId
+      ) {
+        return yield* failure(
+          "parent_not_active",
+          "Delegated tasks require an active run owned by this MCP provider session.",
+        );
+      }
+      const providers = yield* loadProviders;
+      const key = yield* requestKey(input.clientRequestId);
+      const commandId = stableCommandId({
+        scope,
+        requestKey: key,
+        operation: "delegate-task",
+      });
+      const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
+      // Refused here, or the child appears started and then fails to resolve its repository.
+      if (otherProject !== undefined && !isRetryOfAcceptedDelegation) {
+        const readableFolder = yield* fileSystem.stat(otherProject.workspaceRoot).pipe(
+          Effect.flatMap((info) =>
+            info.type === "Directory"
+              ? fileSystem
+                  .access(otherProject.workspaceRoot, { readable: true })
+                  .pipe(Effect.as(true))
+              : Effect.succeed(false),
+          ),
+          Effect.orElseSucceed(() => false),
+        );
+        if (!readableFolder) {
+          return yield* failure(
+            "invalid_request",
+            `Project "${otherProject.title}" needs a readable folder at ${otherProject.workspaceRoot}. Restore the folder or its permissions, or pass a different target.projectId.`,
+          );
+        }
+      }
+      const target = yield* resolveTargetRechecking({
+        // Provider enablement and workspace models come from the project the child runs in.
+        parent:
+          otherProjectId === undefined
+            ? parent
+            : { thread: { ...parent.thread, projectId: otherProjectId } },
+        target: input.target,
+        providers,
+        cwd: otherProject?.workspaceRoot ?? (yield* parentWorkspaceCwd(parent)),
+        skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
+        skipAgentModeRefusal: isRetryOfAcceptedDelegation,
+      });
+      const runtimeMode = yield* resolveRuntimeMode(
+        parent.thread.runtimeMode,
+        input.runtimeMode,
+        target,
+      );
+      const interactionMode = yield* resolveInteractionMode(
+        parent.thread.interactionMode,
+        input.interactionMode,
+      );
+      let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
+      if (otherProjectId !== undefined) {
+        workspaceStrategy = { type: "worktree", ...(worktreeBase ?? { baseRef: "HEAD" }) };
+      } else if (
+        input.isolation === "worktree" &&
+        !isRetryOfAcceptedDelegation &&
+        (yield* threadLaunch.isNonGitProject(parent.thread.projectId))
+      ) {
+        const repositories = yield* threadLaunch
+          .childWorktreeRepositories({
+            projectId: parent.thread.projectId,
+            parentWorktreePath: parent.thread.worktreePath,
+          })
+          .pipe(
+            Effect.mapError((error) =>
+              failure(
+                "invalid_request",
+                `${error.detail} Use isolation "shared" to work in the parent's folder.`,
+              ),
             ),
-            Effect.orElseSucceed(() => false),
           );
-          if (!readableFolder) {
-            return yield* failure(
-              "invalid_request",
-              `Project "${otherProject.title}" needs a readable folder at ${otherProject.workspaceRoot}. Restore the folder or its permissions, or pass a different target.projectId.`,
+        // A plain project folder has no commit of its own: each repository starts from the
+        // parent's branch where it has it, and `HEAD` leaves it on its default branch.
+        workspaceStrategy = {
+          type: "worktree",
+          baseRef: parent.thread.branch ?? "HEAD",
+          ...(repositories === undefined ? {} : { repositories }),
+        };
+      } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
+        const project = yield* requireProject(parent.thread.projectId);
+        const base = yield* gitDriver
+          .resolveCommit({
+            cwd: parent.thread.worktreePath ?? project.workspaceRoot,
+            revision: "HEAD",
+          })
+          .pipe(
+            Effect.mapError(() =>
+              failure("invalid_request", "Unable to resolve the parent checkout commit."),
+            ),
+          );
+        // Launch preparation creates the worktree from the project root, so a
+        // parent checkout in another repository (such as a Git folder inside
+        // Scratch) would hand it a commit it cannot find.
+        if (parent.thread.worktreePath !== null) {
+          yield* gitDriver
+            .resolveCommit({ cwd: project.workspaceRoot, revision: base.commitSha })
+            .pipe(
+              Effect.mapError(() =>
+                failure(
+                  "invalid_request",
+                  `Isolation "worktree" creates the child checkout in project "${project.title}" (${project.workspaceRoot}), which does not contain the parent checkout's commit. Use isolation "shared" to work in the parent's checkout.`,
+                ),
+              ),
             );
-          }
         }
-        const target = yield* resolveTargetRechecking({
-          // Provider enablement and workspace models come from the project the child runs in.
-          parent:
-            otherProjectId === undefined
-              ? parent
-              : { thread: { ...parent.thread, projectId: otherProjectId } },
-          target: input.target,
-          providers,
-          cwd: otherProject?.workspaceRoot ?? (yield* parentWorkspaceCwd(parent)),
-          skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
-          skipAgentModeRefusal: isRetryOfAcceptedDelegation,
-        });
-        const runtimeMode = yield* resolveRuntimeMode(
-          parent.thread.runtimeMode,
-          input.runtimeMode,
-          target,
-        );
-        const interactionMode = yield* resolveInteractionMode(
-          parent.thread.interactionMode,
-          input.interactionMode,
-        );
-        let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
-        if (otherProjectId !== undefined) {
-          workspaceStrategy = { type: "worktree", ...(worktreeBase ?? { baseRef: "HEAD" }) };
-        } else if (
-          input.isolation === "worktree" &&
-          !isRetryOfAcceptedDelegation &&
-          (yield* threadLaunch.isNonGitProject(parent.thread.projectId))
-        ) {
-          const repositories = yield* threadLaunch
-            .childWorktreeRepositories({
-              projectId: parent.thread.projectId,
-              parentWorktreePath: parent.thread.worktreePath,
+        // Other repositories in the project can only match a branch name, so name the
+        // parent's branch when it still points at the parent's commit.
+        const branch = parent.thread.branch;
+        const branchAtBase =
+          branch !== null &&
+          (yield* gitDriver
+            .resolveCommit({ cwd: project.workspaceRoot, revision: `refs/heads/${branch}` })
+            .pipe(
+              Effect.map((resolved) => resolved.commitSha === base.commitSha),
+              Effect.orElseSucceed(() => false),
+            ));
+        workspaceStrategy = {
+          type: "worktree",
+          baseRef: branchAtBase ? branch : base.commitSha,
+          startFromOrigin: false,
+        };
+      }
+      const parentNodeId = parentRun.rootNodeId;
+      // A retry of an accepted delegation replays its receipt and starts nothing new.
+      const runningLimit = isRetryOfAcceptedDelegation
+        ? null
+        : (yield* serverSettings.getSettings.pipe(
+            Effect.mapError(() =>
+              failure("orchestration_error", "Unable to read server settings."),
+            ),
+          )).maxRunningDelegatedTasks;
+      const withinRunningLimit = <A, E, R>(
+        dispatch: Effect.Effect<A, E, R>,
+      ): Effect.Effect<A, E | OrchestratorMcpFailure, R> =>
+        runningLimit === null
+          ? dispatch
+          : delegationAdmission.withPermits(1)(
+              Effect.gen(function* () {
+                // Counted from the projection the dispatch below commits to, so the next
+                // caller through this lock sees this task's run.
+                const running = yield* threadManagement
+                  .countRunningDelegatedTasks()
+                  .pipe(Effect.mapError(threadManagementFailure));
+                if (running >= runningLimit) {
+                  const environments = yield* opts?.reachableEnvironments ?? Effect.succeed([]);
+                  return yield* runningLimitFailure(runningLimit, running, environments);
+                }
+                return yield* dispatch;
+              }),
+            );
+      // The command commits the child's preparing run, which only this call
+      // prepares, so a caller that goes away must not stop it in between.
+      return yield* Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          // ThreadManagementService.dispatch is the chokepoint for this command
+          // type's own enablement check, using the same command id and its
+          // receipt-replay exemption, so no separate assert runs here.
+          const result = yield* threadManagement
+            .dispatch({
+              type: "delegated_task.request",
+              createdBy: "agent",
+              creationSource: "mcp",
+              commandId,
+              parentThreadId: scope.thread.threadId,
+              parentRunId: parentRun.id,
+              parentNodeId,
+              task: taskPrompt(input),
+              ...(title === undefined ? {} : { title }),
+              modelSelection: target.modelSelection,
+              runtimeMode,
+              interactionMode,
+              ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
+              ...(otherProjectId === undefined ? {} : { projectId: otherProjectId }),
+              // Async delegations wake the parent on every child terminal; wait
+              // delegations deliver through the blocking tool call until `awaitTask`
+              // gives up the wait (timeout, cancelled call) and upgrades the wake.
+              completionWake: input.mode === "wait" ? "settled_only" : "always",
             })
             .pipe(
               Effect.mapError((error) =>
-                failure(
-                  "invalid_request",
-                  `${error.detail} Use isolation "shared" to work in the parent's folder.`,
-                ),
+                error._tag === "ThreadManagementProviderInstanceDisabledError"
+                  ? threadManagementFailure(error)
+                  : failure(
+                      "orchestration_error",
+                      `Unable to create delegated task: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                    ),
               ),
+              withinRunningLimit,
             );
-          // A plain project folder has no commit of its own: each repository starts from the
-          // parent's branch where it has it, and `HEAD` leaves it on its default branch.
-          workspaceStrategy = {
-            type: "worktree",
-            baseRef: parent.thread.branch ?? "HEAD",
-            ...(repositories === undefined ? {} : { repositories }),
-          };
-        } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
-          const project = yield* requireProject(parent.thread.projectId);
-          const base = yield* gitDriver
-            .resolveCommit({
-              cwd: parent.thread.worktreePath ?? project.workspaceRoot,
-              revision: "HEAD",
-            })
-            .pipe(
-              Effect.mapError(() =>
-                failure("invalid_request", "Unable to resolve the parent checkout commit."),
-              ),
+          const taskEvent = result.storedEvents.find(
+            (stored) =>
+              stored.event.type === "subagent.updated" &&
+              stored.event.payload.origin === "app_owned",
+          );
+          if (taskEvent?.event.type !== "subagent.updated") {
+            return yield* failure(
+              "orchestration_error",
+              "Delegated task command did not produce a task projection.",
             );
-          // Launch preparation creates the worktree from the project root, so a
-          // parent checkout in another repository (such as a Git folder inside
-          // Scratch) would hand it a commit it cannot find.
-          if (parent.thread.worktreePath !== null) {
-            yield* gitDriver
-              .resolveCommit({ cwd: project.workspaceRoot, revision: base.commitSha })
-              .pipe(
-                Effect.mapError(() =>
-                  failure(
-                    "invalid_request",
-                    `Isolation "worktree" creates the child checkout in project "${project.title}" (${project.workspaceRoot}), which does not contain the parent checkout's commit. Use isolation "shared" to work in the parent's checkout.`,
-                  ),
-                ),
-              );
           }
-          // Other repositories in the project can only match a branch name, so name the
-          // parent's branch when it still points at the parent's commit.
-          const branch = parent.thread.branch;
-          const branchAtBase =
-            branch !== null &&
-            (yield* gitDriver
-              .resolveCommit({ cwd: project.workspaceRoot, revision: `refs/heads/${branch}` })
-              .pipe(
-                Effect.map((resolved) => resolved.commitSha === base.commitSha),
-                Effect.orElseSucceed(() => false),
-              ));
-          workspaceStrategy = {
-            type: "worktree",
-            baseRef: branchAtBase ? branch : base.commitSha,
-            startFromOrigin: false,
-          };
-        }
-        const parentNodeId = parentRun.rootNodeId;
-        // A retry of an accepted delegation replays its receipt and starts nothing new.
-        const runningLimit = isRetryOfAcceptedDelegation
-          ? null
-          : (yield* serverSettings.getSettings.pipe(
-              Effect.mapError(() =>
-                failure("orchestration_error", "Unable to read server settings."),
-              ),
-            )).maxRunningDelegatedTasks;
-        const withinRunningLimit = <A, E, R>(
-          dispatch: Effect.Effect<A, E, R>,
-        ): Effect.Effect<A, E | OrchestratorMcpFailure, R> =>
-          runningLimit === null
-            ? dispatch
-            : delegationAdmission.withPermits(1)(
-                Effect.gen(function* () {
-                  // Counted from the projection the dispatch below commits to, so the next
-                  // caller through this lock sees this task's run.
-                  const running = yield* threadManagement
-                    .countRunningDelegatedTasks()
-                    .pipe(Effect.mapError(threadManagementFailure));
-                  if (running >= runningLimit) {
-                    const environments = yield* (
-                      options?.reachableEnvironments ?? Effect.succeed([])
-                    );
-                    return yield* runningLimitFailure(runningLimit, running, environments);
-                  }
-                  return yield* dispatch;
-                }),
-              );
-        // The command commits the child's preparing run, which only this call
-        // prepares, so a caller that goes away must not stop it in between.
-        return yield* Effect.uninterruptibleMask((restore) =>
-          Effect.gen(function* () {
-            // ThreadManagementService.dispatch is the chokepoint for this command
-            // type's own enablement check, using the same command id and its
-            // receipt-replay exemption, so no separate assert runs here.
-            const result = yield* withinRunningLimit(
-              threadManagement
-                .dispatch({
-                  type: "delegated_task.request",
-                  createdBy: "agent",
-                  creationSource: "mcp",
-                  commandId,
-                  parentThreadId: scope.thread.threadId,
-                  parentRunId: parentRun.id,
-                  parentNodeId,
-                  task: taskPrompt(input),
-                  ...(title === undefined ? {} : { title }),
-                  modelSelection: target.modelSelection,
-                  runtimeMode,
-                  interactionMode,
-                  ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
-                  ...(otherProjectId === undefined ? {} : { projectId: otherProjectId }),
-                  // Async delegations wake the parent on every child terminal; wait
-                  // delegations deliver through the blocking tool call until `awaitTask`
-                  // gives up the wait (timeout, cancelled call) and upgrades the wake.
-                  completionWake: input.mode === "wait" ? "settled_only" : "always",
-                })
-                .pipe(
-                  Effect.mapError((error) =>
-                    error._tag === "ThreadManagementProviderInstanceDisabledError"
-                      ? threadManagementFailure(error)
-                      : failure(
-                          "orchestration_error",
-                          `Unable to create delegated task: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
-                        ),
-                  ),
-                ),
-            );
-            const taskEvent = result.storedEvents.find(
-              (stored) =>
-                stored.event.type === "subagent.updated" &&
-                stored.event.payload.origin === "app_owned",
-            );
-            if (taskEvent?.event.type !== "subagent.updated") {
-              return yield* failure(
-                "orchestration_error",
-                "Delegated task command did not produce a task projection.",
-              );
-            }
-            const taskId = taskEvent.event.payload.id;
-            const childThreadId = taskEvent.event.payload.childThreadId;
-            const childRunEvent = result.storedEvents.find(
-              (stored) =>
-                stored.event.type === "run.created" && stored.event.threadId === childThreadId,
-            );
-            if (
-              childThreadId !== null &&
-              childRunEvent?.event.type === "run.created" &&
-              childRunEvent.event.payload.workspacePreparation !== undefined
-            ) {
-              yield* threadLaunch.prepareRun({
-                commandId,
-                threadId: childThreadId,
-                runId: childRunEvent.event.payload.id,
-              });
-            }
-            return yield* input.mode === "wait"
-              ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
-              : restore(readTask(scope, taskId, false, true));
-          }),
-        );
-      },
-    ),
+          const taskId = taskEvent.event.payload.id;
+          const childThreadId = taskEvent.event.payload.childThreadId;
+          const childRunEvent = result.storedEvents.find(
+            (stored) =>
+              stored.event.type === "run.created" && stored.event.threadId === childThreadId,
+          );
+          if (
+            childThreadId !== null &&
+            childRunEvent?.event.type === "run.created" &&
+            childRunEvent.event.payload.workspacePreparation !== undefined
+          ) {
+            yield* threadLaunch.prepareRun({
+              commandId,
+              threadId: childThreadId,
+              runId: childRunEvent.event.payload.id,
+            });
+          }
+          return yield* input.mode === "wait"
+            ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
+            : restore(readTask(scope, taskId, false, true));
+        }),
+      );
+    }),
     taskStatus: Effect.fn("OrchestratorMcpService.taskStatus")(function* (callerScope, taskId) {
       const scope = yield* requireThreadScope(callerScope, "task_status");
       return yield* readTask(scope, taskId, false, true);

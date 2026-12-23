@@ -1514,7 +1514,7 @@ it("says the timers could not be read instead of showing none", async () => {
     .element(screen.getByText("Timers could not be read from this T3 server, so none are listed."))
     .toBeVisible();
   await expect
-    .element(screen.getByText("No soaks or dated waits. Timers could not be read."))
+    .element(screen.getByText("No timers or dated waits. Timers could not be read."))
     .toBeVisible();
   await expect
     .element(

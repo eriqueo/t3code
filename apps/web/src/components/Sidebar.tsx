@@ -3,11 +3,7 @@ import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { m } from "../i18n/messages";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
-import {
-  type EnvironmentId,
-  type ScopedProjectRef,
-  type TrackerWorkSummary,
-} from "@t3tools/contracts";
+import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import {
   dropThreadContext,
@@ -44,6 +40,7 @@ import {
   isThreadWorking,
 } from "@t3tools/client-runtime/state/thread-inbox";
 import {
+  deriveThreadListShelves,
   partitionThreadList,
   PROJECT_FOLDER_PREVIEW_COUNT,
   resolveOlderSettledScopes,
@@ -144,7 +141,7 @@ import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerAdvanceToNextThread } from "../advanceToNextThread";
 import { registerSettleAndAdvance, registerSnoozeAndAdvance } from "../settleAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
-import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
+import { useClientSettings } from "../hooks/useSettings";
 import { handleThreadPlacementMenuAction, readThreadPlacementMenu } from "../threadPlacement";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
@@ -170,11 +167,6 @@ import { environmentProjects } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useThreadSearch } from "../state/queries";
-import {
-  useTrackerEnvironmentId,
-  useSidebarPortfolio,
-  useTrackerThreadRecords,
-} from "../state/tracker";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import {
   readEnvironmentScope,
@@ -208,11 +200,8 @@ import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "..
 import { popOutThread } from "../threadPopoutActions";
 import {
   applySidebarThreadDrop,
-  trackerSidebarBranches,
   groupSidebarThreadsByProject,
   sidebarFolderExpansionKeys,
-  sidebarTrackerRowLabel,
-  type SidebarTrackerRecord,
   buildBulkTitleRegenerationContextMenuItem,
   buildBulkUnpinContextMenuItem,
   deleteSelectedThreadEntries,
@@ -227,8 +216,6 @@ import {
   resolveSidebarDropTarget,
   resolveSidebarDropVerb,
   resolveSidebarReorderableThreadKeys,
-  searchSidebarThreads,
-  sidebarSearchSubject,
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
   shouldNavigateAfterThreadPark,
@@ -281,12 +268,15 @@ import {
   useSidebarOutlines,
 } from "./sidebar/SidebarThreadGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
-import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
-import { SharedTooltipTrigger } from "./ui/shared-tooltip";
-
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
-
+import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
+import {
+  trackerFolderItems,
+  useTrackerSidebar,
+  type TrackerSidebarFolder,
+} from "./tracker/TrackerSidebar";
+import { searchSidebarThreads, sidebarSearchSubject } from "./tracker/trackerSidebar.logic";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
 import {
   composerDraftHasUserContent,
@@ -298,7 +288,6 @@ import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 import {
   SidebarSearchResultRow,
   SortableThreadRow,
-  TopStatusIcon,
   type SidebarProviderEntry,
   type SidebarSweepAction,
 } from "./sidebar/SidebarThreadRow";
@@ -309,9 +298,7 @@ import {
   useSidebarDrafts,
 } from "./sidebar/SidebarDraftBlock";
 import {
-  SidebarDomainFolderHeader,
   SidebarProjectFolderHeader,
-  sidebarDomainRowId,
   sidebarFolderRowId,
 } from "./sidebar/SidebarProjectFolderHeader";
 import {
@@ -414,7 +401,6 @@ function SidebarSortableContext({
 
 const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
 const EMPTY_THREADS: readonly EnvironmentThreadShell[] = [];
-const EMPTY_WORKS: readonly TrackerWorkSummary[] = [];
 const EMPTY_DRAFT_IDS: readonly DraftId[] = [];
 
 const REVEAL_ROW_CLASS_NAME =
@@ -453,47 +439,6 @@ interface SidebarThreadPartitionInput {
   // on the clock, so the minute tick, the precise snooze-wake tick and the inbox
   // tracker's expiry version are inputs: a new key repartitions.
   readonly clockKey: string;
-}
-
-/** A boring sidebar heading over active threads: a project folder, or a tracker domain. */
-type SidebarFolderSource =
-  | {
-      readonly kind: "project";
-      readonly rowId: string;
-      readonly expansionKeys: readonly string[];
-      readonly group: SidebarProjectSnapshot;
-      readonly threads: readonly EnvironmentThreadShell[];
-    }
-  | {
-      readonly kind: "domain";
-      readonly rowId: string;
-      readonly expansionKeys: readonly string[];
-      /** Null for "Not tracked". */
-      readonly domain: string | null;
-      readonly label: string;
-      readonly subdomain: string | null;
-      readonly orchestratorWorkId?: string | null | undefined;
-      readonly parentRow: string | null;
-      readonly works: readonly TrackerWorkSummary[];
-      readonly threads: readonly EnvironmentThreadShell[];
-    };
-
-type SidebarFolder =
-  | (Extract<SidebarFolderSource, { readonly kind: "project" }> & {
-      readonly collapsed: boolean;
-      readonly hiddenThreads: readonly EnvironmentThreadShell[];
-      readonly canShowLess: boolean;
-    })
-  | (Extract<SidebarFolderSource, { readonly kind: "domain" }> & {
-      readonly collapsed: boolean;
-      readonly hiddenThreads: readonly EnvironmentThreadShell[];
-      readonly hiddenWorks: readonly TrackerWorkSummary[];
-      readonly hiddenNeedsAttention: boolean;
-    });
-
-// Kept with the project folders' open state, under keys no project key can take.
-function sidebarDomainExpansionKey(domain: string | null): string {
-  return `tracker-domain:${domain ?? ""}`;
 }
 
 function scrollSidebarToTop(content: HTMLElement | null) {
@@ -542,9 +487,6 @@ function useSidebarThreads(input: {
   readonly folderGroups: readonly SidebarProjectSnapshot[] | null;
   // Keeps folders with no active threads, so a project the user filtered to or pinned can start one.
   readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
-  // Each thread's tracker record once a hub has answered; boring mode then heads active
-  // threads by tracker domain instead of project folder. Null keeps the project folders.
-  readonly trackerRecords: ReadonlyMap<string, SidebarTrackerRecord> | null;
 }) {
   const {
     projectScopeKey,
@@ -558,13 +500,11 @@ function useSidebarThreads(input: {
     departingThreadKey,
     folderGroups,
     keepEmptyFolders: keepEmpty,
-    trackerRecords,
   } = input;
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
   // Folders already separate the work, so boring mode has no Working shelf.
   const workingShelfEnabled =
     useClientSettings((s) => s.sidebarWorkingShelfEnabled) && folderGroups === null;
-  const messages = useMessages();
   const inboxReturnsVersion = useSyncExternalStore(
     inboxReturns.subscribe,
     inboxReturns.getSnapshot,
@@ -626,166 +566,69 @@ function useSidebarThreads(input: {
     expanded: settledShelfExpanded,
     visibleCount: settledVisibleCount,
   });
-  const listedSettledThreads = settledThreads.filter(olderSettledShelf.isListed);
-  useOlderSettledShelfGrowth(olderSettledShelf, listedSettledThreads);
-  const settledCount =
-    settledThreads.length + olderSettledShelf.unloadedCount(partition.visibleThreads);
-  const visibleSettledThreads = (() => {
-    const visible = listedSettledThreads.slice(0, settledVisibleCount);
-    if (
-      shelfRouteThreadKey !== null &&
-      !visible.some((thread) => threadShellKey(thread) === shelfRouteThreadKey)
-    ) {
-      const routeThread = settledThreads.find(
-        (thread) => threadShellKey(thread) === shelfRouteThreadKey,
-      );
-      if (routeThread !== undefined) visible.push(routeThread);
-    }
-    return visible.length === settledThreads.length ? settledThreads : visible;
-  })();
-  const hiddenSettledCount = Math.max(0, settledCount - visibleSettledThreads.length);
-  const renderedSettledThreads = settledShelfExpanded
-    ? visibleSettledThreads
-    : routeThreadOnly(visibleSettledThreads, shelfRouteThreadKey);
-  const visibleSnoozedThreads = snoozedShelfExpanded
-    ? snoozedThreads
-    : routeThreadOnly(snoozedThreads, shelfRouteThreadKey);
-  const visibleWorkingThreads = workingShelfExpanded
-    ? workingThreads
-    : routeThreadOnly(workingThreads, routeRowThreadKey);
-  const groupedByTracker = folderGroups !== null && trackerRecords !== null;
-  const hub = useTrackerEnvironmentId();
-  const portfolio = useSidebarPortfolio(groupedByTracker && projectScopeKey === null ? hub : null);
-  const preferredOrder = useClientSettings((settings) => settings.sidebarDomainOrder);
-  const [needsYou, setNeedsYou] = useState(false);
-  const filtering = groupedByTracker && portfolio !== null && needsYou;
-  const branches = groupedByTracker
-    ? trackerSidebarBranches(
-        activeThreads,
-        (thread) => trackerRecords.get(threadShellKey(thread)) ?? null,
-        portfolio,
-        preferredOrder,
-        filtering,
-        messages,
-        (thread) => (thread.pendingDecisionCount ?? 0) > 0,
-      )
-    : [];
-  const domainIds = branches.flatMap((branch) =>
-    branch.subdomain === null && branch.domain !== null ? [branch.domain] : [],
-  );
-  const moveDomain = (domain: string, direction: number) => {
-    const visible = domainIds.indexOf(domain);
-    const neighbor = domainIds[visible + direction];
-    if (!neighbor) return;
-    const order = [...new Set([...preferredOrder, ...domainIds])];
-    const index = order.indexOf(domain);
-    const other = order.indexOf(neighbor);
-    [order[index], order[other]] = [neighbor, domain];
-    void updateClientSettings({ sidebarDomainOrder: order });
-  };
-  const workById = new Map((portfolio?.works ?? []).map((work) => [work.id, work] as const));
-  const folderSources: readonly SidebarFolderSource[] | null =
+  const shelves = deriveThreadListShelves({
+    workingThreads,
+    snoozedThreads,
+    settledThreads,
+    workingShelfExpanded,
+    snoozedShelfExpanded,
+    settledShelfExpanded,
+    workingRouteThreadKey: routeRowThreadKey,
+    parkedRouteThreadKey: shelfRouteThreadKey,
+    settledLimit: settledVisibleCount,
+    isListedSettled: olderSettledShelf.isListed,
+    unloadedSettledCount: olderSettledShelf.unloadedCount(partition.visibleThreads),
+  });
+  useOlderSettledShelfGrowth(olderSettledShelf, shelves.listedSettledThreads);
+  const {
+    settledCount,
+    hiddenSettledCount,
+    renderedSettledThreads,
+    visibleSnoozedThreads,
+    visibleWorkingThreads,
+  } = shelves;
+  const tracker = useTrackerSidebar({
+    environmentIds: [...serverConfigs.keys()],
+    enabled: folderGroups !== null,
+    scoped: projectScopeKey !== null,
+    activeThreads,
+    routeThreadKey: routeRowThreadKey,
+  });
+  const projectFolders =
     folderGroups === null
       ? null
-      : trackerRecords === null
-        ? groupSidebarThreadsByProject(folderGroups, activeThreads, keepEmpty).map((folder) => ({
-            kind: "project",
-            rowId: sidebarFolderRowId(folder.group.projectKey),
-            expansionKeys: sidebarFolderExpansionKeys(folder.group),
-            group: folder.group,
-            threads: folder.threads,
-          }))
-        : branches
-            .filter(
-              (branch) =>
-                !branch.subdomain ||
-                resolveProjectExpanded(projectExpandedById, [
-                  sidebarDomainExpansionKey(branch.domain),
-                ]),
-            )
-            .map((branch) => {
-              const root = sidebarDomainRowId(branch.domain);
-              const rowId = branch.subdomain ? root + "/" + branch.subdomain : root;
-              const domainCollapsed =
-                branch.subdomain === null &&
-                !resolveProjectExpanded(projectExpandedById, [
-                  sidebarDomainExpansionKey(branch.domain),
-                ]);
-              return {
-                ...branch,
-                threads: domainCollapsed
-                  ? branches
-                      .filter((child) => child.domain === branch.domain)
-                      .flatMap((child) => child.threads)
-                  : branch.threads,
-                works: domainCollapsed
-                  ? branches
-                      .filter((child) => child.domain === branch.domain)
-                      .flatMap((child) => child.works)
-                  : branch.works,
-                kind: "domain",
-                rowId,
-                parentRow: branch.subdomain ? root : null,
-                expansionKeys: [
-                  sidebarDomainExpansionKey(branch.domain) +
-                    (branch.subdomain ? "/" + branch.subdomain : ""),
-                ],
-              };
-            });
-  const projectFolders =
-    folderSources === null
-      ? null
-      : folderSources.map((folder): SidebarFolder => {
-          const collapsed = !resolveProjectExpanded(projectExpandedById, folder.expansionKeys);
-          const hiddenThreads = collapsed
-            ? folder.threads.filter((thread) => threadShellKey(thread) !== routeRowThreadKey)
-            : EMPTY_THREADS;
-          if (folder.kind === "project") {
-            const showAll = !collapsed && showAllFolderKeys.has(folder.group.projectKey);
-            // A closed folder previews nothing; either way the open thread stays listed.
-            const previewCount = collapsed ? 0 : PROJECT_FOLDER_PREVIEW_COUNT;
-            const tail = folder.threads.slice(previewCount);
-            const hidden = tail.filter((thread) => threadShellKey(thread) !== routeRowThreadKey);
-            const listsAll = showAll || hidden.length === 0;
-            return {
-              ...folder,
-              collapsed,
-              threads: listsAll
-                ? folder.threads
-                : [
-                    ...folder.threads.slice(0, previewCount),
-                    ...routeThreadOnly(tail, routeRowThreadKey),
-                  ],
-              hiddenThreads: listsAll ? EMPTY_THREADS : hidden,
-              canShowLess: showAll && hidden.length > 0,
-            };
-          }
-          const hiddenWorks = collapsed ? folder.works : EMPTY_WORKS;
-          const hiddenNeedsAttention =
-            collapsed &&
-            (hiddenWorks.some((work) => work.waitingOnYou) ||
-              hiddenThreads.some((thread) => {
-                if ((thread.pendingDecisionCount ?? 0) > 0) return true;
-                const workId = trackerRecords?.get(threadShellKey(thread))?.workId;
-                return workId ? workById.get(workId)?.waitingOnYou === true : false;
-              }));
+      : (tracker.folders === null
+          ? groupSidebarThreadsByProject(folderGroups, activeThreads, keepEmpty)
+          : []
+        ).map((folder) => {
+          const collapsed = !resolveProjectExpanded(
+            projectExpandedById,
+            sidebarFolderExpansionKeys(folder.group),
+          );
+          const showAll = !collapsed && showAllFolderKeys.has(folder.group.projectKey);
+          // A closed folder previews nothing; either way the open thread stays listed.
+          const previewCount = collapsed ? 0 : PROJECT_FOLDER_PREVIEW_COUNT;
+          const tail = folder.threads.slice(previewCount);
+          const hidden = tail.filter((thread) => threadShellKey(thread) !== routeRowThreadKey);
+          const listsAll = showAll || hidden.length === 0;
           return {
-            ...folder,
+            group: folder.group,
             collapsed,
-            // A closed folder still shows the open thread, and hints at the rest.
-            threads: collapsed
-              ? routeThreadOnly(folder.threads, routeRowThreadKey)
-              : folder.threads,
-            hiddenThreads,
-            hiddenWorks,
-            hiddenNeedsAttention,
+            threads: listsAll
+              ? folder.threads
+              : [
+                  ...folder.threads.slice(0, previewCount),
+                  ...routeThreadOnly(tail, routeRowThreadKey),
+                ],
+            hiddenThreads: listsAll ? EMPTY_THREADS : hidden,
+            canShowLess: showAll && hidden.length > 0,
           };
         });
   const orderedThreads = [
     ...pinnedThreads,
     ...(projectFolders === null
       ? activeThreads
-      : projectFolders.flatMap((folder) => folder.threads)),
+      : (tracker.folders ?? projectFolders).flatMap((folder) => folder.threads)),
     ...visibleWorkingThreads,
     ...visibleSnoozedThreads,
     ...renderedSettledThreads,
@@ -826,18 +669,9 @@ function useSidebarThreads(input: {
     workingShelfExpanded,
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
     projectFolders,
-    groupedByTracker,
-    trackerWorkById: workById,
+    tracker,
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
-      setProjectExpanded(keys, !resolveProjectExpanded(projectExpandedById, keys));
-    },
-    moveDomain,
-    domainIds,
-    needsYou: filtering,
-    setNeedsYou,
-    canFilterTracker: groupedByTracker && portfolio !== null,
-    toggleDomainFolder: (keys: readonly string[]) => {
       setProjectExpanded(keys, !resolveProjectExpanded(projectExpandedById, keys));
     },
     toggleProjectFolderShowAll: (projectKey: string) =>
@@ -1161,12 +995,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectDisplayNameByKey,
     projectIconFallbacksByKey,
   } = useSidebarLookups();
-  const trackerRecords = useTrackerThreadRecords([...serverConfigs.keys()]);
   const delegatedUnderParent = useDelegatedUnderParent();
   const router = useRouter();
-  const trackerWorkThreadKeys = new Map(
-    Array.from(trackerRecords ?? [], ([key, record]) => [record.workId, key] as const),
-  );
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
@@ -1552,15 +1382,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     workingShelfExpanded,
     toggleWorkingShelf,
     projectFolders,
-    groupedByTracker,
-    trackerWorkById,
+    tracker,
     toggleProjectFolder,
-    toggleDomainFolder,
-    moveDomain,
-    domainIds,
-    needsYou,
-    setNeedsYou,
-    canFilterTracker,
     toggleProjectFolderShowAll,
     renderedSettledThreads,
     visibleSnoozedThreads,
@@ -1592,15 +1415,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : null,
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
-    trackerRecords,
   });
-
-  // A project label is for display and search only. Keep custom titles (including support cases).
-  const trackerTitleFor = (thread: SidebarThreadSummary) => {
-    const record = trackerRecords?.get(threadShellKey(thread));
-    if (!record?.workId || thread.title !== record.workId) return undefined;
-    return record.workTitle ?? trackerWorkById.get(record.workId)?.title;
-  };
 
   const setThreadGroups = useSetThreadGroups();
   const { outlines, groupOutlines, groupOutlinesByGroup, toggleGroup, orderedThreadKeys } =
@@ -1647,7 +1462,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           threadSearch.matches,
           (match) => {
             const thread = threadByMatchKey.get(threadSearchMatchKey(match));
-            return thread ? sidebarSearchSubject(thread, trackerTitleFor(thread)) : undefined;
+            return thread ? sidebarSearchSubject(thread, tracker.titleFor(thread)) : undefined;
           },
           foldSearchQuery(threadSearchQuery),
           // oxlint-disable-next-line react/purity -- Recency ranking samples the clock when the search matches change; the compiler recomputes it only then.
@@ -1669,11 +1484,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   if (messageOrder !== shownMessageOrder) setShownMessageOrder(messageOrder);
   const { titleMatches: threadTitleResults, contentMatches: threadContentResults } =
     searchSidebarThreads(
-      searchableThreads,
+      searchCandidates,
       threadSearchQuery,
       new Set(messageOrder.keys),
       undefined,
-      trackerTitleFor,
+      tracker.titleFor,
     );
   const threadSearchResults = [...threadTitleResults, ...threadContentResults];
   // Only rows listed for their messages show one, and open find on it.
@@ -2445,7 +2260,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     });
   };
   const hasProjectFolders =
-    canFilterTracker || (projectFolders !== null && projectFolders.length > 0);
+    tracker.hasRows || (projectFolders !== null && projectFolders.length > 0);
   // Subscribe to draft content only when an otherwise empty sidebar could toggle its empty state.
   const canShowEmptyState =
     !isSearchingThreads &&
@@ -2513,8 +2328,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const pinnedRows = rowsOf(pinnedThreads, "pinned");
     items.push(...pinnedRows);
     items.push({ kind: "marker", marker: "pinned-divider" });
+    const activeRows = rowsOf(activeThreads, "active");
     items.push({ kind: "marker", marker: "active-placeholder" });
-    items.push(...rowsOf(activeThreads, "active"));
+    items.push(...activeRows);
     if (workingThreads.length > 0) {
       items.push({ kind: "marker", marker: "working-header" });
       items.push(...rowsOf(visibleWorkingThreads, "working"));
@@ -2565,9 +2381,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Only order, section, or draft changes need layout reads and motion.
   const listMotionLayoutKey = [
     sidebarListItemsKey,
-    projectFolders?.map((folder) => `${folder.rowId}:${folder.threads.length}`).join("\n") ?? "",
+    projectFolders
+      ?.map(
+        (folder) =>
+          `${folder.group.projectKey}:${folder.canShowLess}:${folder.threads.map(threadShellKey).join(",")}`,
+      )
+      .join("\n") ?? "",
+    tracker.layoutKey,
     draftIds.join("\n"),
-    routeDraftIdForRows ?? "",
   ].join("\0");
   const listMotionAnimate = dragState === null && sidebarListItems.length + draftIds.length > 0;
   // Cache on both fields so layout-key changes trigger the effect even when animate is unchanged.
@@ -3762,7 +3583,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     const isHighlighted = activeSearchResultIndex === index;
                     return (
                       <SidebarSearchResultRow
-                        trackerTitle={trackerTitleFor(thread)}
+                        trackerTitle={tracker.titleFor(thread)}
                         isSettled={settledThreadKeys.has(threadKey)}
                         key={threadKey}
                         thread={thread}
@@ -3911,10 +3732,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       section: SidebarSection,
                       // The tree row of the project folder this row sits in.
                       folderRow?: string,
-                      folderDomain?: {
-                        readonly subdomain: string | null;
-                        readonly orchestratorWorkId?: string | null | undefined;
-                      },
+                      trackerFolder?: TrackerSidebarFolder,
                     ) => {
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
@@ -3931,24 +3749,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           : isCard
                             ? "card"
                             : "slim";
-                      const trackerPlacement = !groupedByTracker
-                        ? null
-                        : section === "pinned"
-                          ? "pinned"
-                          : folderRow
-                            ? "grouped"
-                            : null;
-                      const trackerRecord = trackerRecords?.get(threadKey) ?? null;
-                      const trackerWorkId = trackerRecord?.workId ?? null;
-                      const isOrchestrator =
-                        folderDomain !== undefined &&
-                        folderDomain.subdomain === null &&
-                        folderDomain.orchestratorWorkId != null &&
-                        trackerWorkId === folderDomain.orchestratorWorkId;
-                      const trackerNeedsYou =
-                        trackerPlacement !== null &&
-                        trackerWorkId !== null &&
-                        trackerWorkById.get(trackerWorkId)?.waitingOnYou === true;
                       return (
                         <MemoSortableThreadRow
                           key={threadKey}
@@ -3961,17 +3761,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           thread={thread}
                           variant={rowVariant}
-                          trackerGrouped={trackerPlacement !== null}
-                          trackerTitle={trackerTitleFor(thread)}
-                          trackerLabel={
-                            trackerPlacement === "pinned"
-                              ? sidebarTrackerRowLabel(trackerRecord, "pinned")
-                              : isOrchestrator
-                                ? gt({ context: "tracker domain role" })`Orchestrator`
-                                : null
-                          }
-                          trackerRoot={isOrchestrator}
-                          trackerNeedsYou={trackerNeedsYou}
+                          {...tracker.rowProps(thread, section, trackerFolder)}
                           lastInGroup={
                             outline?.collapsed === true || outline?.members.at(-1) === thread
                           }
@@ -4181,147 +3971,29 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         continue;
                       }
                       if (projectFolders !== null && item.marker === "active-placeholder") {
-                        if (canFilterTracker) {
-                          items.push(
-                            <li key="filter-tracker">
-                              <button
-                                type="button"
-                                aria-pressed={needsYou}
-                                className="rounded px-2 py-1 text-xs text-muted-foreground hover:bg-sidebar-row-hover aria-pressed:bg-accent"
-                                onClick={() => setNeedsYou(!needsYou)}
-                              >
-                                <T>Needs you</T>
-                              </button>
-                            </li>,
-                          );
-                        }
+                        items.push(
+                          ...trackerFolderItems(tracker, navigateToThread, (thread, folder) =>
+                            renderThreadRow(thread, "active", folder.rowId, folder),
+                          ),
+                        );
                         for (const folder of projectFolders) {
+                          const folderRow = sidebarFolderRowId(folder.group.projectKey);
                           const showMore = !folder.collapsed && folder.hiddenThreads.length > 0;
                           items.push(
-                            folder.kind === "project" ? (
-                              <SidebarProjectFolderHeader
-                                key={folder.rowId}
-                                group={folder.group}
-                                collapsed={folder.collapsed}
-                                hiddenThreads={folder.hiddenThreads}
-                                onToggle={toggleProjectFolder}
-                                onNewThread={startThreadInProjectFolder}
-                                onContextMenu={handleProjectFolderContextMenu}
-                              />
-                            ) : (
-                              <SidebarDomainFolderHeader
-                                key={folder.rowId}
-                                domain={folder.domain}
-                                label={folder.label}
-                                collapsed={folder.collapsed}
-                                hiddenThreads={folder.hiddenThreads}
-                                hiddenWorksCount={folder.hiddenWorks.length}
-                                hiddenNeedsAttention={folder.hiddenNeedsAttention}
-                                subdomain={folder.subdomain}
-                                parentRow={folder.parentRow}
-                                rowId={folder.rowId}
-                                moveUp={
-                                  folder.domain &&
-                                  !folder.subdomain &&
-                                  domainIds.indexOf(folder.domain) > 0
-                                    ? () => moveDomain(folder.domain!, -1)
-                                    : undefined
-                                }
-                                moveDown={
-                                  folder.domain &&
-                                  !folder.subdomain &&
-                                  domainIds.indexOf(folder.domain) < domainIds.length - 1
-                                    ? () => moveDomain(folder.domain!, 1)
-                                    : undefined
-                                }
-                                onToggle={() => toggleDomainFolder(folder.expansionKeys)}
-                              />
-                            ),
+                            <SidebarProjectFolderHeader
+                              key={`project-folder:${folder.group.projectKey}`}
+                              group={folder.group}
+                              collapsed={folder.collapsed}
+                              hiddenThreads={folder.hiddenThreads}
+                              onToggle={toggleProjectFolder}
+                              onNewThread={startThreadInProjectFolder}
+                              onContextMenu={handleProjectFolderContextMenu}
+                            />,
                           );
-                          if (folder.kind === "domain" && !folder.collapsed) {
-                            for (const work of folder.works) {
-                              const refKey = trackerWorkThreadKeys.get(work.id);
-                              const ref = refKey ? parseScopedThreadKey(refKey) : null;
-                              const isOrchestrator =
-                                folder.subdomain === null && folder.orchestratorWorkId === work.id;
-                              const workName =
-                                work.title && work.title !== work.id
-                                  ? `${work.title}, ${work.id}`
-                                  : work.id;
-                              // A row without a thread has no run state of its own, only the hub's.
-                              const workingLabel =
-                                work.pulseState === "running"
-                                  ? gt({ context: "thread status" })`Working`
-                                  : null;
-                              const showWork = () => {
-                                if (isMobile) setOpenMobile(false);
-                                void router.navigate({ to: "/tracker", search: { work: work.id } });
-                              };
-                              items.push(
-                                <li
-                                  key={"work:" + work.id}
-                                  className={cn(
-                                    "flex items-center",
-                                    isOrchestrator ? "ps-3" : "ps-5",
-                                  )}
-                                >
-                                  <SharedTooltipTrigger
-                                    label={`${work.title} · ${work.id}`}
-                                    disabled={!work.title || work.title === work.id}
-                                    render={
-                                      <button
-                                        type="button"
-                                        data-sidebar-row={"work:" + work.id}
-                                        data-sidebar-parent={folder.rowId}
-                                        aria-label={
-                                          workingLabel ? `${workName}, ${workingLabel}` : workName
-                                        }
-                                        className="flex h-9 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-(--control-radius) px-2.5 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                                        onClick={() =>
-                                          ref && !needsYou ? navigateToThread(ref) : showWork()
-                                        }
-                                      />
-                                    }
-                                  >
-                                    <span className="min-w-0 line-clamp-2 leading-4">
-                                      {work.title || work.id}
-                                    </span>
-                                    {isOrchestrator ? (
-                                      <span className="shrink-0 text-2xs text-sidebar-muted-foreground">
-                                        <T context="tracker domain role">Orchestrator</T>
-                                      </span>
-                                    ) : null}
-                                    {workingLabel ? (
-                                      <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-info-foreground">
-                                        <TopStatusIcon icon="working" className="size-3" />
-                                        {workingLabel}
-                                      </span>
-                                    ) : null}
-                                  </SharedTooltipTrigger>
-                                  {work.waitingOnYou && (
-                                    <button
-                                      type="button"
-                                      className="shrink-0 cursor-pointer pe-2 text-xs text-warning-foreground hover:underline"
-                                      onClick={showWork}
-                                    >
-                                      <T>Needs you</T>
-                                    </button>
-                                  )}
-                                </li>,
-                              );
-                            }
-                          }
                           for (const thread of folder.threads) {
-                            items.push(
-                              renderThreadRow(
-                                thread,
-                                "active",
-                                folder.rowId,
-                                folder.kind === "domain" ? folder : undefined,
-                              ),
-                            );
+                            items.push(renderThreadRow(thread, "active", folderRow));
                           }
-                          if (folder.kind === "project" && (showMore || folder.canShowLess)) {
+                          if (showMore || folder.canShowLess) {
                             items.push(
                               <li
                                 key={`project-folder-more:${folder.group.projectKey}`}
@@ -4329,8 +4001,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               >
                                 <button
                                   type="button"
-                                  data-sidebar-row={`${folder.rowId}:more`}
-                                  data-sidebar-parent={folder.rowId}
+                                  data-sidebar-row={`${folderRow}:more`}
+                                  data-sidebar-parent={folderRow}
                                   onClick={() =>
                                     toggleProjectFolderShowAll(folder.group.projectKey)
                                   }

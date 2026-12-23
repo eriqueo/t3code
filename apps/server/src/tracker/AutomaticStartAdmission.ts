@@ -207,10 +207,9 @@ type Start = {
   readonly threadId?: string;
   readonly executionId?: string;
   readonly checkOnly?: boolean;
-  readonly skipRefresh?: boolean;
   readonly selection: ModelSelection;
 };
-type Admission =
+export type Admission =
   | { readonly kind: "allow" }
   | {
       readonly kind: "hold" | "reconcile";
@@ -240,7 +239,6 @@ export const layer = Layer.effect(
       threadId,
       executionId,
       checkOnly = false,
-      skipRefresh = false,
       selection,
     }: Start) {
       if (Option.isNone(managed)) return { kind: "allow" } satisfies Admission;
@@ -302,10 +300,7 @@ export const layer = Layer.effect(
       ) {
         return { kind: "hold", reason: "execution-stopped" } satisfies Admission;
       }
-      if (
-        !skipRefresh &&
-        (!response || (response._tag === "Success" && response.success.kind === "deferred"))
-      ) {
+      if (!response || (response._tag === "Success" && response.success.kind === "deferred")) {
         // Normal provider refresh is single-flight and can retain a cached
         // observation. Only ask Tracker again if the provider returned a new reading.
         yield* registry

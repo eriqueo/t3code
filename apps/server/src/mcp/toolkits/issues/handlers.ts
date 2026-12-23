@@ -165,8 +165,8 @@ const make = Effect.gen(function* () {
     });
 
   /**
-   * A Tracker ticket links read-only, and only from a thread working in the ticket's domain: its
-   * live record's conversation or a domain orchestrator's hidden background thread.
+   * A Tracker ticket links read-only, and only from a live record's conversation in the
+   * ticket's domain.
    */
   const linkNativeTicket = Effect.fn("IssuesToolkit.linkNativeTicket")(function* (
     thread: OrchestrationV2ThreadShell,
