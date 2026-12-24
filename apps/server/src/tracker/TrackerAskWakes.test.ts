@@ -146,13 +146,14 @@ const post = Effect.fn("post")(function* (body: unknown, headers: Record<string,
   return { status: response.status, body: yield* response.json };
 });
 
-it.effect("an answer reaches its thread once, whichever of T3 and the hub reports it", () =>
+it.effect("only the hub delivers an answer, once even when it retries", () =>
   Effect.gen(function* () {
     yield* createThread;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const wakes = yield* TrackerAskWakes.TrackerAskWakes;
 
     assert.deepStrictEqual((yield* wakes.answerAsk({ id: "ask-1", optionId: "yes" })).ask, ask);
+    assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).messages, 0);
     for (const _ of [1, 2]) {
       assert.deepStrictEqual(yield* post(wake), {
         status: 200,

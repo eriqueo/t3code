@@ -245,3 +245,27 @@ export function isLocalProcessRequest(request: HttpServerRequest.HttpServerReque
     )
   );
 }
+
+export function isTrackerPeer(
+  request: {
+    readonly source: unknown;
+    readonly headers: Readonly<Record<string, string | undefined>>;
+  },
+  peer: string | undefined,
+  readKey: () => string | null,
+): boolean {
+  const supplied = request.headers["x-hwc-caller-key"];
+  if (!peer || !isSharedAddressSpaceHost(peer) || !supplied) return false;
+  if (readRemoteAddressFromSource(request.source) !== peer) return false;
+  if (
+    ["cf-ray", "x-forwarded-for", "forwarded", "origin"].some(
+      (name) => request.headers[name] !== undefined,
+    )
+  )
+    return false;
+  const key = readKey();
+  if (!key) return false;
+  const left = new TextEncoder().encode(key);
+  const right = new TextEncoder().encode(supplied);
+  return left.length === right.length && Mac.timingSafeEqual(left, right);
+}

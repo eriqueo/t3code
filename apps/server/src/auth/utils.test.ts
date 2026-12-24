@@ -5,6 +5,7 @@ import {
   isDirectRouteRequest,
   isLocalProcessRequest,
   isTailscalePeerRequest,
+  isTrackerPeer,
   resolveSessionCookieName,
 } from "./utils.ts";
 
@@ -109,6 +110,25 @@ describe("isDirectRouteRequest", () => {
       expect(isLocalProcessRequest(request)).toBe(local);
     },
   );
+});
+
+describe("Tracker delivery", () => {
+  it("requires a direct connection from the configured peer and its current key", () => {
+    const peer = "100.64.2.3";
+    const accepts = (address: string, key: string, headers: Record<string, string> = {}) =>
+      isTrackerPeer(
+        { headers: { ...headers, "x-hwc-caller-key": key }, source: { remoteAddress: address } },
+        peer,
+        () => "test-key",
+      );
+    expect(accepts(peer, "test-key")).toBe(true);
+    expect(accepts("100.64.2.4", "test-key")).toBe(false);
+    expect(accepts(peer, "old-key!")).toBe(false);
+    expect(accepts(peer, "")).toBe(false);
+    for (const header of ["origin", "cf-ray", "forwarded", "x-forwarded-for"]) {
+      expect(accepts(peer, "test-key", { [header]: peer })).toBe(false);
+    }
+  });
 });
 
 describe("session cookie isolation", () => {

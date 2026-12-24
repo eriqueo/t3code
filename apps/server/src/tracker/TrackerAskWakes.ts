@@ -9,7 +9,6 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -40,10 +39,7 @@ export class TrackerAskWakes extends Context.Service<
   {
     /** Safe to repeat: each delivery of an event shares a command id, so its thread hears it once. */
     readonly deliver: (wake: TrackerV2Wake) => Effect.Effect<WakeResult, TrackerAskWakeError>;
-    /**
-     * Answers an ask and wakes its thread, since the hub may not be set up to call back. Fails
-     * only when the answer was not saved.
-     */
+    /** The hub queues the wake atomically with the answer, including while paused. */
     readonly answerAsk: (
       input: TrackerV2AskAnswerInput,
     ) => Effect.Effect<typeof TrackerV2AskResult.Type, TrackerV2Error>;
@@ -65,7 +61,6 @@ const wakeText = (wake: TrackerV2Wake): string => {
 const make = Effect.gen(function* () {
   const hub = yield* TrackerV2Hub.TrackerV2Hub;
   const threads = yield* ThreadManagementService.ThreadManagementService;
-  const scope = yield* Effect.scope;
 
   const deliver = Effect.fn("TrackerAskWakes.deliver")(function* (
     wake: TrackerV2Wake,
@@ -107,48 +102,7 @@ const make = Effect.gen(function* () {
       );
   });
 
-  const wakeForAnswer = Effect.fn("TrackerAskWakes.wakeForAnswer")(function* ({
-    ask,
-  }: typeof TrackerV2AskResult.Type) {
-    const { work } = yield* hub.workDetail({ id: ask.workId });
-    yield* deliver({
-      schemaVersion: 2,
-      event: "ask_answered",
-      wakeId: `ask:${ask.id}`,
-      workId: work.id,
-      domainId: work.domainId,
-      workTitle: work.title,
-      askId: ask.id,
-      askTitle: ask.title,
-      answerOptionId: ask.answerOptionId,
-      answerLabel: ask.options.find((option) => option.id === ask.answerOptionId)?.label ?? null,
-      answerNote: ask.answerNote,
-      answeredBy: ask.answeredBy,
-      session: work.session,
-    });
-  });
-
-  const answerAsk: TrackerAskWakes["Service"]["answerAsk"] = Effect.fn("TrackerAskWakes.answerAsk")(
-    function* (input) {
-      // A client that disconnects after answering must not cancel the wake.
-      const answering = yield* hub.askAnswer(input).pipe(
-        Effect.tap((result) =>
-          wakeForAnswer(result).pipe(
-            Effect.catch((error) =>
-              Effect.logWarning("Saved an answer but could not wake its thread", {
-                askId: result.ask.id,
-                error: error._tag,
-              }),
-            ),
-          ),
-        ),
-        Effect.forkIn(scope),
-      );
-      return yield* Fiber.join(answering);
-    },
-  );
-
-  return TrackerAskWakes.of({ deliver, answerAsk });
+  return TrackerAskWakes.of({ deliver, answerAsk: hub.askAnswer });
 });
 
 export const layer = Layer.effect(TrackerAskWakes, make);
