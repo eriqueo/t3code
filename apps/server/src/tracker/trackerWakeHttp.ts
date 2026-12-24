@@ -38,7 +38,7 @@ export const layer = Layer.unwrap(
           Effect.option,
         );
         if (Option.isNone(wake)) return refuse(400, "invalid_wake");
-        if (!local && wake.value.session?.host !== localHostName())
+        if (wake.value.session?.surface === "t3" && wake.value.session.host !== localHostName())
           return refuse(403, "wrong_host");
         return yield* wakes.deliver(wake.value).pipe(
           Effect.map((result) => HttpServerResponse.jsonUnsafe({ ok: true, ...result })),

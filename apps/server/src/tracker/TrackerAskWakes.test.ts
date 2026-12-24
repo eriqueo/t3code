@@ -24,10 +24,11 @@ import { requiresStartAdmission } from "./AutomaticStartAdmission.ts";
 import * as TrackerAskWakes from "./TrackerAskWakes.ts";
 import * as TrackerV2Hub from "./TrackerV2Hub.ts";
 import * as TrackerWakeHttp from "./trackerWakeHttp.ts";
+import { localHostName } from "./trackerCaller.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const threadId = ThreadId.make("thread:tracker-wake");
-const session = { surface: "t3", host: "hwc-work", id: threadId };
+const session = { surface: "t3", host: localHostName(), id: threadId };
 
 const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
   instanceId,
@@ -220,6 +221,10 @@ it.effect("refuses callers that are not local and reports threads it cannot wake
       assert.strictEqual((yield* post(wake, headers)).status, 403);
     }
     assert.strictEqual((yield* post({ ...wake, event: "other" })).status, 400);
+    assert.strictEqual(
+      (yield* post({ ...wake, session: { ...session, host: "wrong-host" } })).status,
+      403,
+    );
     const skipped = (reason: string) => ({
       status: 200,
       body: { ok: true, dispatched: false, reason },

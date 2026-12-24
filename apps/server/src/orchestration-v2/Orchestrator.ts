@@ -222,8 +222,10 @@ import {
   type ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
 import {
+  ASK_ANSWER_WAKE_PREFIX,
   AutomaticStartSiblingSelection,
   isAutomaticStart,
+  WORK_INBOX_WAKE_PREFIX,
 } from "../tracker/AutomaticStartAdmission.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -18785,11 +18787,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
             cause._tag === "OrchestratorSteerBlockedByQuestionError" ||
-            // This decision refused a strict wake before any effects committed.
-            // The same logical delivery may retry after a fresh owner/run check.
+            // A retryable wake failed during planning, before effects committed.
+            // Keep its command ID free so the hub can retry the same event.
             (command.type === "message.dispatch" &&
-              command.strictSystemWake &&
-              cause._tag === "OrchestratorDispatchError")
+              ((command.strictSystemWake && cause._tag === "OrchestratorDispatchError") ||
+                (command.systemWake &&
+                  command.creationSource === "server" &&
+                  (command.commandId.startsWith(ASK_ANSWER_WAKE_PREFIX) ||
+                    command.commandId.startsWith(WORK_INBOX_WAKE_PREFIX)))))
           ) {
             return yield* cause;
           }
