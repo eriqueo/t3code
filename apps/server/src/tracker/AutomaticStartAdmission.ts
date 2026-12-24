@@ -46,6 +46,7 @@ const accounts: ReadonlyMap<string, string> = new Map([
 
 /** Leads the command and message ids of a wake that carries an answer to an agent's ask. */
 export const ASK_ANSWER_WAKE_PREFIX = "tracker-wake:";
+export const WORK_INBOX_WAKE_PREFIX = "tracker-inbox:";
 
 export const isAutomaticStart = (
   message: Pick<OrchestrationV2ConversationMessage, "id" | "systemWake" | "scheduledTaskId">,
@@ -58,9 +59,7 @@ export const isAutomaticStart = (
   return !(message.id.startsWith(prefix) && /^\d+:manual$/.test(message.id.slice(prefix.length)));
 };
 
-// Only unattended triggers (Tracker relay wakes, automatic scheduled tasks) need admission. Turns
-// that continue a person's turn run under it, and an answered ask is a person's reply: admission
-// would drop it, since that hub refuses every thread it does not own.
+// An answered ask carries a person’s reply. Inbox work and scheduled fires are unattended.
 export const requiresStartAdmission = (
   message: Pick<
     OrchestrationV2ConversationMessage,
@@ -70,6 +69,7 @@ export const requiresStartAdmission = (
   isAutomaticStart(message) &&
   !(message.createdBy === "user" && message.id.startsWith(ASK_ANSWER_WAKE_PREFIX));
 
+// The v2 reserve route retains the original admission payload version.
 const replySchema = Schema.Union([
   Schema.Struct({
     schemaVersion: Schema.Literal(1),
@@ -234,9 +234,7 @@ export const layer = Layer.effect(
     const registry = yield* ProviderRegistry;
     const http = yield* HttpClient.HttpClient;
     const host = localHostName();
-    // The Work hub authenticates local peers on loopback. Remote T3 servers
-    // use the same direct hub URL as the rest of their Tracker clients.
-    const base = host === "hwc-work" ? "http://127.0.0.1:8765" : trackerBaseUrl();
+    const base = trackerBaseUrl();
 
     return Effect.fn("AutomaticStartAdmission.reserve")(function* ({
       attemptId,
@@ -263,7 +261,7 @@ export const layer = Layer.effect(
       });
       const normalizedAttemptId = normalizeAttemptId(attemptId);
       const reserve = (reading: Reading) =>
-        HttpClientRequest.post(`${base}/api/v1/automatic-starts/reserve`).pipe(
+        HttpClientRequest.post(`${base}/api/v2/automatic-starts/reserve`).pipe(
           HttpClientRequest.setHeaders({
             "content-type": "application/json",
             "x-tracker-engine": "t3",

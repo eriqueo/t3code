@@ -34,7 +34,6 @@ import {
   archiveThread,
   closeGuestShare,
   resolveGuestMessage,
-  submitDecisionDigest,
   cancelQueuedRun,
   createThread,
   deleteThread,
@@ -294,12 +293,6 @@ export function createThreadEnvironmentAtoms<R, E>(
     resolveGuestMessage: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:resolve-guest-message",
       execute: resolveGuestMessage,
-      scheduler,
-      concurrency,
-    }),
-    submitDecisionDigest: createEnvironmentCommand(runtime, {
-      label: "environment-data:commands:thread:submit-decision-digest",
-      execute: submitDecisionDigest,
       scheduler,
       concurrency,
     }),

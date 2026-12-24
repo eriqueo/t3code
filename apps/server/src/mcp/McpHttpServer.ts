@@ -114,7 +114,7 @@ import { ToolSearchToolkit } from "./toolkits/toolSearch/tools.ts";
 import { PullRequestsToolkit } from "./toolkits/pullRequests/tools.ts";
 import * as IssuesHandlers from "./toolkits/issues/handlers.ts";
 import { IssuesToolkit } from "./toolkits/issues/tools.ts";
-import * as TrackerHub from "../tracker/TrackerHub.ts";
+import * as TrackerV2Hub from "../tracker/TrackerV2Hub.ts";
 import * as DeviceHandlers from "./toolkits/device/handlers.ts";
 import {
   DeviceScreenshotTool,
@@ -1622,7 +1622,7 @@ export const layerPullRequestsToolkit = toolkitRegistration(
 
 // Tracker tickets link through the hub (infra-269).
 const layerIssuesToolkit = toolkitRegistration(IssuesToolkit, IssuesHandlers.layer).pipe(
-  Layer.provide(TrackerHub.layer),
+  Layer.provide(TrackerV2Hub.layer),
 );
 
 const layerDeviceStandardToolkitRegistration = toolkitRegistration(

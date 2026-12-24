@@ -2,12 +2,16 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 
-const DEFAULT_TRACKER_URL = "http://hwc-work:8765";
+export const DEFAULT_TRACKER_V2_URL = "http://127.0.0.1:8766";
 const DEFAULT_CALLER_KEY_FILE = "/run/agenix/tracker-agent-caller-key";
 
 export function readTrackerCallerKey(): string | null {
-  const inline = process.env.HWC_TRACKER_CALLER_KEY?.trim();
+  const inline = process.env.TRACKER_V2_CALLER_KEY?.trim();
   if (inline) return inline;
+  const file = process.env.TRACKER_V2_CALLER_KEY_FILE?.trim();
+  if (file) return readCallerKeyFile(file);
+  const agentKey = process.env.HWC_TRACKER_CALLER_KEY?.trim();
+  if (agentKey) return agentKey;
   return readCallerKeyFile(
     process.env.HWC_TRACKER_CALLER_KEY_FILE?.trim() || DEFAULT_CALLER_KEY_FILE,
   );
@@ -33,12 +37,7 @@ export function readCallerKeyFile(keyFile: string): string | null {
 }
 
 export function trackerBaseUrl(): string {
-  const raw =
-    process.env.T3CODE_TRACKER_HUB_URL?.trim() ||
-    process.env.TRACKER_URL?.trim() ||
-    process.env.HWC_TRACKER_URL?.trim() ||
-    process.env.TRACKER_HUB_URL?.trim() ||
-    DEFAULT_TRACKER_URL;
+  const raw = process.env.TRACKER_V2_URL?.trim() || DEFAULT_TRACKER_V2_URL;
   return raw.replace(/\/+$/, "");
 }
 

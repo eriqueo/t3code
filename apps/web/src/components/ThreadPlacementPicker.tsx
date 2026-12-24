@@ -1,31 +1,25 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 
-import { readThreadShell } from "../state/entities";
 import {
-  placeThread,
-  placeThreadInNewSubdomain,
-  readThreadPlacementMenu,
-  useThreadPlacementPickerStore,
-} from "../threadPlacement";
+  pickThreadWork,
+  trackerV2Environment,
+  useTrackerV2Domains,
+  useTrackerV2WorkList,
+  useTrackerV2Write,
+} from "../state/trackerV2";
+import { useThreadPlacementPickerStore } from "../threadPlacement";
+import { TrackerV2Notice } from "./tracker-v2/TrackerV2Notice";
+import { UnlinkedThreadPanel } from "./tracker-v2/UnlinkedThreadPanel";
 import { Button } from "./ui/button";
-import {
-  Dialog,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-} from "./ui/dialog";
+import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
+import { Skeleton } from "./ui/skeleton";
 
-/** Files one conversation under a tracker domain and subdomain. Mounted once per layout. */
 export function ThreadPlacementPicker() {
   const target = useThreadPlacementPickerStore((store) => store.target);
-  const domain = useThreadPlacementPickerStore((store) => store.domain);
-  const key = useThreadPlacementPickerStore((store) => store.key);
   const close = useThreadPlacementPickerStore((store) => store.close);
   return (
     <Dialog
@@ -35,140 +29,87 @@ export function ThreadPlacementPicker() {
       }}
     >
       {target ? (
-        <ThreadPlacementPickerContent
-          key={key}
-          target={target}
-          initialDomain={domain}
-          onDone={close}
-        />
+        <DialogPopup className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              <T>Move to</T>
+            </DialogTitle>
+          </DialogHeader>
+          <DialogPanel>
+            <Placement key={scopedThreadKey(target)} target={target} onDone={close} />
+          </DialogPanel>
+        </DialogPopup>
       ) : null}
     </Dialog>
   );
 }
 
-function ThreadPlacementPickerContent(props: {
-  target: ScopedThreadRef;
-  initialDomain: string | null;
-  onDone: () => void;
-}) {
+function Placement({ target, onDone }: { target: ScopedThreadRef; onDone: () => void }) {
   const gt = useGT();
-  const menu = readThreadPlacementMenu(props.target);
-  const [domainId, setDomainId] = useState(props.initialDomain ?? menu?.current?.domain ?? null);
+  const { environmentId, threadId } = target;
+  const domains = useTrackerV2Domains(environmentId);
+  const list = useTrackerV2WorkList(environmentId, { sessionId: threadId, status: "all" });
+  const update = useTrackerV2Write(environmentId, trackerV2Environment.workUpdate, gt`Not moved`);
+  const [picked, setPicked] = useState<string | null>(null);
   const [name, setName] = useState("");
-  const [saving, setSaving] = useState(false);
-  const title = readThreadShell(props.target)?.title ?? gt`this conversation`;
-  const domain = menu?.catalogue.find((entry) => entry.id === domainId) ?? null;
-  const currentDomain = menu?.catalogue.find((entry) => entry.id === menu.current?.domain);
-  const currentLabel = menu?.current
-    ? [
-        currentDomain?.label ?? menu.current.domain,
-        currentDomain?.subdomains.find((sub) => sub.id === menu.current?.subdomain)?.label ??
-          menu.current.subdomain,
-      ]
-        .filter(Boolean)
-        .join(" · ")
-    : null;
-  const finish = (saved: Promise<boolean>) => {
-    setSaving(true);
-    void saved.then((ok) => (ok ? props.onDone() : setSaving(false)));
+  const error = domains.error ?? list.error;
+  if (error) return <TrackerV2Notice error={error} stale={false} />;
+  if (!domains.data || !list.data) return <Skeleton className="h-40" />;
+  const work = pickThreadWork(list.data.items, threadId);
+  if (!work) return <UnlinkedThreadPanel threadRef={target} />;
+  const domainId = picked ?? work.domainId;
+  const domain = domains.data.domains.find((entry) => entry.id === domainId);
+  const move = async (tag: string) => {
+    if (!domain || !tag || update.disabled) return;
+    if (await update.run({ id: work.id, domainId, tag, actor: "eric" })) onDone();
   };
-  const createAndMove = () => {
-    if (domain && name.trim())
-      finish(placeThreadInNewSubdomain(props.target, domain.id, name.trim()));
-  };
-
   return (
-    <DialogPopup className="max-w-md">
-      <DialogHeader>
-        <DialogTitle>
-          <T>Move to</T>
-        </DialogTitle>
-        <DialogDescription>
-          {menu === null
-            ? gt`The tracker hub is not available from this conversation's machine.`
-            : currentLabel
-              ? gt`"${{ title }}" is in ${{ place: currentLabel }}.`
-              : gt`Choose a domain and subdomain for "${{ title }}".`}
-        </DialogDescription>
-      </DialogHeader>
-      {menu === null ? null : (
-        <DialogPanel>
-          <div className="space-y-3">
-            <div className="flex flex-wrap gap-1.5" role="group" aria-label={gt`Domain`}>
-              {menu.catalogue.map((entry) => (
-                <Button
-                  key={entry.id}
-                  size="sm"
-                  variant={entry.id === domainId ? "secondary" : "outline"}
-                  aria-pressed={entry.id === domainId}
-                  onClick={() => setDomainId(entry.id)}
-                >
-                  {entry.label}
-                </Button>
-              ))}
-            </div>
-            {domain === null ? null : (
-              <>
-                <div className="flex flex-wrap gap-1.5" role="group" aria-label={gt`Subdomain`}>
-                  {domain.subdomains.map((sub) => {
-                    const here =
-                      menu.current?.domain === domain.id && menu.current.subdomain === sub.id;
-                    return (
-                      <Button
-                        key={sub.id}
-                        size="sm"
-                        variant={here ? "secondary" : "outline"}
-                        disabled={here || saving}
-                        onClick={() =>
-                          finish(
-                            placeThread(props.target, { domain: domain.id, subdomain: sub.id }),
-                          )
-                        }
-                      >
-                        {sub.label}
-                      </Button>
-                    );
-                  })}
-                </div>
-                <Input
-                  autoFocus={props.initialDomain !== null}
-                  aria-label={gt`New subdomain name`}
-                  placeholder={gt`New subdomain in ${{ domain: domain.label }}`}
-                  value={name}
-                  maxLength={60}
-                  onChange={(event) => setName(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      createAndMove();
-                    }
-                  }}
-                />
-              </>
-            )}
-          </div>
-        </DialogPanel>
-      )}
-      <DialogFooter>
-        {menu?.placed ? (
+    <div className="space-y-3">
+      <p className="text-sm">{work.title}</p>
+      <div className="flex flex-wrap gap-2" role="group" aria-label={gt`Domain`}>
+        {domains.data.domains.map((entry) => (
           <Button
-            variant="ghost"
-            className="me-auto"
-            disabled={saving}
-            onClick={() => finish(placeThread(props.target, null))}
+            key={entry.id}
+            size="sm"
+            variant={entry.id === domainId ? "secondary" : "outline"}
+            aria-pressed={entry.id === domainId}
+            disabled={update.pending}
+            onClick={() => setPicked(entry.id)}
           >
-            <T>Remove from domain</T>
+            {entry.label}
           </Button>
-        ) : null}
-        <Button variant="outline" onClick={props.onDone}>
-          <T>Cancel</T>
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-2" role="group" aria-label={gt`Filter by tag`}>
+        {domain?.tags.map((tag) => (
+          <Button
+            key={tag}
+            size="sm"
+            variant="outline"
+            disabled={update.disabled || (work.domainId === domainId && work.tag === tag)}
+            onClick={() => void move(tag)}
+          >
+            {tag}
+          </Button>
+        ))}
+      </div>
+      <form
+        className="flex gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void move(name.trim());
+        }}
+      >
+        <Input
+          aria-label={gt`New tag for ${{ title: work.title }}`}
+          placeholder={gt`New tag`}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+        <Button type="submit" disabled={!domain || update.disabled || !name.trim()}>
+          <T>Move</T>
         </Button>
-        <Button disabled={domain === null || name.trim() === "" || saving} onClick={createAndMove}>
-          <T context="verb: create the subdomain and move the conversation into it">
-            Create and move
-          </T>
-        </Button>
-      </DialogFooter>
-    </DialogPopup>
+      </form>
+    </div>
   );
 }

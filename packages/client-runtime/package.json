@@ -89,10 +89,6 @@
       "types": "./src/imageAttachmentSize.ts",
       "default": "./src/imageAttachmentSize.ts"
     },
-    "./tracker-start": {
-      "types": "./src/trackerStart.ts",
-      "default": "./src/trackerStart.ts"
-    },
     "./diff-file-order": {
       "types": "./src/diffFileOrder.ts",
       "default": "./src/diffFileOrder.ts"

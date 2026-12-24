@@ -8,7 +8,7 @@ import {
   IssueOperationError,
   threadIssueKeysEqual,
   type IssueDetail,
-  type TrackerHubError,
+  type TrackerV2Error,
   type IssueRef,
   type OrchestrationV2ThreadShell,
   type ProjectId,
@@ -21,7 +21,7 @@ import * as Option from "effect/Option";
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
-import * as TrackerHub from "../../../tracker/TrackerHub.ts";
+import * as TrackerV2Hub from "../../../tracker/TrackerV2Hub.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
@@ -69,7 +69,7 @@ const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const issues = yield* IssueService.IssueService;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
-  const trackerHub = yield* TrackerHub.TrackerHub;
+  const trackerV2 = yield* TrackerV2Hub.TrackerV2Hub;
 
   /** The caller's own thread, read when a tool defaults to it. */
   const callerThread = Effect.fn("IssuesToolkit.callerThread")(function* () {
@@ -158,7 +158,7 @@ const make = Effect.gen(function* () {
     return claimed ? null : key;
   });
 
-  const hubUnavailable = (error: TrackerHubError) =>
+  const hubUnavailable = (error: TrackerV2Error) =>
     new NativeTicketLinkRefusedError({
       reason: "hub-unavailable",
       detail: `Could not check the ticket with the Tracker hub: ${error.detail}`,
@@ -172,33 +172,44 @@ const make = Effect.gen(function* () {
     thread: OrchestrationV2ThreadShell,
     ticketId: string,
   ) {
-    const ticket = yield* trackerHub.ticket({ id: ticketId }).pipe(Effect.mapError(hubUnavailable));
+    const ticket = yield* trackerV2.workDetail({ id: ticketId }).pipe(
+      Effect.map(({ work }) => work),
+      Effect.catch((error) =>
+        error.reason === "notFound" ? Effect.succeed(null) : Effect.fail(hubUnavailable(error)),
+      ),
+    );
     if (ticket === null) {
       return yield* new NativeTicketLinkRefusedError({
         reason: "not-found",
         detail: `Tracker has no ticket ${ticketId}.`,
       });
     }
-    const domains = yield* trackerHub
-      .threadDomains({ threadId: thread.id })
+    const { items } = yield* trackerV2
+      .workList({ sessionId: thread.id })
       .pipe(Effect.mapError(hubUnavailable));
+    const domains = items
+      .filter(
+        (work) =>
+          work.session?.surface === "t3" && work.session.id === thread.id && work.status !== "done",
+      )
+      .map((work) => work.domainId);
     if (domains.length === 0) {
       return yield* new NativeTicketLinkRefusedError({
         reason: "no-tracker-work",
         detail: `This thread works for no live Tracker record, so it cannot link Tracker ticket ${ticket.id}.`,
       });
     }
-    if (!domains.includes(ticket.domain)) {
+    if (!domains.includes(ticket.domainId)) {
       return yield* new NativeTicketLinkRefusedError({
         reason: "other-domain",
-        detail: `${ticket.id} is a ${ticket.domain} ticket, and this thread works in ${domains.join(", ")}. Link only tickets from your own domain.`,
+        detail: `${ticket.id} is a ${ticket.domainId} ticket, and this thread works in ${domains.join(", ")}. Link only tickets from your own domain.`,
       });
     }
     const ref = {
       projectId: thread.projectId,
       tracker: NATIVE_TICKET_TRACKER,
       host: NATIVE_TICKET_HOST,
-      scope: ticket.domain,
+      scope: ticket.domainId,
       key: ticket.id,
     };
     const url = nativeTicketUrl(ticket.id);

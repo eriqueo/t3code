@@ -219,8 +219,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(IpcChannels.RELEASE_SSH_TUNNEL_CLAIM_CHANNEL, claim),
   disconnectSshEnvironment: (target) =>
     ipcRenderer.invoke(IpcChannels.DISCONNECT_SSH_ENVIRONMENT_CHANNEL, target),
-  fetchTrackerEricProxy: (input) =>
-    ipcRenderer.invoke(IpcChannels.FETCH_TRACKER_ERIC_PROXY_CHANNEL, input),
+  trackerGrantOperation: (input) =>
+    ipcRenderer.invoke(IpcChannels.TRACKER_GRANT_OPERATION_CHANNEL, input),
   fetchSshEnvironmentDescriptor: (httpBaseUrl) =>
     ipcRenderer.invoke(IpcChannels.FETCH_SSH_ENVIRONMENT_DESCRIPTOR_CHANNEL, { httpBaseUrl }),
   bootstrapSshBearerSession: (httpBaseUrl, credential) =>

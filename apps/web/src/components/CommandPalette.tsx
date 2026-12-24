@@ -133,7 +133,6 @@ import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesys
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
-import { useTrackerEnvironmentId } from "../state/tracker";
 import { useTrackerV2EnvironmentId } from "../state/trackerV2";
 import { threadEnvironment } from "../state/threads";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
@@ -569,7 +568,6 @@ function OpenCommandPaletteDialog(props: {
   const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
     useHandleNewThread();
   const paletteRouteTarget = useThreadRouteTarget();
-  const trackerEnvironmentId = useTrackerEnvironmentId();
   const trackerV2EnvironmentId = useTrackerV2EnvironmentId();
   const projects = useProjects();
   const issuesPanelEnvironmentId =
@@ -1679,7 +1677,7 @@ function OpenCommandPaletteDialog(props: {
         if (threadState.isOpen) {
           store.close(threadRef);
         } else if (
-          trackerEnvironmentId === threadRef.environmentId &&
+          trackerV2EnvironmentId === threadRef.environmentId &&
           threadState.surfaces.length === 0
         ) {
           store.open(threadRef, "tracker");
@@ -2078,7 +2076,7 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
-  if (trackerEnvironmentId !== null || trackerV2EnvironmentId !== null) {
+  if (trackerV2EnvironmentId !== null) {
     actionItems.push({
       kind: "action",
       value: "action:tracker",
@@ -2089,9 +2087,6 @@ function OpenCommandPaletteDialog(props: {
         await navigate({ to: "/tracker" });
       },
     });
-  }
-
-  if (trackerV2EnvironmentId !== null) {
     actionItems.push({
       kind: "action",
       value: "action:tracker-inbox",

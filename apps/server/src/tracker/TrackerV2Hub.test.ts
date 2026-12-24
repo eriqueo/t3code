@@ -76,7 +76,12 @@ const hubAnswering = (
         request.body._tag === "Uint8Array"
           ? JSON.parse(new TextDecoder().decode(request.body.body))
           : null,
-      key: request.headers["x-hwc-caller-key"],
+      key:
+        request.headers["x-hwc-caller-key"] === undefined
+          ? undefined
+          : request.headers["x-hwc-caller-key"] === "fake-key"
+            ? "fake-key"
+            : "unexpected-key",
     });
     if (answer === "hang") return Effect.never;
     if (answer === null) {
@@ -201,6 +206,32 @@ describe("TrackerV2Hub", () => {
       assert.deepStrictEqual(yield* run(call), envelope);
       assert.deepStrictEqual(sent, [
         { request: request.replace(" ", ` ${BASE}`), body, key: undefined },
+      ]);
+    }),
+  );
+
+  it.effect("reads grant status without forwarding private claim material", () =>
+    Effect.gen(function* () {
+      const grant = {
+        grantId: "pg_1",
+        enforcer: "test",
+        action: "write",
+        resource: "doc",
+        scopeHash: "scope",
+        ttlSeconds: 900,
+        maxUses: 1,
+        reason: "test",
+        status: "approved" as const,
+      };
+      const { sent, run } = hubAnswering(
+        {
+          body: { ...grant, claimSecret: "private", grantToken: "private" },
+        },
+        { TRACKER_V2_CALLER_KEY: "fake-key" },
+      );
+      assert.deepStrictEqual(yield* run((hub) => hub.grant({ grantId: grant.grantId })), grant);
+      assert.deepStrictEqual(sent, [
+        { request: `GET ${BASE}/grants/pg_1`, body: null, key: "fake-key" },
       ]);
     }),
   );

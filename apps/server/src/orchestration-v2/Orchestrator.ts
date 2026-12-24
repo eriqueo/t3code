@@ -254,7 +254,6 @@ import { newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
-import { TrackerHub } from "../tracker/TrackerHub.ts";
 import {
   makeTrackerCommands,
   passiveNoteEvents,
@@ -815,8 +814,6 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.handoff.update":
     case "thread.link-origin.adopt":
     case "provider.switch":
-    case "thread.decisionDigest.upsert":
-    case "thread.decisionDigest.submit":
       return command.threadId;
     case "delegated_task.request":
     case "delegated_task.remote.request":
@@ -1924,7 +1921,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimePolicy = yield* RuntimePolicyV2;
   const threadForkService = yield* ThreadForkServiceV2;
-  const trackerHub = yield* TrackerHub;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const messageIntake = yield* KeyedLock.make<ThreadId>();
   const nativeImportLocks = yield* KeyedLock.make<ProviderThreadId>();
@@ -12960,10 +12956,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const dispatchTrackerCommand = makeTrackerCommands({
     projectionStore,
     projects,
-    trackerHub,
     emit,
     nextTurnItemOrdinal,
-    dispatchMessage,
     providerTurnForRun,
     hasUnfinishedWork: threadHasUnfinishedWork,
     dispatchError: ({ commandId, type }, cause) =>
@@ -18626,9 +18620,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.note.append":
       case "thread.project.reassign":
       case "permission_request.record":
-      case "thread.decisionDigest.upsert":
-      case "thread.decisionDigest.submit":
-        yield* dispatchTrackerCommand(command, events, effects);
+        yield* dispatchTrackerCommand(command, events);
         break;
       default:
         return yield* dispatchUnsupported(command);
@@ -18773,7 +18765,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // Closing a share again, or after it ended, is not an error.
           command.type === "thread.guest-share.close" ||
           // A stale or repeated digest delivery changes nothing and succeeds.
-          command.type === "thread.decisionDigest.upsert" ||
           command.type === "queued-run.reorder" ||
           // A group the thread already has changes nothing; a launch claims its command id this way.
           command.type === "thread.group.set" ||
@@ -20066,7 +20057,6 @@ export const layer: Layer.Layer<
   | ServerSettings.ServerSettingsService
   | TaskFolderStore.TaskFolderStore
   | ThreadForkServiceV2
-  | TrackerHub
 > = Layer.effect(OrchestratorV2, makeOrchestrator()).pipe(
   // Layers memoize by reference, so this is the tracker ThreadLaunchService holds workspaces in.
   Layer.provide(Layer.merge(ThreadCommandExecutor.layer, WorktreeSetupTracker.layer)),

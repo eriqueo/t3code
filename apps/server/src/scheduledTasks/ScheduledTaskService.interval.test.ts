@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
-import { ScheduledTaskUpsertInput, ThreadId } from "@t3tools/contracts";
+import { ScheduledTaskUpsertInput } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -248,7 +248,6 @@ it.effect.each([
   { worktreePath: "/worktree", expected: "/worktree" },
   { worktreePath: null, expected: "/project" },
   { worktreePath: "/cleaned-up", expected: "/project" },
-  { worktreePath: "/retired", expected: "/successor" },
 ])(
   "checks a bound thread's gate script in $expected when its worktree is $worktreePath",
   ({ worktreePath, expected }) =>
@@ -259,18 +258,11 @@ it.effect.each([
         Layer.provide(
           Layer.mergeAll(
             dependencies,
-            Layer.succeed(ScheduledTaskService.ScheduledTaskThreadSuccessor, (id) =>
-              Effect.succeed(
-                worktreePath === "/retired" && id === "thread-gated"
-                  ? ThreadId.make("thread-successor")
-                  : null,
-              ),
-            ),
             Layer.mock(ThreadManagementService.ThreadManagementService)({
-              getThreadShell: (id) =>
+              getThreadShell: () =>
                 Effect.succeed({
                   projectId: input.projectId,
-                  worktreePath: id === "thread-successor" ? "/successor" : worktreePath,
+                  worktreePath,
                   deletedAt: null,
                   archivedAt: null,
                 } as never),

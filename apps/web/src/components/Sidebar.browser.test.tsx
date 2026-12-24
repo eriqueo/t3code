@@ -51,7 +51,7 @@ import {
 import { projectFaviconUrlAtom } from "../state/assets";
 import { useEnvironmentIdentities } from "../state/environments";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
-import { useSidebarPortfolio, useTrackerThreadRecords } from "../state/tracker";
+import { useSidebarWork } from "../state/trackerV2";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
@@ -75,7 +75,7 @@ vi.mock("../hooks/useThreadRouteTarget", { spy: true });
 vi.mock("./sidebar/SidebarThreadRow", { spy: true });
 vi.mock("../state/session", { spy: true });
 vi.mock("../state/use-orchestration-command", { spy: true });
-vi.mock("../state/tracker", { spy: true });
+vi.mock("../state/trackerV2", { spy: true });
 vi.mock("../localApi", { spy: true });
 vi.mock("../state/terminalSessions", { spy: true });
 vi.mock(import("../state/server"), async (original) => {
@@ -1368,7 +1368,7 @@ describe("sidebar thread group collapse", () => {
   });
 });
 
-describe("sidebar tracker domains", () => {
+describe("sidebar linked work", () => {
   it("fits both lines of a pinned tracker title in the default card layout", async () => {
     await using _viewport = await useDesktopViewport();
     using stack = new DisposableStack();
@@ -1398,33 +1398,8 @@ describe("sidebar tracker domains", () => {
     vi.mocked(useQuietThreadShells).mockReturnValue([tracked, pinnedThread("Other pinned thread")]);
     vi.mocked(useThreadRouteTarget).mockReturnValue(null);
     using _records = vi
-      .mocked(useTrackerThreadRecords)
-      .mockReturnValue(
-        new Map([
-          [
-            key,
-            { workId, workTitle, domain: "datax", domainLabel: "DataX", subdomain: "development" },
-          ],
-        ]),
-      );
-    using _portfolio = vi.mocked(useSidebarPortfolio).mockReturnValue({
-      domains: [],
-      works: [
-        {
-          id: workId,
-          title: workTitle,
-          domain: "datax",
-          goal: "",
-          status: "active",
-          state: "you",
-          waitingOnYou: true,
-          overdue: false,
-          openCards: 1,
-          lastWork: null,
-          progress: { done: 0, total: 1 },
-        },
-      ],
-    });
+      .mocked(useSidebarWork)
+      .mockReturnValue(new Map([[key, { title: workTitle, openAskCount: 1 }]]));
     using _environments = vi
       .mocked(useEnvironmentIdentities)
       .mockReturnValue([{ environmentId: datax.environmentId, label: "hwc-work" }]);
@@ -1450,13 +1425,6 @@ describe("sidebar tracker domains", () => {
     expect(titleBounds.top).toBeGreaterThanOrEqual(lineBounds.top);
     expect(titleBounds.bottom).toBeLessThanOrEqual(lineBounds.bottom);
 
-    const dot = card.getByRole("img", { name: "Needs you" }).element().getBoundingClientRect();
-    const label = card.getByText("datax·development").element().getBoundingClientRect();
-    expect(dot.right).toBeLessThanOrEqual(titleBounds.left);
-    expect(label.left).toBeGreaterThanOrEqual(titleBounds.right);
-    expect(dot.top + dot.height / 2).toBeCloseTo(titleBounds.top + lineHeight / 2);
-    expect(label.top).toBeGreaterThanOrEqual(titleBounds.top);
-    expect(label.bottom).toBeLessThanOrEqual(titleBounds.top + lineHeight);
     const metadata = card.getByText("hwc-work").element().getBoundingClientRect();
     expect(metadata.top).toBeGreaterThanOrEqual(titleBounds.bottom);
     expect(metadata.bottom).toBeLessThanOrEqual(card.element().getBoundingClientRect().bottom);
@@ -1464,310 +1432,5 @@ describe("sidebar tracker domains", () => {
     const cardBounds = cards.elements().map((row) => row.getBoundingClientRect());
     expect(cardBounds).toHaveLength(2);
     expect(cardBounds[0]!.bottom).toBeLessThanOrEqual(cardBounds[1]!.top);
-  });
-
-  it("heads active threads by tracker domain, and keeps folders while no hub has answered", async () => {
-    using stack = new DisposableStack();
-    const previousSettings = getClientSettings();
-    stack.defer(() => __setClientSettingsForTests(previousSettings));
-    stack.defer(() => vi.mocked(useTrackerThreadRecords).mockReset());
-    stack.defer(() => vi.mocked(useSidebarPortfolio).mockReset());
-    vi.mocked(useSidebarPortfolio).mockReturnValue(null);
-    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
-    const nixos = project("nixos-folder");
-    const datax = project("datax-folder");
-    const shell = (id: string, projectId: ProjectId, pinnedAt: string | null = null) =>
-      ({
-        ...makeThreadFixture({
-          environmentId: EnvironmentId.make("local"),
-          id: ThreadId.make(id),
-          projectId,
-          title: id,
-        }),
-        pinnedAt,
-      }) as EnvironmentThreadShell;
-    vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
-    vi.mocked(useProjects).mockReturnValue([nixos, datax]);
-    vi.mocked(useQuietThreadShells).mockReturnValue([
-      shell("fix-infra-361-tv-selfcheck", nixos.id),
-      shell("Drive sync", datax.id),
-      shell("Loose chat", nixos.id),
-      shell("Refinery", nixos.id, "2026-01-01T00:00:00.000Z"),
-    ]);
-    const key = (id: string) =>
-      scopedThreadKey(scopeThreadRef(EnvironmentId.make("local"), ThreadId.make(id)));
-    const records = new Map([
-      [
-        key("fix-infra-361-tv-selfcheck"),
-        {
-          workId: "fix-infra-361-tv-selfcheck",
-          workTitle: "Restore the nightly TV playback check",
-          domain: "infra",
-          domainLabel: "Infra",
-          subdomain: null,
-        },
-      ],
-      [
-        key("Drive sync"),
-        { workId: "drive", domain: "datax", domainLabel: "DataX", subdomain: "integrations" },
-      ],
-      [
-        key("Refinery"),
-        { workId: "refinery", domain: "infra", domainLabel: "Infra", subdomain: "agents" },
-      ],
-    ]);
-    vi.mocked(useTrackerThreadRecords).mockReturnValue(records);
-
-    await using screen = await render(
-      <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-      </SidebarProvider>,
-    );
-    await expect.element(screen.getByText("Drive sync").first()).toBeInTheDocument();
-    const texts = (selector: string) =>
-      [...screen.container.querySelectorAll(selector)].map((node) => node.textContent);
-    expect(texts('[data-testid="sidebar-domain-folder"]')).toEqual([
-      "DataX",
-      "Infra",
-      "Not tracked",
-    ]);
-    expect(texts('[data-testid="sidebar-project-folder"]')).toEqual([]);
-    const row = (title: string) =>
-      screen.container.querySelector(`[data-thread-item="${key(title)}"]`)?.textContent ?? "";
-    expect(texts('[data-testid="sidebar-subdomain-folder"]')).toContain("integrations");
-    expect(row("fix-infra-361-tv-selfcheck")).toContain("Restore the nightly TV playback check");
-    expect(row("Drive sync")).not.toContain("integrations");
-    expect(row("Refinery")).toContain("infra·agents");
-    expect(row("Refinery")).not.toContain("nixos-folder");
-
-    // "repairs" has no activity signal, as from an older hub.
-    const work = (id: string, title: string, pulseState?: string) => ({
-      id,
-      title,
-      goal: "",
-      status: "active",
-      domain: "datax",
-      state: "ok",
-      waitingOnYou: false,
-      overdue: false,
-      openCards: 0,
-      lastWork: null,
-      progress: { done: 0, total: 1 },
-      ...(pulseState === undefined ? {} : { pulseState }),
-    });
-    vi.mocked(useSidebarPortfolio).mockReturnValue({
-      domains: [
-        {
-          id: "datax",
-          label: "DataX",
-          colour: null,
-          orchestration: "orchestrated",
-          orchestratorRecord: "lead",
-          count: 3,
-          needYou: 0,
-          workIds: ["lead", "repairs", "cleanup"],
-          subdomains: [
-            { id: "maintenance", label: "Maintenance", workIds: ["repairs", "cleanup"] },
-          ],
-        },
-      ],
-      works: [
-        work("lead", "DataX lead", "running"),
-        work("repairs", "V3 repairs"),
-        work("cleanup", "Cleanup", "idle"),
-      ],
-    });
-    await screen.rerender(
-      <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-      </SidebarProvider>,
-    );
-    await expect.element(screen.getByRole("button", { name: "Maintenance" })).toBeVisible();
-    expect(
-      screen.container
-        .querySelector('[data-sidebar-row="work:repairs"]')
-        ?.getAttribute("data-sidebar-parent"),
-    ).toBe("domain:datax/maintenance");
-    const workRow = (id: string) =>
-      screen.container.querySelector(`[data-sidebar-row="work:${id}"]`);
-    expect(workRow("lead")?.textContent).toBe("DataX leadOrchestratorWorking");
-    expect(workRow("lead")?.getAttribute("aria-label")).toBe("DataX lead, lead, Working");
-    expect(workRow("repairs")?.textContent).toBe("V3 repairs");
-    expect(workRow("cleanup")?.textContent).toBe("Cleanup");
-    const moveUp = screen
-      .getByRole("button", { name: "Move Infra up" })
-      .element() as HTMLButtonElement;
-    await act(() => moveUp.click());
-    expect(getClientSettings().sidebarDomainOrder).toEqual(["infra", "datax"]);
-    await expect.poll(() => texts('[data-testid="sidebar-domain-folder"]')[0]).toBe("Infra");
-
-    vi.mocked(useTrackerThreadRecords).mockReturnValue(null);
-    await screen.rerender(
-      <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-      </SidebarProvider>,
-    );
-    await expect
-      .poll(() => texts('[data-testid="sidebar-project-folder"]'))
-      .toEqual([expect.stringContaining("datax-folder"), expect.stringContaining("nixos-folder")]);
-    expect(texts('[data-testid="sidebar-domain-folder"]')).toEqual([]);
-    expect(row("Refinery")).toContain("nixos-folder");
-  });
-
-  it("pins orchestrators at domain root, counts hidden works with attention dot, and uses hub catalogue labels", async () => {
-    using stack = new DisposableStack();
-    const previousSettings = getClientSettings();
-    const previousExpanded = useUiStateStore.getState().projectExpandedById;
-    stack.defer(() => __setClientSettingsForTests(previousSettings));
-    stack.defer(() => useUiStateStore.setState({ projectExpandedById: previousExpanded }));
-    stack.defer(() => vi.mocked(useTrackerThreadRecords).mockReset());
-    stack.defer(() => vi.mocked(useSidebarPortfolio).mockReset());
-    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
-
-    const nixos = project("nixos-folder");
-    const datax = project("datax-folder");
-    const shell = (id: string, projectId: ProjectId) =>
-      makeThreadFixture({
-        environmentId: EnvironmentId.make("local"),
-        id: ThreadId.make(id),
-        projectId,
-        title: id,
-      }) as EnvironmentThreadShell;
-
-    vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
-    vi.mocked(useProjects).mockReturnValue([nixos, datax]);
-    vi.mocked(useQuietThreadShells).mockReturnValue([
-      shell("datax-orchestrator", datax.id),
-      shell("Server Query", nixos.id),
-    ]);
-
-    const key = (id: string) =>
-      scopedThreadKey(scopeThreadRef(EnvironmentId.make("local"), ThreadId.make(id)));
-    vi.mocked(useTrackerThreadRecords).mockReturnValue(
-      new Map([
-        [
-          key("datax-orchestrator"),
-          {
-            workId: "datax-orchestrator",
-            domain: "datax",
-            domainLabel: "DataX",
-            subdomain: "maintenance",
-          },
-        ],
-        [
-          key("Server Query"),
-          { workId: null, domain: "infra", domainLabel: "Infra", subdomain: "servers" },
-        ],
-      ]),
-    );
-    vi.mocked(useSidebarPortfolio).mockReturnValue({
-      catalogue: [
-        {
-          id: "datax",
-          label: "DataX",
-          subdomains: [{ id: "maintenance", label: "Maintenance" }],
-        },
-        {
-          id: "infra",
-          label: "Infra",
-          subdomains: [{ id: "servers", label: "Servers" }],
-        },
-      ],
-      domains: [
-        {
-          id: "datax",
-          label: "DataX",
-          colour: null,
-          orchestration: "orchestrated",
-          orchestratorRecord: "datax-orchestrator",
-          count: 2,
-          needYou: 1,
-          workIds: ["datax-orchestrator", "repairs"],
-          subdomains: [
-            {
-              id: "maintenance",
-              label: "Maintenance",
-              workIds: ["datax-orchestrator", "repairs"],
-            },
-          ],
-        },
-      ],
-      works: [
-        {
-          id: "datax-orchestrator",
-          title: "DataX Domain Orchestrator",
-          goal: "",
-          status: "active",
-          domain: "datax",
-          state: "ok",
-          waitingOnYou: true,
-          overdue: false,
-          openCards: 0,
-          lastWork: null,
-          progress: { done: 0, total: 0 },
-          standing: true,
-        },
-        {
-          id: "repairs",
-          title: "V3 repairs",
-          goal: "",
-          status: "active",
-          domain: "datax",
-          state: "you",
-          waitingOnYou: true,
-          overdue: false,
-          openCards: 1,
-          lastWork: null,
-          progress: { done: 0, total: 1 },
-        },
-      ],
-    });
-
-    await using screen = await render(
-      <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-      </SidebarProvider>,
-    );
-
-    await expect.element(screen.getByText("Orchestrator").first()).toBeInTheDocument();
-
-    const orchestratorRow = screen.container.querySelector(
-      `[data-sidebar-row="${key("datax-orchestrator")}"]`,
-    );
-    expect(orchestratorRow?.getAttribute("data-sidebar-parent")).toBe("domain:datax");
-    expect(orchestratorRow?.textContent).toContain("DataX Domain Orchestrator");
-    expect(orchestratorRow?.querySelector(".bg-warning")).not.toBeNull();
-    // Pinned once at domain root, not duplicated under Maintenance.
-    expect(
-      screen.container.querySelectorAll(`[data-sidebar-row="${key("datax-orchestrator")}"]`),
-    ).toHaveLength(1);
-
-    const workButton = screen.container.querySelector('[data-sidebar-row="work:repairs"]');
-    expect(workButton?.getAttribute("data-sidebar-parent")).toBe("domain:datax/maintenance");
-    expect(workButton?.textContent).toBe("V3 repairs");
-    expect(workButton?.getAttribute("aria-label")).toBe("V3 repairs, repairs");
-
-    // Placed thread under infra/servers resolves hub catalogue label "Servers".
-    expect(
-      screen.container.querySelector('[data-sidebar-row="domain:infra/servers"]')?.textContent,
-    ).toContain("Servers");
-
-    // Collapsing Maintenance hides its 1 agentless waitingOnYou work and shows count + amber dot.
-    const maintenanceHeader = screen
-      .getByRole("button", { name: /Maintenance/i })
-      .element() as HTMLButtonElement;
-    await act(() => maintenanceHeader.click());
-    await expect
-      .poll(
-        () =>
-          screen.container.querySelector('[data-sidebar-row="domain:datax/maintenance"]')
-            ?.textContent,
-      )
-      .toContain("1");
-    expect(
-      screen.container
-        .querySelector('[data-sidebar-row="domain:datax/maintenance"]')
-        ?.querySelector(".bg-warning"),
-    ).not.toBeNull();
   });
 });

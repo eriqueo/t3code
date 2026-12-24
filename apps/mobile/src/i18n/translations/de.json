@@ -7412,12 +7412,6 @@
   "b069ded57ef01684": "Die Onboarding-Texte prüfen",
   "01f591cca48d38b4": "Den Editor auf die neue API umstellen",
   "10205cfa484b5416": "Herausfinden, warum die Seitenleiste springt, wenn das Fenster in der geteilten Ansicht skaliert wird",
-  "b1207783703f828d": "The tracker hub did not answer.",
-  "27b8d2b941642193": [
-    "The agent is still starting on ",
-    ["host"],
-    ". It will appear in your threads, and as the record's conversation on the Tracker page."
-  ],
   "df4fdf30955a7955": "Wird komprimiert, bevor der Cache abläuft…",
   "01072a167f10eb08": "Wird komprimiert…",
   "cd7b04b6cf312a8e": "Vor Ablauf des Caches automatisch komprimiert",
@@ -10484,17 +10478,6 @@
   "91fd96002f12aebc": "Plan aktualisiert",
   "dcd6d2153897f9d9": "Benutzernachricht",
   "f43267cdde770d6a": "Assistentennachricht",
-  "1309ea84e45c1964": "Replaced by a newer digest",
-  "536d09451397baba": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " decision waiting"],
-        "other": [["count"], " decisions waiting"]
-      }
-    ]
-  ],
   "1b8bff3c6b607a41": [["completed"], "/", ["total"], " abgeschlossen"],
   "765df8cc0e8f9ddd": "Dateiänderung",
   "91c3bfc16eff1f65": "Dateisuche",
@@ -12921,26 +12904,6 @@
   "66f7a4348b77956c": "Dauer",
   "409315b93a11c682": "Einheit der Dauer",
   "5b5b588ee3da3387": "Benutzerdefiniertes Zurückstellen abbrechen",
-  "b09088e74717fca8": "Could not submit your answers.",
-  "6126b86f76159c05": "Could not open the hub.",
-  "a15041b8f737f1c4": "Accept",
-  "9a726dafca1759f6": "Reply",
-  "b558edbd828734f0": "Acknowledge",
-  "406c7df668cf1fd9": "Sent: Accept",
-  "3de7641db53621d5": "Sent: Reply",
-  "bc4ad51c45ed9bc1": "Sent: Acknowledged",
-  "47db5eb90fa9a3c9": "Sent: Unacknowledged",
-  "2809aeaf6482b9b8": "Your answer",
-  "730431eb25e6493d": "Comment (optional)",
-  "8add4081e25298b3": "Answered",
-  "65ea665744b9ad24": "Answer on the hub",
-  "e57403cf31560e7d": "Your reply",
-  "4e46047d4a554ed2": [["count"], " acknowledged until due or worse"],
-  "6a814ccf7c846348": ["Until ", ["when"]],
-  "49060f14915b7183": "Unacknowledge staged",
-  "d0faf0ff22408cd2": "Unacknowledge",
-  "a5d0711f18d2f691": ["Waiting on others (", ["count"], ")"],
-  "eb84517c95dccad2": "Submit",
   "0ced932c4cb4e668": ["Umgebung wählen, ", ["label"], ", Offline"],
   "bfb9a8421ee70d25": ["Umgebung wählen, ", ["label"], ", Verbunden"],
   "df5fdc7a4d8c2be3": [

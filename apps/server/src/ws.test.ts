@@ -147,7 +147,6 @@ import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
-import * as TrackerHub from "./tracker/TrackerHub.ts";
 import * as TrackerThreadTitles from "./tracker/TrackerThreadTitles.ts";
 import * as TrackerAskWakes from "./tracker/TrackerAskWakes.ts";
 import * as TrackerV2Hub from "./tracker/TrackerV2Hub.ts";
@@ -1647,7 +1646,6 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({}),
   Layer.mock(Orchestrator.OrchestratorV2)({}),
   Layer.mock(OtlpEndpointCheck.OtlpEndpointCheck)({}),
-  Layer.mock(TrackerHub.TrackerHub)({}),
   Layer.mock(TrackerV2Hub.TrackerV2Hub)({}),
   Layer.mock(TrackerAskWakes.TrackerAskWakes)({}),
   Layer.mock(TrackerThreadTitles.TrackerThreadTitles)({}),

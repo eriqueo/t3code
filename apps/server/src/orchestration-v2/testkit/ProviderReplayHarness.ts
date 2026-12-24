@@ -24,7 +24,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as CheckpointStore from "../../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../../config.ts";
-import { LinkedWorkTitles, TrackerHub } from "../../tracker/TrackerHub.ts";
+import { LinkedWorkTitles } from "../../tracker/TrackerThreadTitles.ts";
 import * as McpSessionRegistryTestkit from "../../mcp/McpSessionRegistry.testkit.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
@@ -187,7 +187,6 @@ export const enabledInstanceSettings = (variant: {
 });
 
 export interface ProviderReplayLayerOptions {
-  readonly trackerHubLayer?: Layer.Layer<TrackerHub>;
   readonly linkedWorkTitles?: Readonly<Record<string, string>>;
   readonly databaseLayer?: Layer.Layer<
     SqlClient.SqlClient,
@@ -403,7 +402,6 @@ export function layerWithRegistry<Error>(
           options.providerInstances ?? { getInstance: () => Effect.undefined },
         ),
         layerMcpProviderSessions,
-        options.trackerHubLayer ?? Layer.mock(TrackerHub)({ answerBatch: () => Effect.void }),
         Layer.succeed(LinkedWorkTitles, {
           replace: () => undefined,
           titleFor: (threadId) => options.linkedWorkTitles?.[threadId],

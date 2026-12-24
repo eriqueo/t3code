@@ -360,29 +360,16 @@ describe("deriveSuppressedQuietRunIds", () => {
       digestStatus: "current" as const,
       digest: {
         groupKey,
-        digestId: id,
-        generation: 1,
         title: "Infra pulse",
-        generatedAt: "2026-12-07T12:00:00Z",
         decisions: [
           {
             key: "alpha/c1",
-            project: "alpha",
-            projectTitle: "Alpha",
-            cardId: "c1",
             title: "Pick",
             question: "Which?",
-            kind: "choice" as const,
             options: [{ id: "a", label: "A" }],
-            urgency: "normal" as const,
-            version: "v1",
           },
         ],
         waits: [{ text: "Run wizard", on: "eric", key: "wait:infra/wiz" }],
-        acknowledgedWaits: [],
-        activeProjects: [],
-        moved: [],
-        watching: [],
       },
       answers: [],
       waitActions: [],
@@ -408,7 +395,7 @@ describe("deriveSuppressedQuietRunIds", () => {
     expect(visibility.suppressedQuietRunIds.has(run2)).toBe(false);
   });
 
-  it("hides ambient digests even when waits are on the shelf", () => {
+  it("hides ambient digests with only external waits", () => {
     const base = {
       id: TurnItemId.make("d1"),
       threadId,
@@ -425,16 +412,9 @@ describe("deriveSuppressedQuietRunIds", () => {
       digestStatus: "current" as const,
       digest: {
         groupKey: "domain-pulse:infra",
-        digestId: "d1",
-        generation: 1,
         title: "Infra pulse",
-        generatedAt: "2026-12-07T12:00:00Z",
         decisions: [],
         waits: [{ text: "External wait", on: "vendor" }],
-        acknowledgedWaits: [],
-        activeProjects: [],
-        moved: ["Alpha shipped"],
-        watching: [],
       },
       answers: [],
       waitActions: [],
@@ -444,14 +424,5 @@ describe("deriveSuppressedQuietRunIds", () => {
       completedAt: now,
     };
     expect(isEmptyAmbientDecisionDigest(base)).toBe(true);
-    expect(
-      isEmptyAmbientDecisionDigest({
-        ...base,
-        digest: {
-          ...base.digest,
-          acknowledgedWaits: [{ text: "Shelved wait", key: "wait:a/p1", project: "a", on: "eric" }],
-        },
-      }),
-    ).toBe(true);
   });
 });

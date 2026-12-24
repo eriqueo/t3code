@@ -34,6 +34,13 @@ export function createTrackerV2EnvironmentAtoms<R, E>(
       staleTimeMs: 60_000,
       refreshIntervalMs: 60_000,
     }),
+    grant: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:tracker-v2:grant",
+      tag: WS_METHODS.trackerV2Grant,
+      staleTimeMs: 5_000,
+      idleTtlMs: 0,
+      refreshTrigger: polled.refreshTrigger,
+    }),
     domains: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:tracker-v2:domains",
       tag: WS_METHODS.trackerV2Domains,

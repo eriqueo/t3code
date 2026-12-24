@@ -1,30 +1,43 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  createEnvironmentQueryAtomFamily,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
   type AtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
 import { createTrackerV2EnvironmentAtoms } from "@t3tools/client-runtime/state/tracker-v2";
-import type {
-  EnvironmentId,
-  ScopedThreadRef,
-  TrackerPermissionGrantSummary,
-  TrackerV2SessionRef,
-  TrackerV2WorkListInput,
-  TrackerV2WorkSummary,
+import {
+  trackerWorkByThread,
+  type TrackerV2GrantOperation,
+  type TrackerV2GrantsResult,
+  type TrackerV2Error,
+  ThreadId,
+  type EnvironmentId,
+  type ScopedThreadRef,
+  type TrackerV2SessionRef,
+  type TrackerV2WorkListInput,
+  type TrackerV2WorkSummary,
 } from "@t3tools/contracts";
+import { grantOperationError, requestPermissionGrants } from "@t3tools/shared/permissionGrants";
+import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useMessages } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { toastManager } from "../components/ui/toast";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { m } from "../i18n/messages";
 import { environmentThreadShells } from "./threads";
-import { useEnvironmentQuery } from "./query";
-import { primaryServerConfigAtom, serverEnvironment } from "./server";
-import { errorText } from "./tracker";
+import { environmentQueryDataAtom, useEnvironmentQuery } from "./query";
 import { useAtomCommand } from "./use-atom-command";
+import { environmentServerConfigsAtom, primaryServerConfigAtom, serverEnvironment } from "./server";
+
+function errorText(error: unknown): string {
+  if (typeof error === "object" && error !== null && "detail" in error) return String(error.detail);
+  return error instanceof Error ? error.message : m(msg("The tracker hub did not answer."));
+}
 
 export const trackerV2Environment = createTrackerV2EnvironmentAtoms(connectionAtomRuntime);
 
@@ -34,7 +47,7 @@ const T3_SURFACE = "t3";
 type HubState = "checking" | "available" | "unavailable";
 
 /** `checking` only until this environment's server first answers whether it reaches the hub. */
-const hubStateAtom = Atom.family((environmentId: EnvironmentId) =>
+export const hubStateAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get): HubState => {
     const capabilities = get(serverEnvironment.configValueAtom(environmentId))?.environment
       .capabilities;
@@ -56,7 +69,7 @@ const primaryAvailableAtom = Atom.make((get): EnvironmentId | null =>
     : null,
 );
 
-/** True while it is not yet known which Tracker the primary environment should show. */
+/** True while it is not yet known whether Tracker is reachable. */
 export function useTrackerV2Checking(): boolean {
   return useAtomValue(primaryHubStateAtom) === "checking";
 }
@@ -102,14 +115,7 @@ export function pickThreadWork(
   items: readonly TrackerV2WorkSummary[],
   threadId: string,
 ): TrackerV2WorkSummary | null {
-  const linked = items
-    .filter((item) => item.session?.surface === T3_SURFACE && item.session.id === threadId)
-    .toSorted(
-      (left, right) =>
-        Number(left.status === "done") - Number(right.status === "done") ||
-        Date.parse(right.updatedAt) - Date.parse(left.updatedAt),
-    );
-  return linked[0] ?? null;
+  return trackerWorkByThread(items).get(threadId) ?? null;
 }
 
 type ThreadWork =
@@ -175,25 +181,50 @@ export function useSessionThreadRef(session: TrackerV2SessionRef | null): Scoped
   return ref === null ? null : scopeThreadRef(ref.environmentId, ref.threadId);
 }
 
-const pendingGrantsAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get): readonly TrackerPermissionGrantSummary[] => {
-    // Grants stay with the v1 hub, which lists them one domain at a time.
-    const portfolio = AsyncResult.getOrElse(
-      get(serverEnvironment.trackerPortfolio({ environmentId, input: {} })),
-      () => null,
+const sidebarWorkAtom = Atom.make((get) => {
+  const result = new Map<string, { title: string; openAskCount: number }>();
+  for (const [environmentId] of get(environmentServerConfigsAtom)) {
+    if (get(hubStateAtom(environmentId)) !== "available") continue;
+    const data = get(
+      environmentQueryDataAtom(
+        trackerV2Environment.workList({ environmentId, input: { status: "all" } }),
+      ),
     );
-    return (portfolio?.domains ?? []).flatMap((domain) => {
-      const pulse = AsyncResult.getOrElse(
-        get(serverEnvironment.trackerDomainPulse({ environmentId, input: { domain: domain.id } })),
-        () => null,
-      );
-      return (pulse?.permissionGrants ?? []).filter((grant) => grant.status === "pending");
-    });
-  }),
-);
+    if (!data) continue;
+    for (const [id, work] of trackerWorkByThread(data.items)) {
+      result.set(scopedThreadKey(scopeThreadRef(environmentId, ThreadId.make(id))), {
+        title: work.title,
+        openAskCount: work.openAskCount,
+      });
+    }
+  }
+  return result;
+}).pipe(Atom.withEquality(Equal.equals));
+
+export function useSidebarWork() {
+  return useAtomValue(sidebarWorkAtom);
+}
+
+export function runGrantOperation(input: typeof TrackerV2GrantOperation.Type) {
+  return window.desktopBridge?.trackerGrantOperation
+    ? window.desktopBridge.trackerGrantOperation(input)
+    : requestPermissionGrants(input);
+}
+
+const pendingGrants = createEnvironmentQueryAtomFamily(connectionAtomRuntime, {
+  label: "environment-data:tracker-v2:pending-grants",
+  refreshIntervalMs: 5_000,
+  staleTimeMs: 5_000,
+  idleTtlMs: 0,
+  execute: (): Effect.Effect<typeof TrackerV2GrantsResult.Type, TrackerV2Error> =>
+    Effect.tryPromise({
+      try: () => runGrantOperation("pending"),
+      catch: grantOperationError,
+    }),
+});
 
 export function usePendingPermissionGrants(environmentId: EnvironmentId) {
-  return useAtomValue(pendingGrantsAtom(environmentId));
+  return useEnvironmentQuery(pendingGrants({ environmentId, input: {} }), useMessages());
 }
 
 interface PlanDraft {

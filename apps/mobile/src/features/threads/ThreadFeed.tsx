@@ -2396,7 +2396,7 @@ function renderFeedEntry(
   }
 
   if (entry.type === "activity-group") {
-    const digestRow = renderDecisionDigestFeedRow(entry, props.environmentId, props.threadId);
+    const digestRow = renderDecisionDigestFeedRow(entry);
     if (digestRow !== null) return digestRow;
   }
 

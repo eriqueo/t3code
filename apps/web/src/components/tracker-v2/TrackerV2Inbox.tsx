@@ -4,7 +4,7 @@ import type { KeyboardEvent } from "react";
 
 import { usePendingPermissionGrants, useTrackerV2Inbox } from "~/state/trackerV2";
 
-import { PermissionGrantCard } from "../tracker/PermissionGrantCard";
+import { grantCardSubject, PermissionGrantCard } from "./PermissionGrantCard";
 import { Kbd } from "../ui/kbd";
 import { Skeleton } from "../ui/skeleton";
 import { AskCard } from "./AskCard";
@@ -31,7 +31,8 @@ export function TrackerV2Inbox(props: {
 }) {
   const { environmentId } = props;
   const gt = useGT();
-  const grants = usePendingPermissionGrants(environmentId);
+  const pending = usePendingPermissionGrants(environmentId);
+  const grants = pending.data?.grants.filter((grant) => grant.status === "pending") ?? [];
   const inbox = useTrackerV2Inbox(environmentId);
   const asks = inbox.data?.asks ?? null;
 
@@ -49,12 +50,20 @@ export function TrackerV2Inbox(props: {
           </p>
         ) : null}
       </header>
+      {pending.error ? (
+        <TrackerV2Notice error={pending.error} stale={pending.data !== null} />
+      ) : null}
       {inbox.error ? <TrackerV2Notice error={inbox.error} stale={asks !== null} /> : null}
       {grants.length > 0 ? (
         <ul className="flex flex-col gap-3" aria-label={gt`Permission requests`}>
           {grants.map((grant) => (
-            <li key={grant.id}>
-              <PermissionGrantCard environmentId={environmentId} grant={grant} />
+            <li key={grant.grantId}>
+              <PermissionGrantCard
+                environmentId={environmentId}
+                grant={grantCardSubject(grant)}
+                pollOnMount={false}
+                onSettled={pending.refresh}
+              />
             </li>
           ))}
         </ul>
@@ -64,7 +73,7 @@ export function TrackerV2Inbox(props: {
           <Skeleton className="h-40 w-full" />
         )
       ) : asks.length === 0 ? (
-        grants.length > 0 ? null : (
+        grants.length > 0 || pending.data === null || pending.error ? null : (
           <p className="text-muted-foreground text-sm">
             <T>Nothing needs you.</T>
           </p>

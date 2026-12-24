@@ -1,4 +1,4 @@
-import { TrackerAskAnsweredWake } from "@t3tools/contracts";
+import { TrackerV2Wake } from "@t3tools/contracts";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -11,12 +11,12 @@ import { isLocalProcessRequest } from "../auth/utils.ts";
 import * as TrackerAskWakes from "./TrackerAskWakes.ts";
 
 const MAX_BODY = ByteSize.bytes(256 * 1024);
-const decodeWake = Schema.decodeUnknownEffect(TrackerAskAnsweredWake);
+const decodeWake = Schema.decodeUnknownEffect(TrackerV2Wake);
 
 const refuse = (status: number, error: string) =>
   HttpServerResponse.jsonUnsafe({ ok: false, error }, { status });
 
-/** Where the hub on this machine reports an answered ask. It carries no login, so loopback only. */
+/** Where the hub on this machine delivers wakes. It carries no login, so loopback only. */
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const wakes = yield* TrackerAskWakes.TrackerAskWakes;

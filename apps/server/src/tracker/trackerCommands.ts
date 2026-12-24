@@ -14,15 +14,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as Ref from "effect/Ref";
-import * as Result from "effect/Result";
 
 import { isActiveRun } from "../orchestration-v2/CommandPolicy.ts";
-import {
-  decideDecisionDigestSubmit,
-  decideDecisionDigestUpsert,
-  type DecisionDigestItem,
-} from "../orchestration-v2/DecisionDigestDecider.ts";
-import type { PendingOrchestrationEffectV2 } from "../orchestration-v2/EffectOutbox.ts";
 import type {
   OrchestratorDispatchError,
   OrchestratorProjectionError,
@@ -30,7 +23,6 @@ import type {
 } from "../orchestration-v2/Orchestrator.ts";
 import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import type * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import type * as TrackerHub from "./TrackerHub.ts";
 
 type Command<Type extends OrchestrationV2ServerCommand["type"]> = Extract<
   OrchestrationV2ServerCommand,
@@ -38,14 +30,9 @@ type Command<Type extends OrchestrationV2ServerCommand["type"]> = Extract<
 >;
 type MessageCommand = Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>;
 type TrackerCommand = Command<
-  | "thread.note.append"
-  | "thread.project.reassign"
-  | "permission_request.record"
-  | "thread.decisionDigest.upsert"
-  | "thread.decisionDigest.submit"
+  "thread.note.append" | "thread.project.reassign" | "permission_request.record"
 >;
 type Events = Ref.Ref<Array<OrchestrationV2DomainEvent>>;
-type Effects = Ref.Ref<Array<PendingOrchestrationEffectV2>>;
 
 /** The two events that add an assistant note no run produced. */
 export function passiveNoteEvents(
@@ -132,10 +119,9 @@ export function strictWakeIsDeliverable(
 }
 
 /** Handlers for the commands only this fork's Tracker integration sends. */
-export function makeTrackerCommands<E, R>(deps: {
+export function makeTrackerCommands(deps: {
   readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
   readonly projects: ProjectStore.ProjectStoreV2["Service"];
-  readonly trackerHub: TrackerHub.TrackerHub["Service"];
   readonly emit: (
     events: Events,
     command: OrchestrationV2ServerCommand,
@@ -145,11 +131,6 @@ export function makeTrackerCommands<E, R>(deps: {
   readonly nextTurnItemOrdinal: (
     projection: Pick<OrchestrationV2ThreadProjection, "thread">,
   ) => Effect.Effect<number, OrchestratorProjectionError>;
-  readonly dispatchMessage: (
-    command: MessageCommand,
-    events: Events,
-    effects: Effects,
-  ) => Effect.Effect<unknown, E, R>;
   readonly providerTurnForRun: (
     projection: Pick<OrchestrationV2ThreadProjection, "providerTurns" | "attempts">,
     run: OrchestrationV2Run,
@@ -165,7 +146,7 @@ export function makeTrackerCommands<E, R>(deps: {
   readonly projectionError: (threadId: ThreadId, cause: unknown) => OrchestratorProjectionError;
   readonly threadNotFoundError: (threadId: ThreadId) => OrchestratorThreadNotFoundError;
 }) {
-  const { projectionStore, projects, trackerHub, emit, dispatchError, projectionError } = deps;
+  const { projectionStore, projects, emit, dispatchError, projectionError } = deps;
 
   const appendNote = Effect.fn("trackerCommands.appendNote")(function* (
     command: Command<"thread.note.append">,
@@ -306,112 +287,7 @@ export function makeTrackerCommands<E, R>(deps: {
     });
   });
 
-  const currentDigests = (
-    command: Command<"thread.decisionDigest.upsert" | "thread.decisionDigest.submit">,
-  ) =>
-    projectionStore
-      .getThreadRecords(command.threadId, ["turnItems"], {
-        turnItemTypes: ["decision_digest"],
-        turnItemStatuses: ["waiting", "completed"],
-        messageRoles: [],
-      })
-      .pipe(
-        Effect.mapError((cause) => dispatchError(command, cause)),
-        Effect.map(({ thread, turnItems }) => ({
-          thread,
-          cards: turnItems.filter(
-            (item): item is DecisionDigestItem =>
-              item.type === "decision_digest" && item.digestStatus === "current",
-          ),
-        })),
-      );
-
-  /** Posts a digest card. It belongs to no run, so it neither starts nor waits for one. */
-  const upsertDigest = Effect.fn("trackerCommands.upsertDigest")(function* (
-    command: Command<"thread.decisionDigest.upsert">,
-    events: Events,
-  ) {
-    const { thread, cards } = yield* currentDigests(command);
-    if (thread.deletedAt !== null) {
-      return yield* dispatchError(command, `Thread ${command.threadId} is deleted.`);
-    }
-    // The live Tracker sidebar reads domain pulses from the hub. Accept relay
-    // deliveries so the hub can advance its cursor without rewriting chat history.
-    if (command.digest.groupKey.startsWith("domain-pulse:")) return;
-    const now = yield* DateTime.now;
-    const decided = decideDecisionDigestUpsert({ command, currentCards: cards, now });
-    if (decided === null) return;
-    for (const item of [...decided.superseded, decided.card]) {
-      yield* emit(
-        events,
-        command,
-      )({
-        type: "turn-item.updated",
-        threadId: command.threadId,
-        occurredAt: now,
-        payload: item,
-      });
-    }
-  });
-
-  /** A proxy client posts to Tracker first and uses this command to update the timeline. */
-  const submitDigest = Effect.fn("trackerCommands.submitDigest")(function* (
-    command: Command<"thread.decisionDigest.submit">,
-    events: Events,
-    effects: Effects,
-  ) {
-    const { thread, cards } = yield* currentDigests(command);
-    const now = yield* DateTime.now;
-    const decided =
-      thread.deletedAt !== null || thread.archivedAt !== null
-        ? Result.fail(`Thread ${command.threadId} is closed.`)
-        : decideDecisionDigestSubmit({
-            command,
-            card: cards.find((card) => card.id === command.itemId) ?? null,
-            now,
-          });
-    if (Result.isFailure(decided)) return yield* dispatchError(command, decided.failure);
-    const { batch, card, projectActionMessage } = decided.success;
-    if (
-      command.trackerWrite !== "client-confirmed" &&
-      (batch.answers.length > 0 || batch.waitActions.length > 0)
-    ) {
-      yield* trackerHub
-        .answerBatch(batch)
-        .pipe(Effect.mapError((error) => dispatchError(command, error.detail)));
-    }
-    yield* emit(
-      events,
-      command,
-    )({
-      type: "turn-item.updated",
-      threadId: command.threadId,
-      occurredAt: now,
-      payload: card,
-    });
-    if (projectActionMessage === undefined) return;
-    yield* deps.dispatchMessage(
-      {
-        type: "message.dispatch",
-        commandId: command.commandId,
-        threadId: command.threadId,
-        messageId: MessageId.make(`decision-digest-submit:${command.commandId}`),
-        text: projectActionMessage,
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "user",
-        creationSource: "web",
-      },
-      events,
-      effects,
-    );
-  });
-
-  return Effect.fn("trackerCommands.dispatch")(function* (
-    command: TrackerCommand,
-    events: Events,
-    effects: Effects,
-  ) {
+  return Effect.fn("trackerCommands.dispatch")(function* (command: TrackerCommand, events: Events) {
     switch (command.type) {
       case "thread.note.append":
         return yield* appendNote(command, events);
@@ -419,10 +295,6 @@ export function makeTrackerCommands<E, R>(deps: {
         return yield* reassignProject(command, events);
       case "permission_request.record":
         return yield* recordPermissionRequest(command, events);
-      case "thread.decisionDigest.upsert":
-        return yield* upsertDigest(command, events);
-      case "thread.decisionDigest.submit":
-        return yield* submitDigest(command, events, effects);
     }
   });
 }

@@ -440,35 +440,8 @@ import {
 } from "./providerUsageLimits.ts";
 import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
 import {
-  TrackerAckDomainWaitInput,
-  TrackerAnswerCardInput,
-  TrackerAnswerDomainCardInput,
-  TrackerDomainPulse,
-  TrackerDoneDecidingInput,
-  TrackerGetDomainPulseInput,
-  TrackerGetPortfolioInput,
-  TrackerGetWorkInput,
-  TrackerHubError,
-  TrackerAgentStart,
-  TrackerLinkedThread,
-  TrackerLinkThreadInput,
-  TrackerUnlinkThreadInput,
-  TrackerCreatedSubdomain,
-  TrackerCreateSubdomainInput,
-  TrackerPlaceThreadInput,
-  TrackerPortfolio,
-  TrackerRunTrainInput,
-  TrackerSetTrainAutoStartInput,
-  TrackerInvestigateTicketsInput,
-  TrackerInvestigateTicketsResult,
-  TrackerTrainRun,
-  TrackerUpdateWatchInput,
-  TrackerStartAgentInput,
-  TrackerThreadOwner,
-  TrackerThreadOwnerInput,
-  TrackerWorkDetail,
-} from "./tracker.ts";
-import {
+  TrackerPermissionGrantSummary,
+  TrackerV2GrantInput,
   TrackerV2AskAnswerInput,
   TrackerV2AskCreateInput,
   TrackerV2AskDismissInput,
@@ -734,23 +707,7 @@ export const WS_METHODS = {
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
 
-  trackerGetPortfolio: "tracker.getPortfolio",
-  trackerGetWork: "tracker.getWork",
-  trackerGetDomainPulse: "tracker.getDomainPulse",
-  trackerGetThreadOwner: "tracker.getThreadOwner",
-  trackerStartAgent: "tracker.startAgent",
-  trackerLinkThread: "tracker.linkThread",
-  trackerUnlinkThread: "tracker.unlinkThread",
-  trackerPlaceThread: "tracker.placeThread",
-  trackerCreateSubdomain: "tracker.createSubdomain",
-  trackerRunTrain: "tracker.runTrain",
-  trackerSetTrainAutoStart: "tracker.setTrainAutoStart",
-  trackerInvestigateTickets: "tracker.investigateTickets",
-  trackerAnswerCard: "tracker.answerCard",
-  trackerAnswerDomainCard: "tracker.answerDomainCard",
-  trackerAckDomainWait: "tracker.ackDomainWait",
-  trackerDoneDeciding: "tracker.doneDeciding",
-  trackerUpdateWatch: "tracker.updateWatch",
+  trackerV2Grant: "trackerV2.grant",
   trackerV2Health: "trackerV2.health",
   trackerV2Domains: "trackerV2.domains",
   trackerV2UpdateDomain: "trackerV2.updateDomain",
@@ -1393,111 +1350,13 @@ const WsServerPrepareTriageRpc = Rpc.make(WS_METHODS.serverPrepareTriage, {
   error: Schema.Union([ServerPrepareTriageError, EnvironmentAuthorizationError]),
 });
 
-const trackerRpcError = Schema.Union([EnvironmentAuthorizationError, TrackerHubError]);
-
-const WsTrackerGetPortfolioRpc = Rpc.make(WS_METHODS.trackerGetPortfolio, {
-  payload: TrackerGetPortfolioInput,
-  success: TrackerPortfolio,
-  error: trackerRpcError,
-});
-
-const WsTrackerGetWorkRpc = Rpc.make(WS_METHODS.trackerGetWork, {
-  payload: TrackerGetWorkInput,
-  success: TrackerWorkDetail,
-  error: trackerRpcError,
-});
-
-const WsTrackerGetThreadOwnerRpc = Rpc.make(WS_METHODS.trackerGetThreadOwner, {
-  payload: TrackerThreadOwnerInput,
-  success: TrackerThreadOwner,
-  error: trackerRpcError,
-});
-
-const WsTrackerStartAgentRpc = Rpc.make(WS_METHODS.trackerStartAgent, {
-  payload: TrackerStartAgentInput,
-  success: TrackerAgentStart,
-  error: trackerRpcError,
-});
-
-const WsTrackerLinkThreadRpc = Rpc.make(WS_METHODS.trackerLinkThread, {
-  payload: TrackerLinkThreadInput,
-  success: TrackerLinkedThread,
-  error: trackerRpcError,
-});
-
-const WsTrackerUnlinkThreadRpc = Rpc.make(WS_METHODS.trackerUnlinkThread, {
-  payload: TrackerUnlinkThreadInput,
-  success: Schema.Void,
-  error: trackerRpcError,
-});
-
-const WsTrackerPlaceThreadRpc = Rpc.make(WS_METHODS.trackerPlaceThread, {
-  payload: TrackerPlaceThreadInput,
-  success: Schema.Void,
-  error: trackerRpcError,
-});
-
-const WsTrackerCreateSubdomainRpc = Rpc.make(WS_METHODS.trackerCreateSubdomain, {
-  payload: TrackerCreateSubdomainInput,
-  success: TrackerCreatedSubdomain,
-  error: trackerRpcError,
-});
-
-const WsTrackerRunTrainRpc = Rpc.make(WS_METHODS.trackerRunTrain, {
-  payload: TrackerRunTrainInput,
-  success: TrackerTrainRun,
-  error: trackerRpcError,
-});
-
-const WsTrackerSetTrainAutoStartRpc = Rpc.make(WS_METHODS.trackerSetTrainAutoStart, {
-  payload: TrackerSetTrainAutoStartInput,
-  success: TrackerDomainPulse,
-  error: trackerRpcError,
-});
-
-const WsTrackerInvestigateTicketsRpc = Rpc.make(WS_METHODS.trackerInvestigateTickets, {
-  payload: TrackerInvestigateTicketsInput,
-  success: TrackerInvestigateTicketsResult,
-  error: trackerRpcError,
-});
-
-const WsTrackerAnswerCardRpc = Rpc.make(WS_METHODS.trackerAnswerCard, {
-  payload: TrackerAnswerCardInput,
-  success: TrackerWorkDetail,
-  error: trackerRpcError,
-});
-
-const WsTrackerGetDomainPulseRpc = Rpc.make(WS_METHODS.trackerGetDomainPulse, {
-  payload: TrackerGetDomainPulseInput,
-  success: TrackerDomainPulse,
-  error: trackerRpcError,
-});
-
-const WsTrackerAnswerDomainCardRpc = Rpc.make(WS_METHODS.trackerAnswerDomainCard, {
-  payload: TrackerAnswerDomainCardInput,
-  success: TrackerDomainPulse,
-  error: trackerRpcError,
-});
-
-const WsTrackerAckDomainWaitRpc = Rpc.make(WS_METHODS.trackerAckDomainWait, {
-  payload: TrackerAckDomainWaitInput,
-  success: TrackerDomainPulse,
-  error: trackerRpcError,
-});
-
-const WsTrackerDoneDecidingRpc = Rpc.make(WS_METHODS.trackerDoneDeciding, {
-  payload: TrackerDoneDecidingInput,
-  success: TrackerWorkDetail,
-  error: trackerRpcError,
-});
-
-const WsTrackerUpdateWatchRpc = Rpc.make(WS_METHODS.trackerUpdateWatch, {
-  payload: TrackerUpdateWatchInput,
-  success: TrackerWorkDetail,
-  error: trackerRpcError,
-});
-
 const trackerV2RpcError = Schema.Union([EnvironmentAuthorizationError, TrackerV2Error]);
+
+const WsTrackerV2GrantRpc = Rpc.make(WS_METHODS.trackerV2Grant, {
+  payload: TrackerV2GrantInput,
+  success: TrackerPermissionGrantSummary,
+  error: trackerV2RpcError,
+});
 
 const WsTrackerV2HealthRpc = Rpc.make(WS_METHODS.trackerV2Health, {
   payload: TrackerV2HealthInput,
@@ -3042,23 +2901,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerListTextGeneratorModelsRpc,
   WsServerPrepareTriageRpc,
   WsServerGetUsageSummaryRpc,
-  WsTrackerGetPortfolioRpc,
-  WsTrackerGetWorkRpc,
-  WsTrackerGetDomainPulseRpc,
-  WsTrackerGetThreadOwnerRpc,
-  WsTrackerStartAgentRpc,
-  WsTrackerLinkThreadRpc,
-  WsTrackerUnlinkThreadRpc,
-  WsTrackerPlaceThreadRpc,
-  WsTrackerCreateSubdomainRpc,
-  WsTrackerRunTrainRpc,
-  WsTrackerSetTrainAutoStartRpc,
-  WsTrackerInvestigateTicketsRpc,
-  WsTrackerAnswerCardRpc,
-  WsTrackerAnswerDomainCardRpc,
-  WsTrackerAckDomainWaitRpc,
-  WsTrackerDoneDecidingRpc,
-  WsTrackerUpdateWatchRpc,
+  WsTrackerV2GrantRpc,
   WsTrackerV2HealthRpc,
   WsTrackerV2DomainsRpc,
   WsTrackerV2UpdateDomainRpc,

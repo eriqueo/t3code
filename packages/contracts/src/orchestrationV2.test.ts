@@ -15,11 +15,8 @@ import {
   TurnItemId,
 } from "./index.ts";
 import {
-  decisionDigestUnansweredCount,
-  isActionableDecisionDigestWait,
   latestProviderTurnForAttempt,
   OrchestrationV2Command,
-  OrchestrationV2DecisionDigest,
   repositoryRewindCheckpoint,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderThread,
@@ -38,7 +35,6 @@ const now = DateTime.makeUnsafe("2026-04-20T00:00:00.000Z");
 const decodeOrchestrationV2TurnItemJson = Schema.decodeUnknownSync(OrchestrationV2TurnItemJson);
 const encodeOrchestrationV2TurnItemJson = Schema.encodeSync(OrchestrationV2TurnItemJson);
 
-const encodeOrchestrationV2DecisionDigest = Schema.encodeSync(OrchestrationV2DecisionDigest);
 const decodeOrchestrationV2ProviderThreadJson = Schema.decodeUnknownSync(
   OrchestrationV2ProviderThreadJson,
 );
@@ -668,133 +664,58 @@ describe("passive notes", () => {
   });
 });
 
-describe("decision digests", () => {
-  const decodeCommand = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2Command));
-  // The shape the Tracker relay sends, as plain JSON.
-  const upsert = (digest: Record<string, unknown>) => ({
-    type: "thread.decisionDigest.upsert",
-    commandId: "pulse-build-3",
+it("round-trips a historical digest without wait or project actions", () => {
+  const digest = {
+    groupKey: "domain:build",
+    digestId: "pulse-build-3",
+    generation: 3,
+    title: "Build",
+    generatedAt: "2026-12-05T08:00:00+00:00",
+    decisions: [
+      {
+        key: "alpha/c1",
+        project: "alpha",
+        projectTitle: "Alpha",
+        cardId: "c1",
+        title: "Pick",
+        question: "Which?",
+        kind: "choice",
+        options: [{ id: "a", label: "A", recommended: true }],
+        urgency: "blocking",
+        version: "",
+        link: "t3-thread://v2/env/thread",
+      },
+    ],
+    waits: [{ text: "Quote", on: "external" }],
+    moved: [],
+    activeProjects: [
+      { project: "alpha", title: "Alpha", state: "waiting-on-eric", summary: "", watches: 0 },
+    ],
+    watching: [],
+  };
+  const item = decodeOrchestrationV2TurnItemJson({
+    id: "turn-item:decision-digest:pulse-build-3",
     threadId: "thread-orchestrator",
-    createdAt: "2026-12-05T08:00:00+00:00",
-    digest: {
-      groupKey: "domain:build",
-      digestId: "pulse-build-3",
-      generation: 3,
-      title: "Build",
-      generatedAt: "2026-12-05T08:00:00+00:00",
-      decisions: [
-        {
-          key: "alpha/c1",
-          project: "alpha",
-          projectTitle: "Alpha",
-          cardId: "c1",
-          title: "Pick",
-          question: "Which?",
-          kind: "choice",
-          options: [{ id: "a", label: "A", recommended: true }],
-          urgency: "blocking",
-          version: "",
-          link: "t3-thread://v2/env/thread",
-        },
-      ],
-      waits: [{ text: "Quote", on: "external" }],
-      moved: [],
-      activeProjects: [
-        { project: "alpha", title: "Alpha", state: "waiting-on-eric", summary: "", watches: 0 },
-      ],
-      watching: [],
-      ...digest,
-    },
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "waiting",
+    title: "Build",
+    startedAt: "2026-12-05T08:00:00.000Z",
+    completedAt: null,
+    updatedAt: "2026-12-05T08:00:00.000Z",
+    type: "decision_digest",
+    digest,
+    digestStatus: "current",
+    answers: [],
   });
-
-  it("accepts the relay's upsert and refuses digests outside the contract", () => {
-    expect(decodeCommand(upsert({})).type).toBe("thread.decisionDigest.upsert");
-    expect(() => decodeCommand(upsert({ generation: 0 }))).toThrow();
-    expect(() => decodeCommand(upsert({ groupKey: "x".repeat(129) }))).toThrow();
-    expect(() => decodeCommand(upsert({ moved: Array.from({ length: 21 }, () => "m") }))).toThrow();
-    expect(() =>
-      decodeCommand(
-        upsert({ activeProjects: [{ project: "a", title: "A", state: "lost", summary: "" }] }),
-      ),
-    ).toThrow();
-  });
-
-  it("takes answers, wait actions and project actions, each defaulting to none", () => {
-    const submit = (fields: Record<string, unknown>) =>
-      decodeCommand({
-        type: "thread.decisionDigest.submit",
-        commandId: "submit-1",
-        threadId: "thread-orchestrator",
-        itemId: "turn-item:decision-digest:pulse-build-3",
-        ...fields,
-      });
-    // A client from before wait and project actions sends answers only.
-    expect(submit({ answers: [{ key: "alpha/c1", optionId: "a" }] })).toMatchObject({
-      answers: [{ key: "alpha/c1", optionId: "a" }],
-      waitActions: [],
-      projectActions: [],
-    });
-    expect(
-      submit({
-        waitActions: [{ key: "wait:alpha/p2", action: "done" }],
-        projectActions: [{ project: "alpha", action: "park" }],
-      }),
-    ).toMatchObject({ answers: [] });
-    expect(() => submit({ waitActions: [{ key: "wait:alpha/p2", action: "later" }] })).toThrow();
-    expect(() => submit({ projectActions: [{ project: "alpha", action: "delete" }] })).toThrow();
-  });
-
-  it("round-trips a digest card through the JSON item schema", () => {
-    const command = decodeCommand(upsert({}));
-    if (command.type !== "thread.decisionDigest.upsert") throw new Error("Unexpected command");
-    const item = decodeOrchestrationV2TurnItemJson({
-      id: "turn-item:decision-digest:pulse-build-3",
-      threadId: "thread-orchestrator",
-      runId: null,
-      nodeId: null,
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: 1,
-      status: "waiting",
-      title: "Build",
-      startedAt: "2026-12-05T08:00:00.000Z",
-      completedAt: null,
-      updatedAt: "2026-12-05T08:00:00.000Z",
-      type: "decision_digest",
-      digest: encodeOrchestrationV2DecisionDigest(command.digest),
-      digestStatus: "current",
-      answers: [],
-    });
-    expect(item.type === "decision_digest" && decisionDigestUnansweredCount(item)).toBe(1);
-    // A card stored before wait and project actions has neither list.
-    expect(item).toMatchObject({ waitActions: [], projectActions: [] });
-    expect(decodeOrchestrationV2TurnItemJson(encodeOrchestrationV2TurnItemJson(item))).toEqual(
-      item,
-    );
-  });
-
-  it("keeps a wait's key and phase, and acts only on Eric's waits that name both", () => {
-    const command = decodeCommand(
-      upsert({
-        waits: [
-          {
-            text: "Review the deck",
-            on: "eric",
-            key: "wait:alpha/p2",
-            project: "alpha",
-            phase: "p2",
-          },
-          { text: "Quote", on: "external", key: "wait:beta/p1", project: "beta" },
-          { text: "3 more decisions are open on the hub", on: "eric" },
-        ],
-      }),
-    );
-    if (command.type !== "thread.decisionDigest.upsert") throw new Error("Unexpected command");
-    expect(command.digest.waits[0]).toMatchObject({ key: "wait:alpha/p2", phase: "p2" });
-    expect(command.digest.waits.map(isActionableDecisionDigestWait)).toEqual([true, false, false]);
-  });
+  // A card stored before wait and project actions has neither list.
+  expect(item).toMatchObject({ waitActions: [], projectActions: [] });
+  expect(decodeOrchestrationV2TurnItemJson(encodeOrchestrationV2TurnItemJson(item))).toEqual(item);
 });
 
 describe("quiet runs", () => {

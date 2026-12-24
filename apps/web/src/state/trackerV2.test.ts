@@ -23,6 +23,7 @@ const work = (id: string, fields: Partial<TrackerV2WorkSummary>): TrackerV2WorkS
 it("shows a conversation its own latest unfinished work item", () => {
   const items = [
     work("finished", { status: "done", updatedAt: "2026-01-09T00:00:00Z" }),
+    work("parked", { status: "parked", updatedAt: "2026-01-10T00:00:00Z" }),
     work("older", {}),
     work("latest", { updatedAt: "2026-01-02T00:00:00Z" }),
     work("other-thread", {

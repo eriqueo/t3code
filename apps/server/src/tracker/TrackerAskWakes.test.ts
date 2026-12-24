@@ -175,6 +175,38 @@ it.effect("an answer reaches its thread once, whichever of T3 and the hub report
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("deduplicates unattended inbox work separately from an answer with the same id", () =>
+  Effect.gen(function* () {
+    yield* createThread;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const inbox = {
+      schemaVersion: 2,
+      event: "work_inbox",
+      wakeId: wake.wakeId,
+      workId: work.id,
+      domainId: work.domainId,
+      workTitle: work.title,
+      workTag: work.tag,
+      summary: "Review the backlog",
+      session,
+    };
+    for (const body of [inbox, inbox, wake]) {
+      assert.deepStrictEqual((yield* post(body)).body, { ok: true, dispatched: true });
+    }
+    const { messages } = yield* orchestrator.getThreadProjection(threadId);
+    assert.lengthOf(messages, 2);
+    const message = messages.find((entry) => entry.text.includes(inbox.summary));
+    assert.isDefined(message);
+    assert.isTrue(requiresStartAdmission(message));
+    assert.strictEqual((yield* post({ ...inbox, wakeId: " " })).status, 400);
+    assert.deepStrictEqual((yield* post({ ...inbox, session: null })).body, {
+      ok: true,
+      dispatched: false,
+      reason: "not_a_t3_session",
+    });
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("refuses callers that are not local and reports threads it cannot wake", () =>
   Effect.gen(function* () {
     yield* createThread;

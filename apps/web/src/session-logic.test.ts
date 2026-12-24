@@ -1686,34 +1686,21 @@ describe("tracker digest and automated sweep suppression", () => {
     projectActions: [],
     digest: {
       groupKey: "domain:build",
-      digestId: id,
-      generation: 1,
       title: "Infra pulse",
-      generatedAt: "2026-12-07T12:00:00Z",
       decisions: [
         {
           key: "alpha/c1",
-          project: "alpha",
-          projectTitle: "Alpha",
-          cardId: "c1",
           title: "Pick",
           question: "Which?",
-          kind: "choice",
           options: [{ id: "a", label: "A" }],
-          urgency: "normal",
-          version: "v1",
         },
       ],
       waits: [],
-      acknowledgedWaits: [],
-      activeProjects: [],
-      moved: [],
-      watching: [],
     },
     ...overrides,
   });
 
-  it("drops superseded digests and empty or shelf-only ambient digests while retaining actionable digests across incremental updates", () => {
+  it("shows historical decisions and waits while filtering empty and superseded digests across incremental updates", () => {
     const openDecision = baseRow(digestItem("d1"), 0);
     const emptyAmbient = baseRow(
       digestItem("d2", {
@@ -1725,14 +1712,11 @@ describe("tracker digest and automated sweep suppression", () => {
       }),
       1,
     );
-    const shelfOnly = baseRow(
+    const emptyDigest = baseRow(
       digestItem("d3", {
         digest: {
           ...digestItem("d3").digest,
           decisions: [],
-          acknowledgedWaits: [
-            { text: "Shelved", key: "wait:alpha/p1", project: "alpha", on: "eric" },
-          ],
         },
       }),
       2,
@@ -1742,7 +1726,7 @@ describe("tracker digest and automated sweep suppression", () => {
         digest: {
           ...digestItem("d4").digest,
           decisions: [],
-          waits: [{ text: "Review the deck", key: "wait:alpha/p2", project: "alpha", on: "eric" }],
+          waits: [{ text: "Review the deck", key: "wait:alpha/p2", on: "eric" }],
         },
       }),
       3,
@@ -1765,7 +1749,7 @@ describe("tracker digest and automated sweep suppression", () => {
       visibleTurnItems: [
         openDecision,
         emptyAmbient,
-        shelfOnly,
+        emptyDigest,
         unacknowledgedWait,
         actionablePulse,
       ],
@@ -1779,7 +1763,13 @@ describe("tracker digest and automated sweep suppression", () => {
     );
     const secondInput = {
       optimisticMessages: [],
-      visibleTurnItems: [superseded, emptyAmbient, shelfOnly, unacknowledgedWait, actionablePulse],
+      visibleTurnItems: [
+        superseded,
+        emptyAmbient,
+        emptyDigest,
+        unacknowledgedWait,
+        actionablePulse,
+      ],
     };
     const second = deriveTimelineEntriesFromVisibleTurnItemsWithState(secondInput, first);
     expect(second.entries).toEqual(deriveTimelineEntriesFromVisibleTurnItems(secondInput));

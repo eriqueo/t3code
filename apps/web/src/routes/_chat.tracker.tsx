@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 
 import { TrackerV2Workspace } from "../components/tracker-v2/TrackerV2Workspace";
-import { TrackerPage } from "../components/tracker/TrackerPage";
+import { TrackerV2Notice } from "../components/tracker-v2/TrackerV2Notice";
 import { SidebarInset } from "../components/ui/sidebar";
 import { Skeleton } from "../components/ui/skeleton";
 import { useTrackerV2Checking, useTrackerV2EnvironmentId } from "../state/trackerV2";
@@ -23,7 +23,6 @@ export interface TrackerSearch {
 const text = (value: unknown, max: number) =>
   typeof value === "string" && value !== "" ? value.slice(0, max) : undefined;
 
-/** The Tracker workspace, or the older page while this server cannot reach the hub behind it. */
 function TrackerRoute() {
   const environmentId = useTrackerV2EnvironmentId();
   const checking = useTrackerV2Checking();
@@ -37,7 +36,13 @@ function TrackerRoute() {
       </SidebarInset>
     );
   }
-  return <TrackerPage />;
+  return (
+    <SidebarInset>
+      <div className="p-4">
+        <TrackerV2Notice stale={false} />
+      </div>
+    </SidebarInset>
+  );
 }
 
 export const Route = createFileRoute("/_chat/tracker")({

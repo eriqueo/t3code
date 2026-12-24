@@ -67,13 +67,7 @@ import type {
   ScheduledTaskId,
   TurnItemId,
 } from "@t3tools/contracts";
-import {
-  decisionDigestPendingCount,
-  idleCompactionOf,
-  isCompactionCommandMessage,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { idleCompactionOf, isCompactionCommandMessage, RunId, ThreadId } from "@t3tools/contracts";
 import {
   classifyToolActivity,
   collectToolFilePaths,
@@ -836,15 +830,8 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: M): string | null {
       return item.reason || null;
     case "feedback_request":
       return item.preview.subject;
-    case "decision_digest": {
-      if (item.digestStatus === "superseded") return resolve(msg("Replaced by a newer digest"));
-      const count = decisionDigestPendingCount(item);
-      return count === 0
-        ? null
-        : resolve(
-            msg`${plural({ count }, { one: part`${{ count }} decision waiting`, other: part`${{ count }} decisions waiting` })}`,
-          );
-    }
+    case "decision_digest":
+      return null;
     case "handoff_request":
       return item.acceptedLabel ?? item.label ?? null;
     case "subagent":

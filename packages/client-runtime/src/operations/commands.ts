@@ -615,26 +615,6 @@ export const closeGuestShare = Effect.fn("EnvironmentCommands.closeGuestShare")(
   return yield* simpleThreadCommand("thread.guest-share.close", input);
 });
 
-export type SubmitDecisionDigestInput = Omit<
-  Extract<OrchestrationV2Command, { type: "thread.decisionDigest.submit" }>,
-  "type" | "commandId"
-> &
-  CommandMetadata;
-export const submitDecisionDigest = Effect.fn("EnvironmentCommands.submitDecisionDigest")(
-  function* (input: SubmitDecisionDigestInput) {
-    return yield* dispatch({
-      type: "thread.decisionDigest.submit",
-      commandId: yield* allocateCommandId(input),
-      threadId: input.threadId,
-      itemId: input.itemId,
-      ...(input.trackerWrite === undefined ? {} : { trackerWrite: input.trackerWrite }),
-      answers: input.answers,
-      waitActions: input.waitActions,
-      projectActions: input.projectActions,
-    });
-  },
-);
-
 export interface ResolveGuestMessageInput extends ThreadCommandInput {
   readonly guestMessageId: GuestMessageId;
   readonly decision: "send" | "dismiss";

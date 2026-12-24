@@ -191,8 +191,6 @@ function commandThreadIds(command: OrchestrationV2Command): ReadonlyArray<Thread
     case "thread.user-input.dismiss":
     case "checkpoint.rollback":
     case "provider.switch":
-    case "thread.decisionDigest.upsert":
-    case "thread.decisionDigest.submit":
     case "thread.project.reassign":
       return [command.threadId];
     case "delegated_task.request":

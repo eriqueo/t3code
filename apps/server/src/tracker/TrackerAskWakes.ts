@@ -2,7 +2,7 @@ import {
   CommandId,
   MessageId,
   ThreadId,
-  type TrackerAskAnsweredWake,
+  type TrackerV2Wake,
   type TrackerV2AskAnswerInput,
   type TrackerV2AskResult,
   type TrackerV2Error,
@@ -15,7 +15,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import { ASK_ANSWER_WAKE_PREFIX } from "./AutomaticStartAdmission.ts";
+import { ASK_ANSWER_WAKE_PREFIX, WORK_INBOX_WAKE_PREFIX } from "./AutomaticStartAdmission.ts";
 import * as TrackerV2Hub from "./TrackerV2Hub.ts";
 
 type WakeResult =
@@ -30,18 +30,16 @@ export class TrackerAskWakeError extends Schema.TaggedError<TrackerAskWakeError>
   { threadId: ThreadId, cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return `Could not wake thread ${this.threadId} with an answer.`;
+    return `Could not wake thread ${this.threadId} from Tracker.`;
   }
 }
 
-/** Tells the thread behind a work item that its ask was answered. */
+/** Delivers answers and new work to linked conversations. */
 export class TrackerAskWakes extends Context.Service<
   TrackerAskWakes,
   {
-    /** Safe to repeat: every wake for one ask shares a command id, so its thread hears it once. */
-    readonly deliver: (
-      wake: TrackerAskAnsweredWake,
-    ) => Effect.Effect<WakeResult, TrackerAskWakeError>;
+    /** Safe to repeat: each delivery of an event shares a command id, so its thread hears it once. */
+    readonly deliver: (wake: TrackerV2Wake) => Effect.Effect<WakeResult, TrackerAskWakeError>;
     /**
      * Answers an ask and wakes its thread, since the hub may not be set up to call back. Fails
      * only when the answer was not saved.
@@ -54,7 +52,10 @@ export class TrackerAskWakes extends Context.Service<
 
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
 
-const wakeText = (wake: TrackerAskAnsweredWake): string => {
+const wakeText = (wake: TrackerV2Wake): string => {
+  if (wake.event === "work_inbox") {
+    return `New Tracker work in ${wake.domainId} (${wake.workTag}): ${wake.workTitle} [${wake.workId}]\n${wake.summary}`.trim();
+  }
   const by = wake.answeredBy?.trim() || "eric";
   const note = wake.answerNote?.trim();
   const answer = [wake.answerLabel?.trim(), note ? `[${note}]` : undefined].filter(Boolean);
@@ -67,7 +68,7 @@ const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
 
   const deliver = Effect.fn("TrackerAskWakes.deliver")(function* (
-    wake: TrackerAskAnsweredWake,
+    wake: TrackerV2Wake,
   ): Effect.fn.Return<WakeResult, TrackerAskWakeError> {
     if (wake.session?.surface !== "t3") return { dispatched: false, reason: "not_a_t3_session" };
     const decoded = decodeThreadId(wake.session.id);
@@ -79,7 +80,8 @@ const make = Effect.gen(function* () {
     if (shell === null) return { dispatched: false, reason: "thread_not_found" };
     if (shell.archivedAt !== null) return { dispatched: false, reason: "thread_archived" };
 
-    const id = `${ASK_ANSWER_WAKE_PREFIX}${wake.wakeId}`;
+    const prefix = wake.event === "ask_answered" ? ASK_ANSWER_WAKE_PREFIX : WORK_INBOX_WAKE_PREFIX;
+    const id = `${prefix}${wake.wakeId}`;
     return yield* threads
       .dispatch({
         type: "message.dispatch",

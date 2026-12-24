@@ -5,6 +5,49 @@
 import * as Schema from "effect/Schema";
 
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { OrchestrationV2PermissionRequestStatus } from "./orchestrationV2.ts";
+
+const grantTime = Schema.optionalKey(Schema.NullOr(Schema.Union([Schema.Number, Schema.String])));
+const grantId = TrimmedNonEmptyString.check(Schema.isPattern(/^[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/));
+
+// Only public grant fields cross the client RPC boundary. Creation also returns a private claim secret.
+export const TrackerPermissionGrantSummary = Schema.Struct({
+  grantId,
+  enforcer: TrimmedNonEmptyString,
+  action: TrimmedNonEmptyString,
+  resource: TrimmedNonEmptyString,
+  scopeHash: TrimmedNonEmptyString,
+  ttlSeconds: Schema.Int,
+  maxUses: Schema.NullOr(Schema.Int),
+  uses: Schema.optionalKey(Schema.Int),
+  reason: Schema.String,
+  status: OrchestrationV2PermissionRequestStatus,
+  threadId: Schema.optionalKey(Schema.String),
+  project: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  expiresAt: grantTime,
+  approvedAt: grantTime,
+  deniedAt: grantTime,
+  revokedAt: grantTime,
+});
+export type TrackerPermissionGrantSummary = typeof TrackerPermissionGrantSummary.Type;
+export const TrackerV2GrantsResult = Schema.Struct({
+  grants: Schema.Array(TrackerPermissionGrantSummary),
+});
+export const TrackerV2GrantInput = Schema.Struct({ grantId });
+export const TrackerV2GrantDecisionInput = Schema.Union([
+  Schema.Struct({
+    grantId,
+    decision: Schema.Literal("approve"),
+    expectedScopeHash: TrimmedNonEmptyString,
+    ttlSeconds: Schema.Int.check(Schema.isGreaterThan(0)),
+  }),
+  Schema.Struct({ grantId, decision: Schema.Literals(["deny", "revoke"]) }),
+]);
+
+export const TrackerV2GrantOperation = Schema.Union([
+  Schema.Literal("pending"),
+  TrackerV2GrantDecisionInput,
+]);
 
 export const TrackerV2WorkStatus = Schema.Literals([
   "inbox",
@@ -248,6 +291,41 @@ export const TrackerAskAnsweredWake = Schema.Struct({
   session: Schema.NullOr(TrackerV2SessionRef),
 });
 export type TrackerAskAnsweredWake = typeof TrackerAskAnsweredWake.Type;
+
+export const TrackerWorkInboxWake = Schema.Struct({
+  schemaVersion,
+  event: Schema.Literal("work_inbox"),
+  wakeId: TrimmedNonEmptyString,
+  workId: Schema.String,
+  domainId: Schema.String,
+  workTitle: Schema.String,
+  workTag: Schema.String,
+  summary: Schema.String,
+  session: Schema.NullOr(TrackerV2SessionRef),
+});
+export const TrackerV2Wake = Schema.Union([TrackerAskAnsweredWake, TrackerWorkInboxWake]);
+export type TrackerV2Wake = typeof TrackerV2Wake.Type;
+
+/** A session may have several links. Prefer live work, then the most recently updated item. */
+export function trackerWorkByThread(items: readonly TrackerV2WorkSummary[]) {
+  const inactive = (work: TrackerV2WorkSummary) =>
+    work.status === "done" || work.status === "parked";
+  const linked = new Map<string, TrackerV2WorkSummary>();
+  for (const item of items) {
+    if (item.session?.surface !== "t3" || !item.session.id.trim()) continue;
+    const id = item.session.id;
+    const previous = linked.get(id);
+    if (
+      !previous ||
+      (inactive(previous) && !inactive(item)) ||
+      (inactive(previous) === inactive(item) &&
+        Date.parse(item.updatedAt) > Date.parse(previous.updatedAt))
+    ) {
+      linked.set(id, item);
+    }
+  }
+  return linked;
+}
 
 export const TrackerV2AskDismissInput = Schema.Struct({
   id: TrimmedNonEmptyString,

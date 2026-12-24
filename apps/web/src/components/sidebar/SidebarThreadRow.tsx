@@ -52,8 +52,6 @@ import {
   CircleDotDashedIcon,
   ClockIcon,
   FolderGit2Icon,
-  FolderKanbanIcon,
-  FolderOpenIcon,
   GitBranchIcon,
   KanbanSquareIcon,
   MessageCircleQuestionIcon,
@@ -91,7 +89,6 @@ import { useThreadSelectionStore } from "../../threadSelectionStore";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { vcsEnvironment, vcsBranchRevalidation } from "../../state/vcs";
 import { useEnvironmentQuery } from "../../state/query";
-import { useTrackerLinkedWorkTitle, useTrackerThreadProject } from "../../state/tracker";
 import { threadEnvironment } from "../../state/threads";
 import {
   readEnvironmentScope,
@@ -350,7 +347,6 @@ function SidebarThreadTooltip({
     .filter((instanceId) => instanceId !== modelInstanceId)
     .map((instanceId) => providerEntryByInstanceId.get(instanceId)?.displayName ?? instanceId);
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);
-  const trackerProject = useTrackerThreadProject(thread.environmentId, thread.id);
   const gt = useGT();
   const m = useMessages();
   return (
@@ -369,19 +365,6 @@ function SidebarThreadTooltip({
           ) : null
         }
       >
-        {trackerProject ? (
-          // The tracker id agents name, and the project folder it lives in.
-          <div className="flex min-w-0 items-center gap-2">
-            <FolderKanbanIcon className="size-3 shrink-0 stroke-muted-foreground" />
-            <div className="min-w-0 truncate text-foreground/75">{trackerProject.id}</div>
-          </div>
-        ) : null}
-        {trackerProject?.folder ? (
-          <div className="flex min-w-0 items-center gap-2">
-            <FolderOpenIcon className="size-3 shrink-0 stroke-muted-foreground" />
-            <MiddleTruncate value={trackerProject.folder} className="flex" />
-          </div>
-        ) : null}
         {projectDisplayName ? (
           <div className="flex min-w-0 items-center gap-2">
             {project ? (
@@ -690,7 +673,7 @@ const TOP_STATUS_ICONS = {
   woke: AlarmClockIcon,
 } as const;
 
-export function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: string }) {
+function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: string }) {
   const Icon = TOP_STATUS_ICONS[props.icon];
   return <Icon aria-hidden className={cn("shrink-0", props.className)} />;
 }
@@ -710,14 +693,8 @@ type SidebarThreadRowProps = {
   /** Outline rows: the open thread is in this group. */
   activeGroup?: boolean | undefined;
   layout: SidebarRowLayout;
-  // Set when the sidebar heads rows by tracker domain: the row drops its folder name,
-  // folder icon, branch and tracker icon, and shows `trackerLabel` instead.
-  trackerGrouped?: boolean;
   trackerTitle?: string | undefined;
-  // The record's subdomain on a grouped row, `domain·subdomain` on a pinned one, or "Orchestrator".
-  trackerLabel?: string | null;
-  trackerRoot?: boolean | undefined;
-  trackerNeedsYou?: boolean | undefined;
+  trackerOpenAsks?: number | undefined;
   navigationParent?: string | undefined;
   /** Read by the list motion, which fades a row that moves into or out of Working. */
   section?: SidebarSection | undefined;
@@ -906,7 +883,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   });
   const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds, messages);
   const terminalProcessCount = runningTerminalIds.length;
-  const trackerWorkTitle = useTrackerLinkedWorkTitle(thread.environmentId, thread.id);
   const hasUnsentDraft = useThreadHasUnsentDraft(props.isRouteThread ? null : threadRef);
   const handleDiscardDraftClick = (event: ReactMouseEvent) => {
     event.preventDefault();
@@ -1284,7 +1260,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       </span>
     ) : null;
 
-  const pendingDecisionCount = thread.pendingDecisionCount ?? 0;
+  const pendingDecisionCount = props.trackerOpenAsks ?? 0;
   const pendingDecisionLabel =
     pendingDecisionCount > 0
       ? gt`${plural({ count: pendingDecisionCount }, { one: part`${{ count: pendingDecisionCount }} decision waiting`, other: part`${{ count: pendingDecisionCount }} decisions waiting` })}`
@@ -1492,35 +1468,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     )
   ) : null;
 
-  const trackerAttentionDot =
-    props.trackerGrouped && props.trackerNeedsYou ? (
-      <SharedTooltipTrigger
-        label={gt`Needs you`}
-        render={
-          <span
-            role="img"
-            aria-label={gt`Needs you`}
-            className={cn(
-              "size-1.5 shrink-0 rounded-full bg-warning",
-              wrapsTrackerTitle && "mt-1.25 self-start",
-            )}
-          />
-        }
-      />
-    ) : null;
-
-  const trackerLinkIndicator = props.trackerGrouped ? (
-    props.trackerLabel === null ? null : (
-      <span
-        className={cn(
-          "max-w-[40%] shrink-0 truncate text-2xs text-sidebar-muted-foreground",
-          wrapsTrackerTitle && "self-start leading-4",
-        )}
-      >
-        {props.trackerLabel}
-      </span>
-    )
-  ) : trackerWorkTitle === null ? null : (
+  const trackerWorkTitle = props.trackerTitle;
+  const trackerLinkIndicator = !trackerWorkTitle ? null : (
     <SharedTooltipTrigger
       label={gt`Tracker: ${{ title: trackerWorkTitle }}`}
       render={
@@ -1683,11 +1632,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     )
   ) : null;
   const itemNode = (token: SidebarRowToken): ReactNode => {
-    if (
-      props.trackerGrouped &&
-      (token.id === "projectIcon" || token.id === "projectName" || token.id === "branch")
-    )
-      return null;
     switch (token.id) {
       case "projectIcon":
         return projectFavicon;
@@ -1766,7 +1710,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "title":
         return (
           <>
-            {trackerAttentionDot}
             {decisionBadge}
             {title}
             {trackerLinkIndicator}
@@ -2003,7 +1946,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             )}
             {outline ? projectFavicon : null}
             {draftIndicator}
-            {trackerAttentionDot}
             {decisionBadge}
             {title}
             {trackerLinkIndicator}

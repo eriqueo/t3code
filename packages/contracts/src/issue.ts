@@ -598,7 +598,7 @@ export function threadIssueKeysEqual(left: ThreadIssueKey, right: ThreadIssueKey
  */
 export const NATIVE_TICKET_TRACKER = IssueTrackerKind.make("tracker");
 /** The Tracker hub as people open it; a native ticket link points at its ticket page. */
-export const TRACKER_PUBLIC_URL = "https://projects.hwc.iheartwoodcraft.com";
+const TRACKER_PUBLIC_URL = "https://projects.hwc.iheartwoodcraft.com";
 export const NATIVE_TICKET_HOST = new URL(TRACKER_PUBLIC_URL).host;
 /** A Tracker ticket id as the hub issues them: `<domain>-<number>`, lower case. */
 const NATIVE_TICKET_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*-[1-9][0-9]*$/;

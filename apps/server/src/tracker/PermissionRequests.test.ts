@@ -8,7 +8,6 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -21,7 +20,7 @@ import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as PermissionRequests from "./PermissionRequests.ts";
-import * as TrackerHub from "./TrackerHub.ts";
+import * as TrackerV2Hub from "./TrackerV2Hub.ts";
 
 const EPOCH = DateTime.makeUnsafe("2026-12-10T20:00:00.000Z");
 const PROVIDER_INSTANCE = ProviderInstanceId.make("codex");
@@ -66,14 +65,16 @@ describe("PermissionRequests domain and project attribution", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     if (prevKey === undefined) delete process.env.HWC_TRACKER_CALLER_KEY;
     else process.env.HWC_TRACKER_CALLER_KEY = prevKey;
   });
 
   it.effect(
-    "walks parent thread lineage to attach Tracker project and domain on POST /api/v1/grants",
+    "walks parent thread lineage to attach Tracker project and domain on POST /api/v2/grants",
     () => {
       process.env.HWC_TRACKER_CALLER_KEY = "agent-test-key";
+      vi.stubEnv("TRACKER_V2_URL", "http://test.local/");
       const postedBodies: Array<Record<string, unknown>> = [];
       vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
         const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
@@ -84,6 +85,7 @@ describe("PermissionRequests domain and project attribution", () => {
           scopeHash: "scope-xyz",
           enforcer: body.enforcer,
           action: body.action,
+          reason: body.reason,
           resource: body.resource,
           ttlSeconds: body.ttlSeconds,
           maxUses: body.maxUses ?? null,
@@ -129,13 +131,30 @@ describe("PermissionRequests domain and project attribution", () => {
           }),
         ),
         Layer.provide(
-          Layer.mock(TrackerHub.TrackerHub)({
-            threadOwner: ({ threadId }) =>
+          Layer.mock(TrackerV2Hub.TrackerV2Hub)({
+            workList: ({ sessionId }) =>
               Effect.succeed({
-                workId: threadId === PARENT_THREAD ? "in-chat-agent-permissions" : null,
+                schemaVersion: 2,
+                items:
+                  sessionId === PARENT_THREAD
+                    ? [
+                        {
+                          id: "in-chat-agent-permissions",
+                          domainId: "infra",
+                          title: "Permissions",
+                          tag: "project",
+                          session: { surface: "t3", host: "hwc-work", id: sessionId },
+                          status: "active",
+                          summary: "",
+                          parentId: null,
+                          openAskCount: 0,
+                          hasPlan: false,
+                          createdAt: "",
+                          updatedAt: "",
+                        },
+                      ]
+                    : [],
               }),
-            threadDomains: ({ threadId }) =>
-              Effect.succeed(threadId === PARENT_THREAD ? ["infra"] : []),
           }),
         ),
         Layer.provide(
@@ -143,7 +162,6 @@ describe("PermissionRequests domain and project attribution", () => {
             getById: () => Effect.succeedNone,
           }),
         ),
-        Layer.provide(NodeCrypto.layer),
       );
 
       return Effect.gen(function* () {
@@ -156,6 +174,7 @@ describe("PermissionRequests domain and project attribution", () => {
           ttlSeconds: 300,
           maxUses: 1,
         });
+        assert.strictEqual(vi.mocked(fetch).mock.calls[0]?.[0], "http://test.local/api/v2/grants");
         assert.strictEqual(result.grantId, "pg_child_1");
         assert.strictEqual(postedBodies.length, 1);
         assert.strictEqual(postedBodies[0]?.project, "in-chat-agent-permissions");
@@ -176,6 +195,7 @@ describe("PermissionRequests domain and project attribution", () => {
         scopeHash: "scope-xyz",
         enforcer: body.enforcer,
         action: body.action,
+        reason: body.reason,
         resource: body.resource,
         ttlSeconds: body.ttlSeconds,
         maxUses: body.maxUses ?? null,
@@ -208,9 +228,8 @@ describe("PermissionRequests domain and project attribution", () => {
         }),
       ),
       Layer.provide(
-        Layer.mock(TrackerHub.TrackerHub)({
-          threadOwner: () => Effect.succeed({ workId: null }),
-          threadDomains: () => Effect.succeed([]),
+        Layer.mock(TrackerV2Hub.TrackerV2Hub)({
+          workList: () => Effect.succeed({ schemaVersion: 2, items: [] }),
         }),
       ),
       Layer.provide(
@@ -226,7 +245,6 @@ describe("PermissionRequests domain and project attribution", () => {
             ),
         }),
       ),
-      Layer.provide(NodeCrypto.layer),
     );
 
     return Effect.gen(function* () {

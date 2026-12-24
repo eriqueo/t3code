@@ -1,10 +1,12 @@
 import {
+  AuthAccessWriteScope,
   type EnvironmentId,
   type OrchestrationV2PermissionRequestStatus,
+  type TrackerPermissionGrantSummary,
+  type TrackerV2GrantDecisionInput,
 } from "@t3tools/contracts";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import {
-  ArrowUpRightIcon,
   CheckIcon,
   RefreshCwIcon,
   ShieldAlertIcon,
@@ -12,16 +14,12 @@ import {
   ShieldOffIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 
 import { Button } from "../ui/button";
-import { TrackerLink } from "./TrackerLink";
-import {
-  fetchTrackerGrant,
-  requestTrackerGrantDecision,
-  type TrackerGrantDecisionKind,
-  type TrackerPermissionGrant,
-} from "./trackerEricProxy";
+import { useEnvironmentQuery } from "~/state/query";
+import { useEnvironmentScope } from "~/state/session";
+import { trackerV2Environment, runGrantOperation } from "~/state/trackerV2";
 
 type Gt = ReturnType<typeof useGT>;
 
@@ -40,8 +38,18 @@ export interface PermissionGrantCardSubject {
   readonly decidedAt?: string | null;
   readonly revokedAt?: string | null;
   readonly project?: string | null;
-  readonly projectTitle?: string | null;
-  readonly threadLink?: string | null;
+}
+
+export function grantCardSubject(grant: TrackerPermissionGrantSummary): PermissionGrantCardSubject {
+  const iso = (value: string | number | null | undefined) =>
+    typeof value === "number" ? new Date(value * 1000).toISOString() : (value ?? null);
+  return {
+    ...grant,
+    id: grant.grantId,
+    expiresAt: iso(grant.expiresAt),
+    decidedAt: iso(grant.approvedAt ?? grant.deniedAt),
+    revokedAt: iso(grant.revokedAt),
+  };
 }
 
 function formatDuration(seconds: number, gt: Gt): string {
@@ -120,63 +128,39 @@ function isEnforcerVerifiedPlan(enforcer: string, resource: string): boolean {
   );
 }
 
-/** Shared card for a scoped permission grant in chat and the domain Pulse sidebar. */
+/** Shared card for a scoped permission grant in chat and the Tracker inbox. */
 export function PermissionGrantCard(props: {
   readonly environmentId: EnvironmentId;
   readonly grant: PermissionGrantCardSubject;
   readonly itemTypeAttr?: string;
   readonly pollOnMount?: boolean;
-  readonly onDecided?: (updated: TrackerPermissionGrant) => void;
+  readonly onSettled?: () => void;
 }) {
-  const { environmentId, grant, itemTypeAttr, pollOnMount = true, onDecided } = props;
+  const { environmentId, grant, itemTypeAttr, pollOnMount = true } = props;
   const gt = useGT();
   const ttlSelectId = useId();
   const grantVersionKey = `${grant.id}:${grant.status}:${grant.uses ?? 0}:${grant.expiresAt ?? ""}:${grant.ttlSeconds}`;
-  const [liveState, setLiveState] = useState<{
-    readonly key: string;
-    readonly grant: TrackerPermissionGrant;
-  } | null>(null);
+  const [refreshRequested, setRefreshRequested] = useState(false);
+  const query = useEnvironmentQuery(
+    pollOnMount || refreshRequested
+      ? trackerV2Environment.grant({ environmentId, input: { grantId: grant.id } })
+      : null,
+    useMessages(),
+  );
+  const liveGrant = query.data ? grantCardSubject(query.data) : null;
+  type Decision = (typeof TrackerV2GrantDecisionInput.Type)["decision"];
+  const [busyAction, setBusyAction] = useState<Decision | null>(null);
+  const allowed = useEnvironmentScope(environmentId, AuthAccessWriteScope);
+  const [decisionError, setDecisionError] = useState<string | null>(null);
   const [ttlOverride, setTtlOverride] = useState<{
     readonly key: string;
     readonly seconds: number;
   } | null>(null);
-  const [busyAction, setBusyAction] = useState<TrackerGrantDecisionKind | "refresh" | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const inFlightRef = useRef(false);
-
-  const liveGrant = liveState?.key === grantVersionKey ? liveState.grant : null;
   const selectedTtl = ttlOverride?.key === grantVersionKey ? ttlOverride.seconds : grant.ttlSeconds;
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconciles persisted chat turn-item grant status/usage with live Tracker state on mount.
-  useEffect(() => {
-    if (!pollOnMount) return;
-    let cancelled = false;
-    void fetchTrackerGrant(environmentId, grant.id).then(
-      (latest) => {
-        if (!cancelled) {
-          setLiveState({ key: grantVersionKey, grant: latest });
-        }
-      },
-      () => {
-        // Silent best-effort sync on mount; explicit Refresh surfaces errors.
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [environmentId, grant.id, grantVersionKey, pollOnMount]);
-
-  const refreshGrant = async () => {
-    setBusyAction("refresh");
-    setError(null);
-    try {
-      const latest = await fetchTrackerGrant(environmentId, grant.id);
-      setLiveState({ key: grantVersionKey, grant: latest });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : gt`Could not refresh grant state.`);
-    }
-    // After the catch rather than in `finally`, which React Compiler cannot compile; the catch never rethrows.
-    setBusyAction(null);
+  const error = decisionError ?? query.error;
+  const refreshGrant = () => {
+    if (pollOnMount || refreshRequested) query.refresh();
+    else setRefreshRequested(true);
   };
 
   const status: OrchestrationV2PermissionRequestStatus = liveGrant?.status ?? grant.status;
@@ -190,32 +174,32 @@ export function PermissionGrantCard(props: {
   const revokedAt = liveGrant !== null ? liveGrant.revokedAt : (grant.revokedAt ?? null);
   const decidedAt = liveGrant !== null ? liveGrant.decidedAt : (grant.decidedAt ?? null);
 
+  const reason = liveGrant?.reason ?? grant.reason;
   const meta = statusMeta(status, gt);
   const StatusIcon = meta.Icon;
 
-  const submitDecision = async (decision: TrackerGrantDecisionKind) => {
-    if (inFlightRef.current) return;
-    inFlightRef.current = true;
+  const submitDecision = async (decision: Decision) => {
+    if (!allowed || busyAction !== null) return;
     setBusyAction(decision);
-    setError(null);
+    const grantId = grant.id;
+    setDecisionError(null);
     try {
-      const expectedScopeHash = liveGrant?.scopeHash ?? grant.scopeHash;
-      const updated = await requestTrackerGrantDecision(
-        environmentId,
-        grant.id,
-        decision,
-        decision === "approve" ? { expectedScopeHash, ttlSeconds: selectedTtl } : undefined,
+      await runGrantOperation(
+        decision === "approve"
+          ? {
+              grantId,
+              decision,
+              expectedScopeHash: liveGrant?.scopeHash ?? grant.scopeHash,
+              ttlSeconds: selectedTtl,
+            }
+          : { grantId, decision },
       );
-      setLiveState({ key: grantVersionKey, grant: updated });
-      onDecided?.(updated);
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : gt`Failed to ${{ decision }} permission grant. Refresh to verify current state.`,
-      );
+    } catch {
+      setDecisionError(gt`The tracker hub did not answer.`);
     }
-    inFlightRef.current = false;
+    // Even a lost response may have committed. Re-read, never repeat the decision.
+    refreshGrant();
+    props.onSettled?.();
     setBusyAction(null);
   };
 
@@ -231,7 +215,7 @@ export function PermissionGrantCard(props: {
   const expiryText = formatTimestamp(expiresAt);
   const revokedText = formatTimestamp(revokedAt);
   const decidedText = formatTimestamp(decidedAt);
-  const contextLabel = grant.projectTitle ?? grant.project ?? null;
+  const contextLabel = grant.project ?? null;
 
   return (
     <section
@@ -241,23 +225,10 @@ export function PermissionGrantCard(props: {
       aria-label={gt`Permission request: ${{ enforcer }} ${{ action }}`}
       className="flex min-w-0 flex-col gap-3 border border-border bg-card p-3.5 sm:p-4"
     >
-      {contextLabel !== null || grant.threadLink ? (
-        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-xs">
-          {contextLabel !== null ? (
-            <span className="min-w-0 font-medium wrap-anywhere text-foreground">
-              {contextLabel}
-            </span>
-          ) : null}
-          {grant.threadLink ? (
-            <TrackerLink
-              href={grant.threadLink}
-              className="inline-flex min-h-11 max-w-full min-w-0 items-center gap-1 text-xs wrap-anywhere text-foreground underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring sm:min-h-6"
-            >
-              <T>Open thread</T>
-              <ArrowUpRightIcon className="size-3 shrink-0" aria-hidden />
-            </TrackerLink>
-          ) : null}
-        </div>
+      {contextLabel !== null ? (
+        <span className="min-w-0 text-xs font-medium wrap-anywhere text-foreground">
+          {contextLabel}
+        </span>
       ) : null}
 
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
@@ -279,11 +250,14 @@ export function PermissionGrantCard(props: {
             size="icon-xs"
             variant="ghost-muted"
             aria-label={gt`Refresh permission grant status`}
-            disabled={busyAction !== null}
-            onClick={() => void refreshGrant()}
+            disabled={busyAction !== null || query.isPending}
+            onClick={() => {
+              setDecisionError(null);
+              refreshGrant();
+            }}
           >
             <RefreshCwIcon
-              className={`size-3.5 ${busyAction === "refresh" ? "animate-spin" : ""}`}
+              className={`size-3.5 ${query.isPending ? "animate-spin" : ""}`}
               aria-hidden
             />
           </Button>
@@ -317,7 +291,7 @@ export function PermissionGrantCard(props: {
         </div>
       </dl>
 
-      {grant.reason.trim().length > 0 && isEnforcerVerifiedPlan(enforcer, resource) ? (
+      {reason.trim().length > 0 && isEnforcerVerifiedPlan(enforcer, resource) ? (
         <div data-grant-verified-plan className="min-w-0 border-t border-border/60 pt-2 text-xs">
           <p className="flex items-center gap-1.5 font-medium text-muted-foreground">
             <ShieldCheckIcon className="size-3.5 shrink-0" aria-hidden />
@@ -325,14 +299,14 @@ export function PermissionGrantCard(props: {
               Plan steps (verified by <Var>{enforcer}</Var>)
             </T>
           </p>
-          <p className="mt-1.5 whitespace-pre-wrap wrap-anywhere text-foreground">{grant.reason}</p>
+          <p className="mt-1.5 whitespace-pre-wrap wrap-anywhere text-foreground">{reason}</p>
         </div>
-      ) : grant.reason.trim().length > 0 ? (
+      ) : reason.trim().length > 0 ? (
         <details className="min-w-0 border-t border-border/60 pt-2 text-xs">
           <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground">
             <T>Agent reason (untrusted)</T>
           </summary>
-          <p className="mt-1.5 whitespace-pre-wrap wrap-anywhere text-foreground">{grant.reason}</p>
+          <p className="mt-1.5 whitespace-pre-wrap wrap-anywhere text-foreground">{reason}</p>
         </details>
       ) : null}
 
@@ -355,7 +329,7 @@ export function PermissionGrantCard(props: {
             <select
               id={ttlSelectId}
               value={selectedTtl}
-              disabled={busyAction !== null}
+              disabled={!allowed || busyAction !== null || query.isPending}
               onChange={(event) =>
                 setTtlOverride({ key: grantVersionKey, seconds: Number(event.target.value) })
               }
@@ -373,7 +347,7 @@ export function PermissionGrantCard(props: {
               type="button"
               size="sm"
               variant="ghost-muted"
-              disabled={busyAction !== null}
+              disabled={!allowed || busyAction !== null || query.isPending}
               onClick={() => void submitDecision("deny")}
             >
               {busyAction === "deny" ? gt`Denying…` : gt`Deny`}
@@ -381,7 +355,7 @@ export function PermissionGrantCard(props: {
             <Button
               type="button"
               size="sm"
-              disabled={busyAction !== null}
+              disabled={!allowed || busyAction !== null || query.isPending}
               onClick={() => void submitDecision("approve")}
             >
               <CheckIcon className="mr-1 size-3.5" aria-hidden />
@@ -415,7 +389,7 @@ export function PermissionGrantCard(props: {
             type="button"
             size="sm"
             variant="destructive"
-            disabled={busyAction !== null}
+            disabled={!allowed || busyAction !== null || query.isPending}
             onClick={() => void submitDecision("revoke")}
           >
             <ShieldOffIcon className="mr-1 size-3.5" aria-hidden />

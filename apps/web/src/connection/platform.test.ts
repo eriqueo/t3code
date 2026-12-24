@@ -91,9 +91,6 @@ function makeBridge(
         permissions: options?.savedTokenPermissions ?? AuthStandardClientScopes,
       };
     },
-    fetchTrackerEricProxy: async () => {
-      throw new Error("Unexpected Tracker proxy request");
-    },
     fetchSshEnvironmentDescriptor: async () => {
       calls.push("descriptor");
       if (options?.failDescriptor === true) {

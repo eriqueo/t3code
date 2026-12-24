@@ -59,26 +59,6 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Writing a guide runs a model on this environment's providers, which reading one does not.
   [WS_METHODS.pullRequestsGenerateReviewGuide]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsCreateFromThread]: AuthOrchestrationOperateScope,
-  // Relinking moves where the hub delivers decisions, so it needs the scope that directs agents.
-  [WS_METHODS.trackerLinkThread]: AuthOrchestrationOperateScope,
-  [WS_METHODS.trackerUnlinkThread]: AuthOrchestrationOperateScope,
-  // Filing a conversation, or adding a subdomain, changes the hub every host reads.
-  [WS_METHODS.trackerPlaceThread]: AuthOrchestrationOperateScope,
-  [WS_METHODS.trackerCreateSubdomain]: AuthOrchestrationOperateScope,
-  // A train merges, gates and deploys every waiting item on every host it names.
-  [WS_METHODS.trackerRunTrain]: AuthOrchestrationOperateScope,
-  // Turning automatic trains off or on changes when every domain's work ships.
-  [WS_METHODS.trackerSetTrainAutoStart]: AuthOrchestrationOperateScope,
-  // Triggering a domain ticket sweep wakes that domain's background orchestrator.
-  [WS_METHODS.trackerInvestigateTickets]: AuthOrchestrationOperateScope,
-  // Starting an agent moves ownership too, and runs a provider on a host.
-  [WS_METHODS.trackerStartAgent]: AuthOrchestrationOperateScope,
-  [WS_METHODS.trackerAnswerCard]: AuthOrchestrationOperateScope,
-  [WS_METHODS.trackerAnswerDomainCard]: AuthOrchestrationOperateScope,
-  [WS_METHODS.trackerAckDomainWait]: AuthOrchestrationOperateScope,
-  [WS_METHODS.trackerDoneDeciding]: AuthOrchestrationOperateScope,
-  // A snooze or cancel decides when, or whether, an agent is woken.
-  [WS_METHODS.trackerUpdateWatch]: AuthOrchestrationOperateScope,
   // Tracker v2 is shared by every host, and an answer or a resumed domain directs agents.
   [WS_METHODS.trackerV2UpdateDomain]: AuthOrchestrationOperateScope,
   [WS_METHODS.trackerV2WorkCreate]: AuthOrchestrationOperateScope,

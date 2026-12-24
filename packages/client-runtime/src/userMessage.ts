@@ -60,7 +60,7 @@ export function isAutomatedTrackerWakeMessage(message: {
   return message.systemWake === true || AUTOMATED_TRACKER_WAKE_PREFIX.test(message.text.trim());
 }
 
-/** Acknowledged waits live in the sidebar and do not make an ambient digest visible. */
+/** Keep empty historical updates out of the timeline. */
 export function isEmptyAmbientDecisionDigest(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "decision_digest" }>,
 ): boolean {
@@ -75,7 +75,7 @@ export function isEmptyAmbientDecisionDigest(
   );
 }
 
-/** Domain pulse digests live in the sidebar panel, never inline in chat timelines. */
+/** Domain pulse digests were sidebar snapshots, never part of the conversation. */
 export function isDomainPulseDecisionDigest(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "decision_digest" }>,
 ): boolean {

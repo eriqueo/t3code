@@ -2,7 +2,7 @@ import { T, Var } from "gt-react";
 
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 
-export function TrackerV2Notice(props: { error: string; stale: boolean }) {
+export function TrackerV2Notice(props: { error?: string | undefined; stale: boolean }) {
   return (
     <Alert variant="notice">
       <AlertTitle>

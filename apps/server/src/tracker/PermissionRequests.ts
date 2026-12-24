@@ -5,6 +5,9 @@
  */
 import {
   CommandId,
+  trackerWorkByThread,
+  TrackerPermissionGrantSummary,
+  TrimmedNonEmptyString,
   type OrchestratorMcpRequestPermissionInput,
   type OrchestratorMcpRequestPermissionResult,
   OrchestratorMcpFailure,
@@ -12,7 +15,6 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -22,29 +24,19 @@ import * as Schema from "effect/Schema";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import * as TrackerHub from "./TrackerHub.ts";
+import * as TrackerV2Hub from "./TrackerV2Hub.ts";
 
 import { localHostName, readTrackerCallerKey, trackerBaseUrl } from "./trackerCaller.ts";
 const DEFAULT_TTL_SECONDS = 14400;
 const TRACKER_TIMEOUT_MS = 8_000;
 
-interface TrackerCreateGrantResponse {
-  readonly grantId: string;
-  readonly enforcer: string;
-  readonly action: string;
-  readonly resource: string;
-  readonly scopeHash: string;
-  readonly ttlSeconds: number;
-  readonly maxUses?: number | null;
-  readonly reason: string;
-  readonly status: "pending" | "approved" | "denied" | "revoked" | "expired" | "exhausted";
-  readonly expiresAt?: number | string | null;
-  readonly decidedBy?: string | null;
-  readonly approvedAt?: number | string | null;
-  readonly deniedAt?: number | string | null;
-  readonly revokedAt?: number | string | null;
-  readonly claimSecret: string;
-}
+const decodeCreatedGrant = Schema.decodeUnknownOption(
+  Schema.Struct({
+    ...TrackerPermissionGrantSummary.fields,
+    decidedBy: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    claimSecret: TrimmedNonEmptyString,
+  }),
+);
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
@@ -77,8 +69,7 @@ export class PermissionRequests extends Context.Service<
 
 const make = Effect.gen(function* () {
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
-  const random = yield* SecureRandom.SecureRandom;
-  const trackerHub = yield* Effect.serviceOption(TrackerHub.TrackerHub);
+  const hub = yield* TrackerV2Hub.TrackerV2Hub;
   const projects = yield* Effect.serviceOption(ProjectService.ProjectService);
 
   const resolveAttribution = Effect.fn("PermissionRequests.resolveAttribution")(function* (
@@ -121,21 +112,17 @@ const make = Effect.gen(function* () {
 
     let project: string | undefined;
     let domain: string | undefined;
-    if (Option.isSome(trackerHub)) {
-      for (const candidate of candidates) {
-        if (project === undefined) {
-          const owned = yield* trackerHub.value
-            .threadOwner({ threadId: candidate })
-            .pipe(Effect.orElseSucceed(() => ({ workId: null })));
-          if (owned.workId) project = owned.workId;
-        }
-        if (domain === undefined) {
-          const domains = yield* trackerHub.value
-            .threadDomains({ threadId: candidate })
-            .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
-          if (domains[0]) domain = domains[0];
-        }
-        if (project !== undefined && domain !== undefined) break;
+
+    for (const candidate of candidates) {
+      const result = yield* hub
+        .workList({ sessionId: candidate, status: "all" })
+        .pipe(Effect.orElseSucceed(() => null));
+      if (result === null) break;
+      const work = trackerWorkByThread(result.items).get(candidate);
+      if (work) {
+        project = work.id;
+        domain = work.domainId;
+        break;
       }
     }
 
@@ -228,8 +215,9 @@ const make = Effect.gen(function* () {
       const created = yield* Effect.tryPromise({
         try: async () => {
           // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- loopback/tailnet call to Tracker grant API.
-          const response = await fetch(`${hubUrl}/api/v1/grants`, {
+          const response = await fetch(`${hubUrl}/api/v2/grants`, {
             method: "POST",
+            redirect: "error",
             headers: {
               Accept: "application/json",
               "Content-Type": "application/json",
@@ -274,24 +262,10 @@ const make = Effect.gen(function* () {
             }
             throw new Error(`Tracker refused permission grant (${response.status}): ${detail}`);
           }
-          if (
-            !parsed ||
-            typeof parsed !== "object" ||
-            !("grantId" in parsed) ||
-            !("claimSecret" in parsed)
-          ) {
+          const grant = decodeCreatedGrant(parsed);
+          if (Option.isNone(grant))
             throw new Error("Tracker returned an unexpected permission grant payload.");
-          }
-          const payload = parsed as TrackerCreateGrantResponse;
-          if (
-            typeof payload.grantId !== "string" ||
-            !payload.grantId ||
-            typeof payload.claimSecret !== "string" ||
-            !payload.claimSecret
-          ) {
-            throw new Error("Tracker response is missing grantId or claimSecret.");
-          }
-          return payload;
+          return grant.value;
         },
         catch: (error) =>
           new OrchestratorMcpFailure({
@@ -300,7 +274,7 @@ const make = Effect.gen(function* () {
           }),
       });
 
-      const key = input.clientRequestId ?? created.grantId ?? (yield* random.uuidV4());
+      const key = input.clientRequestId ?? created.grantId;
       const turnItemId = cardId(threadId, scope.requestNamespace, key);
 
       yield* threadManagement
@@ -317,7 +291,7 @@ const make = Effect.gen(function* () {
           resource: created.resource,
           scopeHash: created.scopeHash,
           ttlSeconds: created.ttlSeconds,
-          ...(created.maxUses === undefined ? {} : { maxUses: created.maxUses }),
+          maxUses: created.maxUses,
           reason: created.reason,
           permissionStatus: created.status,
           expiresAt: toIsoTimestamp(created.expiresAt),
@@ -345,7 +319,7 @@ const make = Effect.gen(function* () {
         action: created.action,
         resource: created.resource,
         ttlSeconds: created.ttlSeconds,
-        ...(created.maxUses === undefined ? {} : { maxUses: created.maxUses }),
+        maxUses: created.maxUses,
       } as const;
     },
   );

@@ -3,57 +3,9 @@ import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled"
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
-import type { ThreadPlacementMenuState } from "../threadPlacement";
 
-export type ThreadPlacementMenuId =
-  | "place"
-  | `place:domain:${string}`
-  | `place:set:${string}`
-  | `place:new:${string}`
-  | "place:clear";
-/** "Move to": each tracker domain with its subdomains, and a way out for a placement. */
-function buildThreadPlacementMenuItem(
-  placement: ThreadPlacementMenuState,
-  resolve: MessageResolver,
-): ContextMenuItem<ThreadPlacementMenuId> {
-  const current = placement.current;
-  return {
-    id: "place",
-    label: resolve(msg("Move to")),
-    icon: "folder",
-    children: [
-      ...placement.catalogue.map((domain) => ({
-        id: `place:domain:${domain.id}` as const,
-        label: domain.label,
-        children: [
-          ...domain.subdomains.map((sub) => {
-            const here = current?.domain === domain.id && current.subdomain === sub.id;
-            return {
-              id: `place:set:${domain.id}/${sub.id}` as const,
-              label: here ? resolve(msg`${{ name: sub.label }} (current)`) : sub.label,
-              disabled: here,
-            };
-          }),
-          {
-            id: `place:new:${domain.id}` as const,
-            label: resolve(msg("New subdomain…")),
-            icon: "plus",
-            separatorBefore: domain.subdomains.length > 0,
-          },
-        ],
-      })),
-      ...(placement.placed
-        ? [
-            {
-              id: "place:clear" as const,
-              label: resolve(msg("Remove from domain")),
-              icon: "x",
-              separatorBefore: true,
-            },
-          ]
-        : []),
-    ],
-  };
+function buildThreadPlacementMenuItem(resolve: MessageResolver): ContextMenuItem<"place"> {
+  return { id: "place", label: resolve(msg("Move to")), icon: "folder" };
 }
 
 export type ThreadActionMenuId =
@@ -88,7 +40,7 @@ export type ThreadActionMenuId =
   | "copy-thread-id"
   | "archive"
   | "delete"
-  | ThreadPlacementMenuId;
+  | "place";
 
 /** `group` opens the dialog. `group:<id>` joins that group. `groups` is the submenu itself. */
 export type GroupMenuId = "groups" | "group" | `group:${string}` | "ungroup";
@@ -187,7 +139,7 @@ export interface ThreadActionMenuState {
   };
   readonly snoozePresets: ReadonlyArray<SnoozePreset>;
   /** Null hides "Move to": this thread's server reads no tracker hub. */
-  readonly placement?: ThreadPlacementMenuState | null;
+  readonly placement?: boolean | null;
   /** Guest links need their own grant, so the caller checks it instead of `canOperate`. */
   readonly canShareWithGuest?: boolean;
   /** The thread's machine offers links, this client may move threads, and no move is under way. */
@@ -218,7 +170,7 @@ export type SidebarThreadMenuState = Omit<
  */
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
   // The server checks the operate scope for each tracker write.
-  if (action === "place" || action.startsWith("place:")) return false;
+  if (action === "place") return false;
   return ![
     "find",
     "organize",
@@ -546,9 +498,7 @@ export function buildSidebarThreadMenuItems(
             },
           ]
         : []),
-      ...(state.placement
-        ? stripMenuIcons([buildThreadPlacementMenuItem(state.placement, resolve)])
-        : []),
+      ...(state.placement ? stripMenuIcons([buildThreadPlacementMenuItem(resolve)]) : []),
       ...submenuOrSingle(
         {
           id: "organize",
@@ -689,7 +639,7 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    ...(state.placement ? [buildThreadPlacementMenuItem(state.placement, resolve)] : []),
+    ...(state.placement ? [buildThreadPlacementMenuItem(resolve)] : []),
     ...(state.hasCompletedRun && !state.isRunning
       ? [{ id: "mark-unread" as const, label: resolve(msg("Mark unread")), icon: "mail-open" }]
       : []),

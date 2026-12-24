@@ -1210,7 +1210,7 @@ export const OrchestratorMcpRequestPermissionResult = Schema.Struct({
   grantId: TrimmedNonEmptyString,
   claimSecret: TrimmedNonEmptyString.annotate({
     description:
-      "One-time claim secret to exchange via Tracker /api/v1/grants/{grantId}/claim after approval. Never echo in chat or logs.",
+      "One-time claim secret to exchange via Tracker /api/v2/grants/{grantId}/claim after approval. Never echo in chat or logs.",
   }),
   scopeHash: TrimmedNonEmptyString,
   turnItemId: TurnItemId,

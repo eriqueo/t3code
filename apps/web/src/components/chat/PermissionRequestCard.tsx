@@ -1,6 +1,6 @@
 import { type EnvironmentId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
 
-import { PermissionGrantCard } from "../tracker/PermissionGrantCard";
+import { PermissionGrantCard } from "../tracker-v2/PermissionGrantCard";
 
 export type PermissionRequestItem = Extract<
   OrchestrationV2TurnItem,

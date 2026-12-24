@@ -53,7 +53,7 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     );
   }
   if (item.type === "decision_digest") {
-    return <DecisionDigestCard environmentId={ctx.activeThreadEnvironmentId} item={item} />;
+    return <DecisionDigestCard item={item} />;
   }
   if (item.type === "handoff_request") {
     return (

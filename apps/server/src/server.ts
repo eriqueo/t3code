@@ -262,9 +262,7 @@ import * as WorkflowForge from "./workflows/WorkflowForge.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as AutomaticStartAdmission from "./tracker/AutomaticStartAdmission.ts";
-import * as ScheduledTaskSuccessor from "./tracker/ScheduledTaskSuccessor.ts";
 import * as TrackerDomainProjectSync from "./tracker/TrackerDomainProjectSync.ts";
-import * as TrackerHub from "./tracker/TrackerHub.ts";
 import * as TrackerThreadTitles from "./tracker/TrackerThreadTitles.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
 import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementService.ts";
@@ -709,7 +707,6 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   Layer.provide(UsageLimitSources.layerResetFallback),
   Layer.provide(layerTaskFolders),
   Layer.provide(layerScheduledTaskWebhookOrigin),
-  Layer.provide(ScheduledTaskSuccessor.layer),
   Layer.provide(AutomaticStartAdmission.layer),
   Layer.provide(AutomaticStartAdmission.layerSiblingSelection),
   Layer.provide(ProviderUsageAnalytics.layer),
@@ -841,12 +838,12 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ProviderInstallation.layer,
   ReplayMarkers.layer,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
-  TrackerThreadTitles.layer.pipe(Layer.provide(TrackerHub.layer)),
-  TrackerDomainProjectSync.layer.pipe(Layer.provide(TrackerHub.layer)),
+  TrackerThreadTitles.layer.pipe(Layer.provide(TrackerV2Hub.layer)),
+  TrackerDomainProjectSync.layer.pipe(Layer.provide(TrackerV2Hub.layer)),
 )
   .pipe(
     Layer.provideMerge(layerOrchestrationApplication),
-    Layer.provideMerge(TrackerHub.layerLinkedWorkTitles),
+    Layer.provideMerge(TrackerThreadTitles.layerLinkedWorkTitles),
   )
   .pipe(
     // One hub, which the feeders above and the workflow store inside the runtime publish to.
@@ -1042,12 +1039,12 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(RemoteDelegation.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
   // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.
   Layer.provide(PeerLinkRequests.layer),
-  // Scoped expiring permission grants: created in Tracker from /mcp, decided via Caddy Eric proxy.
+  // Scoped expiring permission grants: created in Tracker from /mcp, decided by authorized clients.
   // Merged with the wakes that carry an ask's answer to its thread: `.pipe` stops at 20 steps.
   Layer.provide(
     Layer.merge(
       PermissionRequests.layer.pipe(
-        Layer.provide(TrackerHub.layer),
+        Layer.provide(TrackerV2Hub.layer),
         Layer.provide(RuntimeLayer.layerProjectService),
       ),
       TrackerAskWakes.layer.pipe(Layer.provide(TrackerV2Hub.layer)),

@@ -1,6 +1,5 @@
 import {
   CommandId,
-  EventId,
   type OrchestrationV2Run,
   OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
@@ -412,13 +411,6 @@ const layerBase: Layer.Layer<
         });
       });
 
-    const TERMINAL_RUN_STATUSES = new Set<OrchestrationV2Run["status"]>([
-      "completed",
-      "failed",
-      "interrupted",
-      "cancelled",
-    ]);
-
     // Live adapters report a resolved question from their own pending copy, which
     // never carries the user's answer. Keep the answer the orchestrator recorded.
     const decodeStoredAnswers = Schema.decodeUnknownEffect(
@@ -492,69 +484,7 @@ const layerBase: Layer.Layer<
           }),
         { concurrency: 1 },
       );
-      // Keep any current decision digest card at the end of the timeline when a run finishes.
-      const digestThreadsInBatch = new Set<ThreadId>();
-      const terminalTriggerByThread = new Map<ThreadId, OrchestrationV2DomainEvent>();
-      for (const event of normalized) {
-        if (event.type === "turn-item.updated" && event.payload.type === "decision_digest") {
-          digestThreadsInBatch.add(event.threadId);
-        } else if (
-          (event.type === "run.created" || event.type === "run.updated") &&
-          TERMINAL_RUN_STATUSES.has(event.payload.status)
-        ) {
-          terminalTriggerByThread.set(event.threadId, event);
-        }
-      }
-      if (terminalTriggerByThread.size === 0) return normalized;
-      const reseated: Array<OrchestrationV2DomainEvent> = [...normalized];
-      for (const [threadId, trigger] of terminalTriggerByThread) {
-        if (digestThreadsInBatch.has(threadId)) continue;
-        const records = yield* projectionStore
-          .getThreadRecords(threadId, ["turnItems"], {
-            turnItemTypes: ["decision_digest"],
-            turnItemStatuses: ["waiting", "completed"],
-            messageRoles: [],
-          })
-          .pipe(Effect.orElseSucceed(() => null));
-        if (records === null) continue;
-        const currentDigests = records.turnItems
-          .filter(
-            (
-              item,
-            ): item is Extract<OrchestrationV2TurnItem, { readonly type: "decision_digest" }> =>
-              item.type === "decision_digest" &&
-              item.digestStatus === "current" &&
-              !item.digest.groupKey.startsWith("domain-pulse:"),
-          )
-          .toSorted((a, b) => a.ordinal - b.ordinal);
-        if (currentDigests.length === 0) continue;
-        // Skip re-seating when all current digests are already at the tail (prevents multi-digest leapfrog).
-        const maxNonDigestOrdinal = normalized.reduce(
-          (max, event) =>
-            event.type === "turn-item.updated" &&
-            event.threadId === threadId &&
-            event.payload.type !== "decision_digest"
-              ? Math.max(max, event.payload.ordinal)
-              : max,
-          -1,
-        );
-        const needsReseat = maxNonDigestOrdinal >= 0 || currentDigests.length === 1;
-        if (!needsReseat) continue;
-        for (const item of currentDigests) {
-          if (maxNonDigestOrdinal >= 0 && item.ordinal > maxNonDigestOrdinal) continue;
-          const moved = yield* turnItemPositions.normalize(item);
-          if (moved.ordinal !== item.ordinal) {
-            reseated.push({
-              id: EventId.make(`${trigger.id}:reseat-digest:${item.id}`),
-              type: "turn-item.updated",
-              threadId,
-              occurredAt: trigger.occurredAt,
-              payload: moved,
-            });
-          }
-        }
-      }
-      return reseated;
+      return normalized;
     });
 
     // The enclosing write or commit span already traces this projection bookkeeping.

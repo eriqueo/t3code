@@ -4,11 +4,11 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   IsoDateTime,
   type Project,
+  type TrackerV2Domain,
   type ProjectIconOverride,
   ProjectId,
   type ProjectTrackedFolder,
 } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -21,29 +21,21 @@ import { describe, expect } from "vite-plus/test";
 import * as ServerConfig from "../config.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as TrackerDomainProjectSyncMod from "./TrackerDomainProjectSync.ts";
-import { TrackerDomainProjectSync, isManagedActiveDomain } from "./TrackerDomainProjectSync.ts";
-import * as TrackerHub from "./TrackerHub.ts";
-import type { TrackerDomainStructureEntry } from "./TrackerHub.ts";
+import { TrackerDomainProjectSync } from "./TrackerDomainProjectSync.ts";
+import * as TrackerV2Hub from "./TrackerV2Hub.ts";
 
 const NOW = IsoDateTime.make("2026-12-14T12:00:00.000Z");
-const HUB = "http://hub.test";
 
-function makeDomain(
-  id: string,
-  overrides: Partial<TrackerDomainStructureEntry> = {},
-): TrackerDomainStructureEntry {
+function makeDomain(id: string, overrides: Partial<TrackerV2Domain> = {}): TrackerV2Domain {
   return {
     id,
     label: id.toUpperCase(),
-    builtin: true,
-    configured: true,
-    retired: false,
-    live: 1,
-    closed: 0,
-    orchestration: "orchestrated",
-    icon: null,
-    repos: [],
-    responsibilities: [],
+    paused: false,
+    pauseReason: null,
+    tags: [],
+    activeCount: 0,
+    openAskCount: 0,
+    updatedAt: NOW,
     ...overrides,
   };
 }
@@ -175,10 +167,7 @@ function hubLayerFor(response: Response | null) {
         )
       : Effect.succeed(HttpClientResponse.fromWeb(request, response)),
   );
-  return TrackerHub.layerWithHubUrl(HUB).pipe(
-    Layer.provide(Layer.succeed(HttpClient.HttpClient, client)),
-    Layer.provide(Layer.succeed(HostProcess.Hostname, "hwc-work")),
-  );
+  return TrackerV2Hub.layer.pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, client)));
 }
 
 const runSync = Effect.fn("TrackerDomainProjectSync.test.runSync")(function* (input: {
@@ -191,7 +180,6 @@ const runSync = Effect.fn("TrackerDomainProjectSync.test.runSync")(function* (in
     NodeServices.layer,
     NodeCrypto.layer,
     ServerConfig.layerTest(input.homeDir, input.baseDir).pipe(Layer.provide(NodeServices.layer)),
-    Layer.succeed(HostProcess.HomeDirectory, input.homeDir),
     input.projectHarness.layer,
     hubLayerFor(input.response),
   );
@@ -205,59 +193,15 @@ const runSync = Effect.fn("TrackerDomainProjectSync.test.runSync")(function* (in
 });
 
 describe("TrackerDomainProjectSync", () => {
-  it("filters out retired and unconfigured record-only carryover domains", () => {
-    expect(isManagedActiveDomain(makeDomain("hwc"))).toBe(true);
-    expect(
-      isManagedActiveDomain(
-        makeDomain("media", {
-          builtin: false,
-          configured: false,
-          retired: true,
-          live: 0,
-          closed: 2,
-        }),
-      ),
-    ).toBe(false);
-    expect(
-      isManagedActiveDomain(
-        makeDomain("legacy-ghost", {
-          builtin: false,
-          configured: false,
-          retired: false,
-          live: 0,
-          closed: 3,
-          orchestration: null,
-        }),
-      ),
-    ).toBe(false);
-    // A newly created label-only domain stays active both at 0 records and after its first record arrives.
-    expect(
-      isManagedActiveDomain(
-        makeDomain("brand-new", {
-          builtin: false,
-          configured: true,
-          retired: false,
-          live: 1,
-          closed: 0,
-          orchestration: null,
-        }),
-      ),
-    ).toBe(true);
-  });
-
   it.effect(
-    "syncs active domains, filters missing repos, preserves manual trackedFolders, and archives retired domains",
+    "syncs active domains, including paused domains, preserves manual trackedFolders, and archives retired domains",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const homeDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-home-" });
         const baseDir = path.join(homeDir, ".t3");
-        const existingRepo = path.join(homeDir, "600_apps", "hwc-crm");
-        const tildeRepo = path.join(homeDir, "600_apps", "hwc-website");
         const manualFolder = path.join(homeDir, "custom-notes");
-        yield* fs.makeDirectory(existingRepo, { recursive: true });
-        yield* fs.makeDirectory(tildeRepo, { recursive: true });
         yield* fs.makeDirectory(manualFolder, { recursive: true });
 
         const existingHwcRoot = path.join(baseDir, "projects", "domain-hwc");
@@ -302,24 +246,8 @@ describe("TrackerDomainProjectSync", () => {
           baseDir,
           projectHarness,
           response: Response.json({
-            revision: "structure-v1:test",
-            domains: [
-              makeDomain("hwc", {
-                label: "HWC",
-                icon: { name: "building-2", color: "orange" },
-                repos: [
-                  "600_apps/hwc-crm",
-                  "~/600_apps/hwc-website",
-                  "600_apps/missing-on-this-host",
-                ],
-              }),
-              makeDomain("infra", {
-                label: "Infra",
-                icon: { name: "server", color: "violet" },
-                repos: [],
-              }),
-              makeDomain("scout", { builtin: false, retired: true, live: 0, closed: 10 }),
-            ],
+            schemaVersion: 2,
+            domains: [makeDomain("hwc"), makeDomain("infra", { label: "Infra", paused: true })],
           }),
         });
 
@@ -330,11 +258,7 @@ describe("TrackerDomainProjectSync", () => {
           name: "building-2",
           color: "orange",
         } satisfies ProjectIconOverride);
-        expect(hwc?.trackedFolders?.map((f) => f.path)).toEqual([
-          manualFolder,
-          existingRepo,
-          tildeRepo,
-        ]);
+        expect(hwc?.trackedFolders?.map((f) => f.path)).toEqual([manualFolder]);
 
         const infra = [...projectHarness.projects.values()].find(
           (p) => p.workspaceRoot === path.join(baseDir, "projects", "domain-infra"),
@@ -383,7 +307,7 @@ describe("TrackerDomainProjectSync", () => {
         baseDir,
         projectHarness,
         response: Response.json({
-          revision: "structure-v1:race",
+          schemaVersion: 2,
           domains: [makeDomain("datax", { label: "DataX" })],
         }),
       });
@@ -432,99 +356,5 @@ describe("TrackerDomainProjectSync", () => {
       expect(projectHarness.projects.get(infraId)?.archivedAt).toBeNull();
       expect(projectHarness.commandsSeen).toEqual([]);
     }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect(
-    "rejects malformed structure payloads without archiving existing domain projects and removes moved charter repos",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const homeDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-malformed-" });
-        const baseDir = path.join(homeDir, ".t3");
-        const movedRepo = path.join(homeDir, "600_apps", "hwc-crm");
-        const manualFolder = path.join(homeDir, "my-scratch");
-        yield* fs.makeDirectory(movedRepo, { recursive: true });
-        yield* fs.makeDirectory(manualFolder, { recursive: true });
-
-        const workbenchId = ProjectId.make("proj-wb");
-        const hwcId = ProjectId.make("proj-hwc");
-        const projectHarness = makeFakeProjectService({
-          initial: [
-            {
-              id: workbenchId,
-              title: "Workbench",
-              workspaceRoot: path.join(baseDir, "projects", "domain-workbench"),
-              repositoryIdentity: null,
-              projectIcon: { kind: "lucide", name: "hammer", color: "amber" },
-              defaultModelSelection: null,
-              scripts: [],
-              trackedFolders: [
-                { path: movedRepo, name: "hwc-crm" },
-                { path: manualFolder, name: "my-scratch" },
-              ],
-              archivedAt: null,
-              createdAt: NOW,
-              updatedAt: NOW,
-              deletedAt: null,
-            },
-            {
-              id: hwcId,
-              title: "HWC",
-              workspaceRoot: path.join(baseDir, "projects", "domain-hwc"),
-              repositoryIdentity: null,
-              projectIcon: { kind: "lucide", name: "building-2", color: "orange" },
-              defaultModelSelection: null,
-              scripts: [],
-              trackedFolders: [],
-              archivedAt: null,
-              createdAt: NOW,
-              updatedAt: NOW,
-              deletedAt: null,
-            },
-          ],
-        });
-
-        // Malformed payload (entry missing id) must fail sync and leave all projects untouched.
-        yield* runSync({
-          homeDir,
-          baseDir,
-          projectHarness,
-          response: Response.json({
-            revision: "structure-v1:bad",
-            domains: [{ label: "Broken" }],
-          }),
-        });
-        expect(projectHarness.projects.get(workbenchId)?.archivedAt).toBeNull();
-        expect(projectHarness.commandsSeen).toEqual([]);
-
-        // Moving hwc-crm from workbench to hwc removes it from workbench while keeping manualFolder.
-        yield* runSync({
-          homeDir,
-          baseDir,
-          projectHarness,
-          response: Response.json({
-            revision: "structure-v1:moved",
-            domains: [
-              makeDomain("workbench", {
-                label: "Workbench",
-                icon: { name: "hammer", color: "amber" },
-                repos: [],
-              }),
-              makeDomain("hwc", {
-                label: "HWC",
-                icon: { name: "building-2", color: "orange" },
-                repos: ["600_apps/hwc-crm"],
-              }),
-            ],
-          }),
-        });
-        expect(
-          projectHarness.projects.get(workbenchId)?.trackedFolders?.map((f) => f.path),
-        ).toEqual([manualFolder]);
-        expect(projectHarness.projects.get(hwcId)?.trackedFolders?.map((f) => f.path)).toEqual([
-          movedRepo,
-        ]);
-      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

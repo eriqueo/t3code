@@ -22,7 +22,6 @@ import {
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
-import { useTrackerEnvironmentId } from "../../state/tracker";
 import { useTrackerV2EnvironmentId } from "../../state/trackerV2";
 import { T3Wordmark } from "../T3Wordmark";
 import {
@@ -244,7 +243,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   });
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
-  const trackerEnvironmentId = useTrackerEnvironmentId();
   const trackerV2EnvironmentId = useTrackerV2EnvironmentId();
   const [hiddenEntries] = useHiddenNavigationEntries();
   const closeMobileSidebar = () => {
@@ -316,7 +314,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleIssuesClick}
             />
           ) : null}
-          {trackerEnvironmentId !== null || trackerV2EnvironmentId !== null ? (
+          {trackerV2EnvironmentId !== null ? (
             <SidebarUtilityItem
               icon={<KanbanSquareIcon />}
               label={gt({ context: "sidebar link to the project tracker" })`Tracker`}

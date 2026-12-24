@@ -365,7 +365,6 @@ import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
-import { ChatProjectBrief } from "./tracker/ChatProjectBrief";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
@@ -2462,7 +2461,7 @@ export default function ChatView(props: ChatViewProps) {
     : linkedThreadPullRequestKey;
   const activeRunningTurnId = activeRuntime?.activeRunId ?? null;
   const trackerDefaultOpen =
-    serverConfig?.environment.capabilities.trackerHub === true &&
+    serverConfig?.environment.capabilities.trackerV2 === true &&
     isServerThread &&
     activeProject !== null &&
     !prefersPlanSidebarSheet;
@@ -2904,7 +2903,7 @@ export default function ChatView(props: ChatViewProps) {
     diffOpen,
     previewPanelOpen,
     rightPanelOpen,
-    trackerHubAvailable: serverConfig?.environment.capabilities.trackerHub === true,
+    trackerV2Available: serverConfig?.environment.capabilities.trackerV2 === true,
     canMaximizeRightPanel,
     rightPanelMaximized,
     supportsPullRequests,
@@ -3322,7 +3321,7 @@ export default function ChatView(props: ChatViewProps) {
       },
       // The id predates tracker placement; saved keybindings still name it.
       "thread.moveToSection": () => {
-        if (activeThreadRef) useThreadPlacementPickerStore.getState().open(activeThreadRef, null);
+        if (activeThreadRef) useThreadPlacementPickerStore.getState().open(activeThreadRef);
       },
       ...terminalShortcuts,
       ...rightPanelShortcuts,
@@ -3952,7 +3951,6 @@ export default function ChatView(props: ChatViewProps) {
       getShortcutContext={getShortcutContextStable}
       onSendAnnotation={sendPreviewAnnotationStable}
       onCloseSurface={closeRightPanelSurface}
-      onSendToConversation={isServerThread ? sendAppMessageStable : undefined}
       sideChatParentPanel={sideChatParentPanel}
       onBackToSubagents={subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined}
       onOpenInMainView={openSurfaceInMainView}
@@ -4006,7 +4004,7 @@ export default function ChatView(props: ChatViewProps) {
     rightPanelAvailable: activeProject !== null,
     rightPanelOpen,
     rightPanelShortcutLabel: shortcutLabelForCommand(keybindings, "rightPanel.toggle"),
-    ...(serverConfig?.environment.capabilities.trackerHub === true && activeThreadRef
+    ...(serverConfig?.environment.capabilities.trackerV2 === true && activeThreadRef
       ? {
           tracker: {
             open: rightPanelOpen && activeRightPanelKind === "tracker",
@@ -4146,17 +4144,6 @@ export default function ChatView(props: ChatViewProps) {
             />
           </header>
         )}
-
-        {!embedded &&
-        isServerThread &&
-        activeThreadRef &&
-        !phoneKeyboardOpen &&
-        serverConfig?.environment.capabilities.trackerHub === true ? (
-          <ChatProjectBrief
-            threadRef={activeThreadRef}
-            panelOpen={rightPanelOpen && activeRightPanelKind === "tracker"}
-          />
-        ) : null}
 
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <ThreadFindCanvas

@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import type { TrackerV2GrantOperation, TrackerV2GrantsResult } from "./trackerV2.ts";
 import type { DatabaseMigrationProgress } from "./server.ts";
 import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
 
@@ -1123,22 +1124,6 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
-export const DesktopTrackerEricProxyInput = Schema.Struct({
-  origin: Schema.String,
-  path: Schema.String,
-  method: Schema.Literals(["GET", "POST"]),
-  body: Schema.optionalKey(Schema.String),
-});
-export type DesktopTrackerEricProxyInput = typeof DesktopTrackerEricProxyInput.Type;
-
-export const DesktopTrackerEricProxyResult = Schema.Struct({
-  status: Schema.Number,
-  ok: Schema.Boolean,
-  proxyHeader: Schema.NullOr(Schema.String),
-  text: Schema.String,
-});
-export type DesktopTrackerEricProxyResult = typeof DesktopTrackerEricProxyResult.Type;
-
 export interface DesktopBridge {
   isCustomFrontend?: () => boolean;
   restoreBundledFrontend?: () => Promise<void>;
@@ -1217,9 +1202,9 @@ export interface DesktopBridge {
   ) => Promise<DesktopSshEnvironmentBootstrap>;
   releaseSshTunnelClaim: (claim: string) => Promise<void>;
   disconnectSshEnvironment: (target: DesktopSshEnvironmentTarget) => Promise<void>;
-  fetchTrackerEricProxy: (
-    input: DesktopTrackerEricProxyInput,
-  ) => Promise<DesktopTrackerEricProxyResult>;
+  trackerGrantOperation: (
+    input: typeof TrackerV2GrantOperation.Type,
+  ) => Promise<typeof TrackerV2GrantsResult.Type>;
   fetchSshEnvironmentDescriptor: (httpBaseUrl: string) => Promise<ExecutionEnvironmentDescriptor>;
   bootstrapSshBearerSession: (
     httpBaseUrl: string,

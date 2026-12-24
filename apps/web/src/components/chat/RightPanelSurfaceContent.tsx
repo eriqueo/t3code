@@ -98,8 +98,6 @@ export function RightPanelSurfaceContent(props: {
     image: ComposerImageAttachment | null,
   ) => void;
   readonly onCloseSurface: (surface: RightPanelSurface) => void;
-  /** Sends a user message into this conversation, queued behind a running turn. */
-  readonly onSendToConversation: ((text: string) => Promise<void>) | undefined;
   readonly terminal: RightPanelTerminalProps;
   readonly pullRequest: RightPanelPullRequestProps;
   readonly issuesSupported: boolean;
@@ -274,7 +272,6 @@ export function RightPanelSurfaceContent(props: {
           // A link made or a record browsed in one conversation must not carry to the next.
           key={scopedThreadKey(threadRef)}
           threadRef={threadRef}
-          onSendToConversation={props.onSendToConversation}
         />
       );
     case "thread":

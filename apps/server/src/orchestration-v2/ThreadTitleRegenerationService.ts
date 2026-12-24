@@ -25,7 +25,7 @@ import * as Schema from "effect/Schema";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import { requiresStartAdmission } from "../tracker/AutomaticStartAdmission.ts";
-import { LinkedWorkTitles } from "../tracker/TrackerHub.ts";
+import { LinkedWorkTitles } from "../tracker/TrackerThreadTitles.ts";
 import type { OrchestratorV2Error } from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import { forkInheritedRunOrdinals, ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";

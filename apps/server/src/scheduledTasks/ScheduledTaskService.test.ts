@@ -853,17 +853,11 @@ it.effect("a bound run follows its thread when promotion moves it mid-send", () 
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-// Tracker replaces a long background thread with a new one and archives the old (infra-353).
-const replacedThreadLane = Effect.gen(function* () {
+const boundThreads = Effect.gen(function* () {
   const projectId = ProjectId.make("project:lane");
-  const routes = yield* Ref.make<ReadonlyArray<string>>([]);
-  const successors = yield* Ref.make<Readonly<Record<string, string>>>({});
   const archived = yield* Ref.make<ReadonlySet<string>>(new Set());
   const sent = yield* Ref.make<ReadonlyArray<string>>([]);
   const unarchived = yield* Ref.make<ReadonlyArray<string>>([]);
-  // What the hub starts reporting once a send finds its thread archived: the rollover and the
-  // archive land after the lookup that found the thread live.
-  const rolloverOnArchivedSend = yield* Ref.make<Readonly<Record<string, string>>>({});
   const layer = ScheduledTaskService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -872,25 +866,12 @@ const replacedThreadLane = Effect.gen(function* () {
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           sendToThread: (input) =>
             Ref.get(archived).pipe(
-              Effect.tap(() =>
-                Ref.update(routes, (seen) => [
-                  ...seen,
-                  input.modelSelection?.instanceId ?? "inherited",
-                ]),
-              ),
               Effect.flatMap((closed) =>
                 closed.has(input.threadId)
-                  ? Ref.get(rolloverOnArchivedSend).pipe(
-                      Effect.flatMap((rolled) =>
-                        Ref.update(successors, (all) => ({ ...all, ...rolled })),
-                      ),
-                      Effect.andThen(
-                        Effect.fail(
-                          new ThreadManagementService.ThreadManagementThreadArchivedError({
-                            threadId: input.threadId,
-                          }),
-                        ),
-                      ),
+                  ? Effect.fail(
+                      new ThreadManagementService.ThreadManagementThreadArchivedError({
+                        threadId: input.threadId,
+                      }),
                     )
                   : Ref.update(sent, (all) => [...all, input.threadId]).pipe(
                       Effect.as({} as never),
@@ -911,13 +892,6 @@ const replacedThreadLane = Effect.gen(function* () {
           getThreadShell: () => Effect.succeed(threadShell(projectId)),
           getProjectThreadRecords: () => Effect.succeed({ runs: [] } as never),
         }),
-        Layer.succeed(ScheduledTaskService.ScheduledTaskThreadSuccessor, (threadId) =>
-          Ref.get(successors).pipe(
-            Effect.map((byThread) =>
-              byThread[threadId] === undefined ? null : ThreadId.make(byThread[threadId]),
-            ),
-          ),
-        ),
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           namedProjectsRoot: "/projects",
@@ -941,112 +915,12 @@ const replacedThreadLane = Effect.gen(function* () {
     runtimeMode: "full-access" as const,
     interactionMode: "default" as const,
   });
-  return { layer, routes, successors, archived, sent, unarchived, rolloverOnArchivedSend, task };
+  return { layer, archived, sent, unarchived, task };
 });
 
-it.effect("a one-time check bound to a replaced thread runs once, in the current thread", () =>
+it.effect("scheduled checks restore archived threads and keep their bindings", () =>
   Effect.gen(function* () {
-    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
-    const lane = yield* replacedThreadLane;
-    yield* Effect.gen(function* () {
-      const service = yield* ScheduledTaskService.ScheduledTaskService;
-      const { task } = yield* service.upsert(
-        lane.task("task:one-shot", "thread:lane-old", {
-          type: "once",
-          runAt: "2026-11-01T07:01:00.000Z",
-        }),
-      );
-      // The rollover lands before the check is due; the old thread is archived.
-      yield* Ref.set(lane.successors, { "thread:lane-old": "thread:lane-new" });
-      yield* Ref.set(lane.archived, new Set(["thread:lane-old"]));
-      const dispatched = service.subscribeList().pipe(
-        Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
-        Stream.filter((current) => current?.lastRunStatus === "succeeded"),
-        Stream.runHead,
-      );
-      const recorded = yield* Effect.forkChild(dispatched);
-      yield* TestClock.adjust("2 minutes");
-      const ran = Option.getOrThrow(yield* Fiber.join(recorded));
-
-      assert.equal(ran?.runCount, 1);
-      assert.equal(ran?.lastRunStatus, "succeeded");
-      assert.deepEqual(yield* Ref.get(lane.sent), ["thread:lane-new"]);
-      assert.deepEqual(yield* Ref.get(lane.routes), ["inherited"]);
-      assert.deepEqual(yield* Ref.get(lane.unarchived), []);
-    }).pipe(Effect.provide(lane.layer));
-  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
-);
-
-it.effect("a recurring check follows each handoff and keeps its binding on the live thread", () =>
-  Effect.gen(function* () {
-    const lane = yield* replacedThreadLane;
-    yield* Effect.gen(function* () {
-      const service = yield* ScheduledTaskService.ScheduledTaskService;
-      const { task } = yield* service.upsert(
-        lane.task("task:recurring", "thread:lane-a", { type: "interval", everyMs: 60_000 }),
-      );
-      const boundThread = Effect.map(
-        service.list(),
-        ({ tasks }) => tasks.find((candidate) => candidate.id === task.id)?.threadId,
-      );
-
-      // A became B, then B became C before the check ran: the hub names the newest.
-      yield* Ref.set(lane.successors, {
-        "thread:lane-a": "thread:lane-c",
-        "thread:lane-b": "thread:lane-c",
-      });
-      assert.equal(
-        (yield* service.runNow({ id: task.id })).threadId,
-        ThreadId.make("thread:lane-c"),
-      );
-      assert.equal(yield* boundThread, ThreadId.make("thread:lane-c"));
-
-      // C became D; the check, now bound to C, follows once more.
-      yield* Ref.set(lane.successors, { "thread:lane-c": "thread:lane-d" });
-      assert.equal(
-        (yield* service.runNow({ id: task.id })).threadId,
-        ThreadId.make("thread:lane-d"),
-      );
-      assert.equal(yield* boundThread, ThreadId.make("thread:lane-d"));
-
-      // Nothing replaced D: the next run stays.
-      assert.equal(
-        (yield* service.runNow({ id: task.id })).threadId,
-        ThreadId.make("thread:lane-d"),
-      );
-      assert.deepEqual(yield* Ref.get(lane.sent), [
-        "thread:lane-c",
-        "thread:lane-d",
-        "thread:lane-d",
-      ]);
-    }).pipe(Effect.provide(lane.layer));
-  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
-);
-
-it.effect("a thread retired between the lookup and the send hands the run to its successor", () =>
-  Effect.gen(function* () {
-    const lane = yield* replacedThreadLane;
-    yield* Effect.gen(function* () {
-      const service = yield* ScheduledTaskService.ScheduledTaskService;
-      const { task } = yield* service.upsert(
-        lane.task("task:race", "thread:lane-old", { type: "interval", everyMs: 60_000 }),
-      );
-      // The first lookup finds the thread live; the rollover and archive land before the send.
-      yield* Ref.set(lane.archived, new Set(["thread:lane-old"]));
-      yield* Ref.set(lane.rolloverOnArchivedSend, { "thread:lane-old": "thread:lane-new" });
-      const result = yield* service.runNow({ id: task.id });
-
-      assert.equal(result.threadId, ThreadId.make("thread:lane-new"));
-      assert.equal(result.task.lastRunStatus, "succeeded");
-      assert.deepEqual(yield* Ref.get(lane.sent), ["thread:lane-new"]);
-      assert.deepEqual(yield* Ref.get(lane.unarchived), []);
-    }).pipe(Effect.provide(lane.layer));
-  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
-);
-
-it.effect("checks bound to threads Tracker never replaced keep their threads and bindings", () =>
-  Effect.gen(function* () {
-    const lane = yield* replacedThreadLane;
+    const lane = yield* boundThreads;
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
       const live = yield* service.upsert(
@@ -1055,15 +929,12 @@ it.effect("checks bound to threads Tracker never replaced keep their threads and
       const other = yield* service.upsert(
         lane.task("task:other", "thread:unrelated", { type: "interval", everyMs: 60_000 }),
       );
-      // Another lane rolled over; neither check's thread was replaced.
-      yield* Ref.set(lane.successors, { "thread:lane-elsewhere": "thread:lane-elsewhere-new" });
       yield* Ref.set(lane.archived, new Set(["thread:unrelated"]));
 
       yield* service.runNow({ id: live.task.id });
       yield* service.runNow({ id: other.task.id });
 
       assert.deepEqual(yield* Ref.get(lane.sent), ["thread:lane-live", "thread:unrelated"]);
-      // An archived thread nobody replaced is still restored, as before (infra-284).
       assert.deepEqual(yield* Ref.get(lane.unarchived), ["thread:unrelated"]);
       const stored = (yield* service.list()).tasks;
       assert.deepEqual(

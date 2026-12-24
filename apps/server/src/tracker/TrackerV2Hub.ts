@@ -1,4 +1,6 @@
 import {
+  TrackerPermissionGrantSummary,
+  type TrackerV2GrantInput,
   TrackerV2AskResult,
   TrackerV2DomainResult,
   TrackerV2DomainsResult,
@@ -28,9 +30,12 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
-import { readCallerKeyFile } from "./trackerCaller.ts";
+import {
+  DEFAULT_TRACKER_V2_URL,
+  readCallerKeyFile,
+  readTrackerCallerKey,
+} from "./trackerCaller.ts";
 
-const DEFAULT_URL = "http://127.0.0.1:8766";
 const TIMEOUT = "5 seconds";
 const MAX_DETAIL = 300;
 
@@ -44,6 +49,9 @@ type Reply<S extends Schema.Top> = Effect.Effect<S["Type"], TrackerV2Error>;
 export class TrackerV2Hub extends Context.Service<
   TrackerV2Hub,
   {
+    readonly grant: (
+      input: typeof TrackerV2GrantInput.Type,
+    ) => Reply<typeof TrackerPermissionGrantSummary>;
     readonly health: Reply<typeof TrackerV2HealthResult>;
     readonly domains: Reply<typeof TrackerV2DomainsResult>;
     readonly updateDomain: (
@@ -70,7 +78,7 @@ const refusalText = (body: unknown, status: number): string => {
     typeof fields.error === "object" && fields.error !== null
       ? (fields.error as Record<string, unknown>)
       : {};
-  const text = [fields.error, fields.message, nested.message, nested.detail]
+  const text = [fields.error, fields.reason, fields.message, nested.message, nested.detail]
     .find((value): value is string => typeof value === "string" && value.trim().length > 0)
     ?.trim();
   return text?.slice(0, MAX_DETAIL) ?? `Tracker refused the request (HTTP ${status}).`;
@@ -85,65 +93,67 @@ const make = Effect.fn("TrackerV2Hub.make")(function* (options: {
 }) {
   const client = yield* HttpClient.HttpClient;
   const base = `${options.url.replace(/\/+$/, "")}/api/v2`;
-  const headers = options.callerKey === null ? {} : { "X-Hwc-Caller-Key": options.callerKey };
 
   const send = <S extends Schema.Codec<unknown, unknown>>(
     request: HttpClientRequest.HttpClientRequest,
     schema: S,
+    key = options.callerKey,
   ): Reply<S> =>
-    client.execute(HttpClientRequest.setHeaders(request, headers)).pipe(
-      // The message alone: the error itself holds the request, with the caller key in its headers.
-      Effect.tapError((cause) => Effect.logDebug("Tracker v2 request failed", cause.message)),
-      Effect.mapError(
-        () =>
-          new TrackerV2Error({
-            reason: "unreachable",
-            status: null,
-            detail: "Could not reach Tracker.",
-          }),
-      ),
-      Effect.flatMap((response) =>
-        response.status >= 200 && response.status < 300
-          ? HttpClientResponse.schemaBodyJson(schema)(response).pipe(
-              Effect.tapError((cause) =>
-                Effect.logWarning("Tracker v2 answer did not decode", cause.message),
-              ),
-              Effect.mapError(
-                () =>
-                  new TrackerV2Error({
-                    reason: "invalidResponse",
-                    status: response.status,
-                    detail: "Tracker sent an answer this server does not understand.",
-                  }),
-              ),
-            )
-          : response.json.pipe(
-              Effect.orElseSucceed(() => null),
-              Effect.flatMap((body) =>
-                Effect.fail(
-                  new TrackerV2Error({
-                    reason: refusalReason(response.status),
-                    status: response.status,
-                    detail: refusalText(body, response.status),
-                  }),
-                ),
-              ),
-            ),
-      ),
-      // A write that timed out may still have landed, so nothing here retries one.
-      Effect.timeoutOrElse({
-        duration: TIMEOUT,
-        orElse: () =>
-          Effect.fail(
+    client
+      .execute(
+        key === null ? request : HttpClientRequest.setHeader(request, "X-Hwc-Caller-Key", key),
+      )
+      .pipe(
+        // The message alone: the error itself holds the request, with the caller key in its headers.
+        Effect.tapError((cause) => Effect.logDebug("Tracker v2 request failed", cause.message)),
+        Effect.mapError(
+          () =>
             new TrackerV2Error({
               reason: "unreachable",
               status: null,
-              detail: "Tracker took too long to answer.",
+              detail: "Could not reach Tracker.",
             }),
-          ),
-      }),
-      Effect.scoped,
-    );
+        ),
+        Effect.flatMap((response) =>
+          response.status >= 200 && response.status < 300
+            ? HttpClientResponse.schemaBodyJson(schema)(response).pipe(
+                Effect.tapError(() => Effect.logWarning("Tracker v2 answer did not decode")),
+                Effect.mapError(
+                  () =>
+                    new TrackerV2Error({
+                      reason: "invalidResponse",
+                      status: response.status,
+                      detail: "Tracker sent an answer this server does not understand.",
+                    }),
+                ),
+              )
+            : response.json.pipe(
+                Effect.orElseSucceed(() => null),
+                Effect.flatMap((body) =>
+                  Effect.fail(
+                    new TrackerV2Error({
+                      reason: refusalReason(response.status),
+                      status: response.status,
+                      detail: refusalText(body, response.status),
+                    }),
+                  ),
+                ),
+              ),
+        ),
+        // A write that timed out may still have landed, so nothing here retries one.
+        Effect.timeoutOrElse({
+          duration: TIMEOUT,
+          orElse: () =>
+            Effect.fail(
+              new TrackerV2Error({
+                reason: "unreachable",
+                status: null,
+                detail: "Tracker took too long to answer.",
+              }),
+            ),
+        }),
+        Effect.scoped,
+      );
 
   const segment = encodeURIComponent;
   const get = (path: string, query: Record<string, string | undefined> = {}) =>
@@ -154,6 +164,13 @@ const make = Effect.fn("TrackerV2Hub.make")(function* (options: {
     HttpClientRequest.patch(`${base}${path}`).pipe(HttpClientRequest.bodyJsonUnsafe(body));
 
   return TrackerV2Hub.of({
+    grant: Effect.fn("TrackerV2Hub.grant")(({ grantId }) =>
+      send(
+        get(`/grants/${segment(grantId)}`),
+        TrackerPermissionGrantSummary,
+        options.callerKey ?? readTrackerCallerKey(),
+      ),
+    ),
     health: send(get("/health"), TrackerV2HealthResult).pipe(
       Effect.withSpan("TrackerV2Hub.health"),
     ),
@@ -194,7 +211,7 @@ const make = Effect.fn("TrackerV2Hub.make")(function* (options: {
 });
 
 const settings = Config.all({
-  url: Config.String("TRACKER_V2_URL").pipe(Config.withDefault(DEFAULT_URL)),
+  url: Config.String("TRACKER_V2_URL").pipe(Config.withDefault(DEFAULT_TRACKER_V2_URL)),
   callerKey: Config.option(Config.String("TRACKER_V2_CALLER_KEY")),
   callerKeyFile: Config.option(Config.String("TRACKER_V2_CALLER_KEY_FILE")),
 });
@@ -207,6 +224,9 @@ export const layer = Layer.effect(
     if (Option.isSome(callerKeyFile) && fromFile === null) {
       yield* Effect.logWarning("TRACKER_V2_CALLER_KEY_FILE holds no readable key");
     }
-    return yield* make({ url, callerKey: Option.getOrNull(callerKey) ?? fromFile });
+    return yield* make({
+      url,
+      callerKey: Option.getOrNull(callerKey) ?? fromFile,
+    });
   }),
 );

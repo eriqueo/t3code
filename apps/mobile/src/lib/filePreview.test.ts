@@ -21,7 +21,6 @@ import {
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import type { MarkdownImageRenderer } from "../native/SelectableMarkdownText";
 import type { FilePreviewItem, FilePreviewSource } from "../components/ui/FilePreviewModal.types";
-import trackerFixture from "../../../server/src/orchestration-v2/contracts/tracker/decision-digest.json";
 
 const decodeTurnItem = Schema.decodeUnknownSync(OrchestrationV2TurnItem);
 
@@ -618,7 +617,7 @@ describe("inline file previews", () => {
 });
 
 describe("ThreadFeed", () => {
-  const trackerThreadId = ThreadId.make(trackerFixture.threadId);
+  const trackerThreadId = ThreadId.make("historical-thread");
   function trackerFeed(groupKey: string) {
     const item = decodeTurnItem({
       id: "digest-item",
@@ -638,7 +637,18 @@ describe("ThreadFeed", () => {
       updatedAt: DateTime.makeUnsafe("2026-12-06T18:22:00.000Z"),
       type: "decision_digest",
       digestStatus: "current",
-      digest: { ...trackerFixture.digest, groupKey },
+      digest: {
+        groupKey,
+        title: "Historical digest",
+        digestId: "example",
+        generation: 1,
+        generatedAt: "2026-12-06T18:22:00.000Z",
+        decisions: [],
+        waits: [{ text: "Review release", on: "eric" }],
+        moved: [],
+        activeProjects: [],
+        watching: [],
+      },
       answers: [],
       waitActions: [],
       projectActions: [],
@@ -655,10 +665,10 @@ describe("ThreadFeed", () => {
   }
 
   it("keeps the domain Pulse digest out of the conversation", () => {
-    expect(trackerFeed(trackerFixture.digest.groupKey)).toEqual([]);
+    expect(trackerFeed("domain-pulse:infra")).toEqual([]);
   });
 
-  it("renders a Tracker decision option in a compact thread", async () => {
+  it("renders a historical digest read-only in a compact thread", async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const threadId = trackerThreadId;
     const feed = trackerFeed("domain:build");
@@ -690,11 +700,8 @@ describe("ThreadFeed", () => {
           }),
         ),
       );
-      const option = container.querySelector<HTMLButtonElement>(
-        'button[aria-label="Hold Release"]',
-      );
-      expect(option?.textContent ?? "").toContain("Hold Release");
-      expect(option?.disabled).toBe(true);
+      expect(container.textContent).toContain("Review release");
+      expect(container.querySelector("button")).toBeNull();
     } finally {
       act(() => root.unmount());
     }

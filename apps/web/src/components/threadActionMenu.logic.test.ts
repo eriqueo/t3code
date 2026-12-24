@@ -100,43 +100,6 @@ describe("buildThreadActionMenuItems", () => {
     ).toEqual(["rename", "mark-unread", "copy", "project-settings", "archive", "delete"]);
   });
 
-  it("moves a conversation to any tracker subdomain, and removes only a placement", () => {
-    const catalogue = [
-      {
-        id: "datax",
-        label: "DataX",
-        subdomains: [
-          { id: "support", label: "Support" },
-          { id: "development", label: "Development" },
-        ],
-      },
-      { id: "home", label: "Home", subdomains: [{ id: "kitchen", label: "Kitchen" }] },
-    ];
-    const moveTo = (placed: boolean) =>
-      buildThreadActionMenuItems({
-        ...baseState,
-        placement: { catalogue, current: { domain: "datax", subdomain: "support" }, placed },
-      }).find((item) => item.id === "place");
-    const placed = moveTo(true);
-    expect(placed?.children?.map((item) => item.id)).toEqual([
-      "place:domain:datax",
-      "place:domain:home",
-      "place:clear",
-    ]);
-    expect(
-      placed?.children?.[0]?.children?.map((item) => [item.id, item.disabled ?? false]),
-    ).toEqual([
-      ["place:set:datax/support", true],
-      ["place:set:datax/development", false],
-      ["place:new:datax", false],
-    ]);
-    // A work item always keeps a subdomain, so its conversation cannot be removed.
-    expect(moveTo(false)?.children?.map((item) => item.id)).not.toContain("place:clear");
-    expect(
-      buildThreadActionMenuItems({ ...baseState, placement: null }).map((i) => i.id),
-    ).not.toContain("place");
-  });
-
   it("groups project settings with utility actions before archive", () => {
     const items = buildThreadActionMenuItems(baseState);
     const copyIndex = items.findIndex((item) => item.id === "copy");
@@ -202,19 +165,10 @@ describe("buildSidebarThreadMenuItems", () => {
     const items = buildSidebarThreadMenuItems({
       ...baseState,
       confirmsDelete: true,
-      placement: {
-        catalogue: [{ id: "infra", label: "Infra", subdomains: [{ id: "ops", label: "Ops" }] }],
-        current: null,
-        placed: false,
-      },
+      placement: true,
     });
     const place = items.find((item) => item.id === "place");
     expect(place).toBeDefined();
     expect(place?.icon).toBeUndefined();
-    expect(place?.children?.map((item) => item.id)).toEqual(["place:domain:infra"]);
-    expect(place?.children?.[0]?.children?.map((item) => item.id)).toEqual([
-      "place:set:infra/ops",
-      "place:new:infra",
-    ]);
   });
 });

@@ -8,7 +8,7 @@ import {
   type OrchestrationProjectShell,
   type ThreadIssueLink,
   SourceControlProviderKind,
-  TrackerHubError,
+  TrackerV2Error,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import {
@@ -30,7 +30,7 @@ import { v2PullRequestThread } from "../../../orchestration-v2/testkit/pullReque
 import * as IssueTrackerBindings from "../../../persistence/IssueTrackerBindings.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../../project/RepositoryIdentityResolver.ts";
-import * as TrackerHub from "../../../tracker/TrackerHub.ts";
+import * as TrackerV2Hub from "../../../tracker/TrackerV2Hub.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
@@ -149,18 +149,54 @@ const projectLayer = Layer.mock(ProjectService.ProjectService)({
 
 /** What the Tracker hub answers: its tickets, the domains the test thread works in, or nothing. */
 interface HubFixture {
-  readonly tickets?: Readonly<Record<string, TrackerHub.TrackerTicketSummary>>;
+  readonly tickets?: Readonly<Record<string, { id: string; title: string; domain: string }>>;
   readonly domains?: ReadonlyArray<string>;
   readonly unreachable?: boolean;
 }
 
 const hubLayer = (hub: HubFixture) => {
   const down = () =>
-    Effect.fail(new TrackerHubError({ reason: "unreachable", detail: "The hub is down." }));
-  return Layer.mock(TrackerHub.TrackerHub)({
-    ticket: ({ id }) => (hub.unreachable ? down() : Effect.succeed(hub.tickets?.[id] ?? null)),
-    threadDomains: ({ threadId }) =>
-      hub.unreachable ? down() : Effect.succeed(threadId === THREAD_ID ? (hub.domains ?? []) : []),
+    Effect.fail(
+      new TrackerV2Error({ reason: "unreachable", status: null, detail: "The hub is down." }),
+    );
+  const work = (id: string, domainId: string, title: string) => ({
+    id,
+    domainId,
+    title,
+    session: { surface: "t3", id: THREAD_ID, host: "hwc-work" },
+    tag: "ticket",
+    status: "active" as const,
+    summary: "",
+    parentId: null,
+    openAskCount: 0,
+    hasPlan: false,
+    createdAt: "",
+    updatedAt: "",
+    plan: "",
+  });
+  return Layer.mock(TrackerV2Hub.TrackerV2Hub)({
+    workDetail: ({ id }) => {
+      if (hub.unreachable) return down();
+      const ticket = hub.tickets?.[id];
+      if (!ticket)
+        return Effect.fail(
+          new TrackerV2Error({ reason: "notFound", status: 404, detail: "Not found." }),
+        );
+      return Effect.succeed({
+        schemaVersion: 2,
+        work: work(id, ticket.domain, ticket.title),
+        asks: [],
+        events: [],
+      });
+    },
+    workList: ({ sessionId }) =>
+      Effect.succeed({
+        schemaVersion: 2,
+        items:
+          sessionId === THREAD_ID
+            ? (hub.domains ?? []).map((domain) => work(domain, domain, domain))
+            : [],
+      }),
   });
 };
 

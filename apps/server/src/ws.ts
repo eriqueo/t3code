@@ -316,7 +316,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as SourceControlDiscovery from "./sourceControl/SourceControlDiscovery.ts";
 import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
-import * as TrackerHub from "./tracker/TrackerHub.ts";
 import * as TrackerAskWakes from "./tracker/TrackerAskWakes.ts";
 import * as TrackerV2Hub from "./tracker/TrackerV2Hub.ts";
 import * as TrackerThreadTitles from "./tracker/TrackerThreadTitles.ts";
@@ -2186,7 +2185,6 @@ export const layerWsRpc = (
       const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
       const secretCheck = yield* SecretCheck.SecretCheck;
       const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
-      const trackerHub = yield* TrackerHub.TrackerHub;
       const trackerV2 = yield* TrackerV2Hub.TrackerV2Hub;
       const trackerAskWakes = yield* TrackerAskWakes.TrackerAskWakes;
       const trackerThreadTitles = yield* TrackerThreadTitles.TrackerThreadTitles;
@@ -3752,32 +3750,30 @@ export const layerWsRpc = (
         [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
         [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
         [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
-        [WS_METHODS.trackerGetPortfolio]: () => trackerHub.portfolio,
-        [WS_METHODS.trackerGetWork]: (input) => trackerHub.work(input),
-        [WS_METHODS.trackerGetDomainPulse]: (input) => trackerHub.domainPulse(input),
-        [WS_METHODS.trackerGetThreadOwner]: (input) => trackerHub.threadOwner(input),
-        [WS_METHODS.trackerStartAgent]: (input) => trackerHub.startAgent(input),
-        [WS_METHODS.trackerLinkThread]: (input) =>
-          trackerHub.linkThread(input).pipe(Effect.tap(() => trackerThreadTitles.sync)),
-        [WS_METHODS.trackerUnlinkThread]: (input) =>
-          trackerHub.unlinkThread(input).pipe(Effect.tap(() => trackerThreadTitles.sync)),
-        [WS_METHODS.trackerPlaceThread]: (input) => trackerHub.placeThread(input),
-        [WS_METHODS.trackerCreateSubdomain]: (input) => trackerHub.createSubdomain(input),
-        [WS_METHODS.trackerRunTrain]: (input) => trackerHub.runTrain(input),
-        [WS_METHODS.trackerSetTrainAutoStart]: (input) => trackerHub.setTrainAutoStart(input),
-        [WS_METHODS.trackerInvestigateTickets]: (input) => trackerHub.investigateTickets(input),
-        [WS_METHODS.trackerAnswerCard]: (input) => trackerHub.answerCard(input),
-        [WS_METHODS.trackerAnswerDomainCard]: (input) => trackerHub.answerDomainCard(input),
-        [WS_METHODS.trackerAckDomainWait]: (input) => trackerHub.ackDomainWait(input),
-        [WS_METHODS.trackerDoneDeciding]: (input) => trackerHub.doneDeciding(input),
-        [WS_METHODS.trackerUpdateWatch]: (input) => trackerHub.updateWatch(input),
+        [WS_METHODS.trackerV2Grant]: (input) => trackerV2.grant(input),
         [WS_METHODS.trackerV2Health]: () => trackerV2.health,
         [WS_METHODS.trackerV2Domains]: () => trackerV2.domains,
         [WS_METHODS.trackerV2UpdateDomain]: (input) => trackerV2.updateDomain(input),
         [WS_METHODS.trackerV2WorkList]: (input) => trackerV2.workList(input),
         [WS_METHODS.trackerV2WorkDetail]: (input) => trackerV2.workDetail(input),
-        [WS_METHODS.trackerV2WorkCreate]: (input) => trackerV2.workCreate(input),
-        [WS_METHODS.trackerV2WorkUpdate]: (input) => trackerV2.workUpdate(input),
+        [WS_METHODS.trackerV2WorkCreate]: (input) =>
+          trackerV2
+            .workCreate(input)
+            .pipe(
+              Effect.tap(({ work }) =>
+                work.session?.surface === "t3" ? trackerThreadTitles.sync : Effect.void,
+              ),
+            ),
+        [WS_METHODS.trackerV2WorkUpdate]: (input) =>
+          trackerV2
+            .workUpdate(input)
+            .pipe(
+              Effect.tap(({ work }) =>
+                input.session !== undefined || work.session?.surface === "t3"
+                  ? trackerThreadTitles.sync
+                  : Effect.void,
+              ),
+            ),
         [WS_METHODS.trackerV2Inbox]: (input) => trackerV2.inbox(input),
         [WS_METHODS.trackerV2AskCreate]: (input) => trackerV2.askCreate(input),
         [WS_METHODS.trackerV2AskAnswer]: (input) => trackerAskWakes.answerAsk(input),
@@ -4899,7 +4895,7 @@ export const layer = Layer.unwrap(
                 Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),
               ),
               Layer.provide(OtlpEndpointCheck.layer),
-              Layer.provide(Layer.merge(TrackerHub.layer, TrackerV2Hub.layer)),
+              Layer.provide(TrackerV2Hub.layer),
               Layer.provide(
                 Layer.succeed(
                   PullRequestReviewGuideService.PullRequestReviewGuideService,
