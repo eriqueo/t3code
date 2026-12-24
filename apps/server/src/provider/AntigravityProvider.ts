@@ -60,6 +60,9 @@ const AUTH_UNCHECKED_MESSAGE =
 // Set while a finished quota read republishes, so that health check does not read again.
 // Each read launches agy, which unpacks about 1 GB, so minute-long health checks read less often.
 const USAGE_REFRESH_INTERVAL_MS = 5 * 60_000;
+// The normal interval spans the entire admission window. Waiting turns
+// share a single read at most once per minute on the affected account.
+const SPENT_REFRESH_INTERVAL_MS = 60_000;
 /** A second address means another sign-in, whose limits the cached windows do not describe. */
 const isOtherAccount = (previous: string | undefined, next: string | undefined) =>
   previous !== undefined && next !== undefined && previous !== next;
@@ -375,16 +378,15 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   // Session starts whose account change has not yet published its cleared limits. A read that
   // fails before then would keep the previous account's windows, so reads wait for it.
   let pendingAccountClears = 0;
-  const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* (throttled = false) {
+  const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* (
+    throttled = false,
+    interval = USAGE_REFRESH_INTERVAL_MS,
+  ) {
     if (!options.probeUsage || (yield* PublishingUsage)) return;
     if (!(yield* usageAccess)) return yield* denyUsage;
     if (pendingAccountClears > 0) return;
     const now = yield* Clock.currentTimeMillis;
-    if (
-      throttled &&
-      lastUsageReadAt !== undefined &&
-      now - lastUsageReadAt < USAGE_REFRESH_INTERVAL_MS
-    ) {
+    if (throttled && lastUsageReadAt !== undefined && now - lastUsageReadAt < interval) {
       return;
     }
     lastUsageReadAt = now;
@@ -805,14 +807,27 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       ...managed,
       getSnapshot,
       // A revoked grant clears limits without a health check, which can hang. Each read launches
-      // agy, so only a user's refresh skips the interval, and it joins a read already running.
-      refreshUsage: ({ fresh = false } = {}) =>
+      // agy, so only an explicit user refresh can skip both intervals.
+      refreshUsage: ({ fresh = false, spent = false } = {}) =>
         usageAccess.pipe(
-          Effect.flatMap((allowed) => {
-            if (!allowed && options.probeUsage && settings.enabled) return denyUsage;
-            if (fresh) lastUsageReadAt = undefined;
-            return managed.refreshUsage?.() ?? Effect.void;
-          }),
+          Effect.flatMap((allowed) =>
+            Effect.gen(function* () {
+              if (!allowed && options.probeUsage && settings.enabled) return yield* denyUsage;
+              if (spent && !fresh) {
+                const { draft } = yield* SubscriptionRef.get(metadata);
+                if (
+                  settings.enabled &&
+                  draft.installed &&
+                  draft.auth.status !== "unauthenticated"
+                ) {
+                  yield* refreshUsage(true, SPENT_REFRESH_INTERVAL_MS);
+                }
+                return;
+              }
+              if (fresh) lastUsageReadAt = undefined;
+              if (managed.refreshUsage) yield* managed.refreshUsage();
+            }),
+          ),
         ),
     } satisfies ManagedServerProvider,
     onSessionStarted,

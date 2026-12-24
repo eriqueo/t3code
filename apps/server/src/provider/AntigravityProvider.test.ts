@@ -837,7 +837,37 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       }),
   );
 
-  it.effect("only a user's limits refresh starts a quota read inside the interval", () =>
+  it.effect("a spent reading allows one targeted quota read per minute while a start waits", () =>
+    Effect.gen(function* () {
+      const reads = yield* Ref.make(0);
+      const harness = yield* makeHarness({
+        probeUsage: Ref.updateAndGet(reads, (n) => n + 1).pipe(
+          Effect.map((n) => ({
+            checkedAt: "2026-10-09T12:00:00.000Z",
+            windows: [{ id: "weekly", kind: "weekly" as const, label: "Weekly", usedPercent: n }],
+          })),
+        ),
+      });
+      const first = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
+      yield* harness.initialize;
+      yield* first;
+      yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
+      const refresh = harness.provider.snapshot.refreshUsage!;
+      yield* refresh({ spent: true });
+      yield* Effect.yieldNow;
+      expect(yield* Ref.get(reads)).toBe(1);
+      yield* TestClock.adjust("61 seconds");
+      yield* refresh();
+      yield* Effect.yieldNow;
+      expect(yield* Ref.get(reads)).toBe(1);
+      yield* refresh({ spent: true });
+      yield* refresh({ spent: true });
+      yield* Effect.yieldNow;
+      expect(yield* Ref.get(reads)).toBe(2);
+    }),
+  );
+
+  it.effect("a user's limits refresh starts a quota read inside the interval", () =>
     Effect.gen(function* () {
       const limits = (usedPercent: number) =>
         ({

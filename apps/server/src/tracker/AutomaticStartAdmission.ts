@@ -10,6 +10,7 @@ import {
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -235,6 +236,27 @@ export const layer = Layer.effect(
     const http = yield* HttpClient.HttpClient;
     const host = localHostName();
     const base = trackerBaseUrl();
+    const scope = yield* Effect.scope;
+    const active = new Map<string, Deferred.Deferred<void>>();
+    // A provider can take longer than the wait for one admission attempt.
+    // Let that read finish in the layer's scope and share it with other starts.
+    const readSpent = (id: ModelSelection["instanceId"]) =>
+      Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const existing = active.get(id);
+          if (existing) return yield* restore(Deferred.await(existing));
+          const done = Deferred.makeUnsafe<void>();
+          active.set(id, done);
+          yield* restore(registry.refreshUsageLimits(id, { spent: true })).pipe(
+            Effect.onExit((exit) => {
+              active.delete(id);
+              return Deferred.done(done, exit);
+            }),
+            Effect.forkIn(scope),
+          );
+          yield* restore(Deferred.await(done));
+        }),
+      );
 
     return Effect.fn("AutomaticStartAdmission.reserve")(function* ({
       attemptId,
@@ -303,11 +325,15 @@ export const layer = Layer.effect(
         return { kind: "hold", reason: "execution-stopped" } satisfies Admission;
       }
       if (!response || (response._tag === "Success" && response.success.kind === "deferred")) {
-        // Normal provider refresh is single-flight and can retain a cached
-        // observation. Only ask Tracker again if the provider returned a new reading.
-        yield* registry
-          .refreshUsageLimits()
-          .pipe(Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.void }));
+        // A second host can spend this instance's cached observation.
+        // Request another only from this instance and retain its rate limits.
+        const spent =
+          response?._tag === "Success" &&
+          response.success.kind === "deferred" &&
+          response.success.reason === "reading-spent";
+        yield* (spent ? readSpent(selection.instanceId) : registry.refreshUsageLimits()).pipe(
+          Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.void }),
+        );
         const refreshed = yield* read;
         if (refreshed && refreshed.observedAt !== reading?.observedAt) {
           reading = refreshed;

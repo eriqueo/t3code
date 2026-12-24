@@ -139,7 +139,7 @@ export class ProviderRegistry extends Context.Service<
      */
     readonly refreshUsageLimits: (
       instanceId?: ProviderInstanceId,
-      options?: { readonly fresh?: boolean },
+      options?: { readonly fresh?: boolean; readonly spent?: boolean },
     ) => Effect.Effect<void>;
 
     readonly getProviderMaintenanceCapabilitiesForInstance: (
@@ -1528,11 +1528,12 @@ export const layer = Layer.effect(
     const refreshOneUsage = Effect.fn("refreshOneUsage")(function* (
       instance: ProviderInstance,
       fresh: boolean,
+      spent = false,
     ) {
       if (!instance.enabled || !instance.snapshot.refreshUsage) return;
       const providerSource = buildSnapshotSource(instance);
       const result = yield* instance.snapshot
-        .refreshUsage({ fresh })
+        .refreshUsage(spent ? { fresh, spent } : { fresh })
         .pipe(Effect.andThen(providerSource.getSnapshot), Effect.exit);
       if (!(yield* isCurrentInstance(instance))) return;
       if (Exit.isFailure(result)) {
@@ -1603,7 +1604,7 @@ export const layer = Layer.effect(
 
     const refreshUsageLimits = Effect.fn("ProviderRegistry.refreshUsageLimits")(function* (
       instanceId?: ProviderInstanceId,
-      options?: { readonly fresh?: boolean },
+      options?: { readonly fresh?: boolean; readonly spent?: boolean },
     ) {
       const fresh = options?.fresh === true;
       // A user's refresh does not join an automatic one, which may skip a recent read.
@@ -1621,7 +1622,7 @@ export const layer = Layer.effect(
         return;
       }
       const instance = live.get(instanceId);
-      if (instance) yield* refreshOneUsage(instance, fresh);
+      if (instance) yield* refreshOneUsage(instance, fresh, options?.spent);
     });
 
     return {

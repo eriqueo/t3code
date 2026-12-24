@@ -29,6 +29,8 @@ export interface ManagedServerProvider {
   /** `fresh` marks a user's refresh, which skips a provider's own limit on how often it reads. */
   readonly refreshUsage?: (options?: {
     readonly fresh?: boolean;
+    /** Admission needs an observation newer than one consumed by a prior start. */
+    readonly spent?: boolean;
   }) => Effect.Effect<void, ServerSettingsError>;
   readonly streamChanges: Stream.Stream<ServerProvider>;
   /**
