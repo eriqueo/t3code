@@ -177,7 +177,11 @@ export function WorkOutcomes(props: {
           </p>
         ) : null}
         {newCount === 0 && baseline !== null ? (
-          <p className="text-muted-foreground text-xs">{gt`Nothing new since ${{ time: since }}`}</p>
+          <p className="text-muted-foreground text-xs">
+            {panel.results.some((outcome) => outcome.id > baseline.eventId)
+              ? gt`Only your own words since ${{ time: since }}`
+              : gt`Nothing new since ${{ time: since }}`}
+          </p>
         ) : null}
       </div>
       {shown.length === 0 ? (

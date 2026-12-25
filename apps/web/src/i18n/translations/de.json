@@ -22720,13 +22720,12 @@
   "a51df070b77d16e0": "Nothing needs you.",
   "5396bb510fb2442a": "Close work item",
   "258c97556d7f0dc1": ["geschrieben ", ["time"]],
-  "02654fbbbf0e3924": [
-    "Conversation on ",
+  "c744d2aa99d1fbed": [
+    "Die Unterhaltung liegt auf ",
     {
       "i": 1,
       "v": "v"
-    },
-    ", not loaded here"
+    }
   ],
   "9547452315c815d0": "Open Conversation",
   "5868ffc588e338c8": "Jetzt",
@@ -22809,6 +22808,7 @@
   "f34631dc72469d74": ["Wartet auf dich (", ["count"], ")"],
   "c473adbb911ed415": "Fragen zu anderer Arbeit",
   "5665d4b2bb62b591": [["count"], " neu seit ", ["time"]],
+  "588bc61069c2de69": ["Seit ", ["time"], " nur deine eigenen Worte"],
   "5e4213a758845b8b": ["Nichts Neues seit ", ["time"]],
   "2d3eeb85ad6822c5": [["count"], " frühere anzeigen"],
   "5efe656b671d939e": "Neu",

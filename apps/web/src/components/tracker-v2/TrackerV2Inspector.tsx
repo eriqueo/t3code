@@ -167,7 +167,7 @@ function PanelHeader(props: InspectorProps & { work: TrackerV2WorkSummary; needs
         {isBesideItsThread || work.session === null ? null : sessionThread === null ? (
           <span>
             <T>
-              Conversation on <Var>{work.session.host}</Var>, not loaded here
+              Its conversation is on <Var>{work.session.host}</Var>
             </T>
           </span>
         ) : (

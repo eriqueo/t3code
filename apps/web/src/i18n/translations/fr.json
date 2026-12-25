@@ -22747,13 +22747,12 @@
   "a51df070b77d16e0": "Nothing needs you.",
   "5396bb510fb2442a": "Close work item",
   "258c97556d7f0dc1": ["écrit ", ["time"]],
-  "02654fbbbf0e3924": [
-    "Conversation on ",
+  "c744d2aa99d1fbed": [
+    "Sa conversation est sur ",
     {
       "i": 1,
       "v": "v"
-    },
-    ", not loaded here"
+    }
   ],
   "9547452315c815d0": "Open Conversation",
   "5868ffc588e338c8": "Maintenant",
@@ -22836,6 +22835,7 @@
   "f34631dc72469d74": ["Attend votre action (", ["count"], ")"],
   "c473adbb911ed415": "Questions sur d’autres travaux",
   "5665d4b2bb62b591": [["count"], " depuis la dernière visite (", ["time"], ")"],
+  "588bc61069c2de69": ["Seulement vos propres mots depuis ", ["time"]],
   "5e4213a758845b8b": ["Rien de nouveau depuis ", ["time"]],
   "2d3eeb85ad6822c5": ["Afficher ", ["count"], " plus anciens"],
   "5efe656b671d939e": "Nouveau",

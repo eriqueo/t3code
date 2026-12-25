@@ -21516,13 +21516,12 @@
   "a51df070b77d16e0": "Nothing needs you.",
   "5396bb510fb2442a": "Close work item",
   "258c97556d7f0dc1": [["time"], " 작성"],
-  "02654fbbbf0e3924": [
-    "Conversation on ",
+  "c744d2aa99d1fbed": [
+    "대화 위치: ",
     {
       "i": 1,
       "v": "v"
-    },
-    ", not loaded here"
+    }
   ],
   "9547452315c815d0": "Open Conversation",
   "5868ffc588e338c8": "현재",
@@ -21605,6 +21604,7 @@
   "f34631dc72469d74": ["확인 필요 (", ["count"], ")"],
   "c473adbb911ed415": "다른 작업에 대한 질문",
   "5665d4b2bb62b591": [["time"], " 이후 새 항목 ", ["count"], "개"],
+  "588bc61069c2de69": [["time"], " 이후 내가 쓴 말만 있음"],
   "5e4213a758845b8b": [["time"], " 이후 새 항목 없음"],
   "2d3eeb85ad6822c5": ["이전 항목 ", ["count"], "개 표시"],
   "5efe656b671d939e": "새 항목",
