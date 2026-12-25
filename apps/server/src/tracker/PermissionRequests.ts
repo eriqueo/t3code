@@ -15,7 +15,6 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -24,6 +23,7 @@ import * as Schema from "effect/Schema";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { toIsoTimestamp } from "./permissionCards.ts";
 import * as TrackerV2Hub from "./TrackerV2Hub.ts";
 
 import { localHostName, readTrackerCallerKey, trackerBaseUrl } from "./trackerCaller.ts";
@@ -40,14 +40,6 @@ const decodeCreatedGrant = Schema.decodeUnknownOption(
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
-
-function toIsoTimestamp(value: number | string | null | undefined): string | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return DateTime.formatIso(DateTime.makeUnsafe(value * 1000));
-  }
-  return typeof value === "string" && value.trim().length > 0 ? value : null;
-}
 
 const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : typeof error === "string" ? error : "unknown error";

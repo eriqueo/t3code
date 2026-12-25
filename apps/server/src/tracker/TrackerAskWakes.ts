@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema";
 
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { ASK_ANSWER_WAKE_PREFIX, WORK_INBOX_WAKE_PREFIX } from "./AutomaticStartAdmission.ts";
+import { settlePermissionCard } from "./permissionCards.ts";
 import * as TrackerV2Hub from "./TrackerV2Hub.ts";
 
 type WakeResult =
@@ -46,6 +47,8 @@ export class TrackerAskWakes extends Context.Service<
   }
 >()("t3/tracker/TrackerAskWakes") {}
 
+/** Tracker mints grant ids as `pg_<hex>`; an Ask id never starts so. */
+const GRANT_ID_PREFIX = "pg_";
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
 
 const wakeText = (wake: TrackerV2Wake): string => {
@@ -74,6 +77,17 @@ const make = Effect.gen(function* () {
     const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(failed));
     if (shell === null) return { dispatched: false, reason: "thread_not_found" };
     if (shell.archivedAt !== null) return { dispatched: false, reason: "thread_archived" };
+
+    // Tracker sends a permission decision as an answer whose Ask is the grant itself. Settle
+    // the card first, so the thread no longer waits on Eric once it hears.
+    if (wake.event === "ask_answered" && wake.askId.startsWith(GRANT_ID_PREFIX)) {
+      yield* hub.grant({ grantId: wake.askId }).pipe(
+        Effect.flatMap((grant) => settlePermissionCard(threads, grant)),
+        Effect.catch((error) =>
+          Effect.logWarning(`Could not read grant ${wake.askId} for its chat card.`, error),
+        ),
+      );
+    }
 
     const prefix = wake.event === "ask_answered" ? ASK_ANSWER_WAKE_PREFIX : WORK_INBOX_WAKE_PREFIX;
     const id = `${prefix}${wake.wakeId}`;

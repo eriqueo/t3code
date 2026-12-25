@@ -67,6 +67,20 @@ const work: TrackerV2WorkDetail = {
   createdAt: "2026-12-22T10:00:00Z",
   updatedAt: "2026-12-23T15:00:00Z",
 };
+const grant = {
+  grantId: "pg_1",
+  enforcer: "operator-exec",
+  action: "policy-activate",
+  resource: "manifest/test",
+  scopeHash: "scope",
+  ttlSeconds: 3600,
+  maxUses: 1,
+  reason: "Turn on the reviewed commands.",
+  threadId,
+  status: "approved",
+  expiresAt: 1_798_200_000,
+  approvedAt: 1_798_196_400,
+};
 const wake: TrackerAskAnsweredWake = {
   schemaVersion: 2,
   event: "ask_answered",
@@ -98,9 +112,11 @@ const layer = HttpRouter.serve(TrackerWakeHttp.layer, {
               HttpClientResponse.fromWeb(
                 request,
                 Response.json(
-                  url.pathname.endsWith("/asks/ask-1/answer")
-                    ? { schemaVersion: 2, ask }
-                    : { schemaVersion: 2, work, asks: [ask], events: [] },
+                  url.pathname.endsWith("/grants/pg_1")
+                    ? grant
+                    : url.pathname.endsWith("/asks/ask-1/answer")
+                      ? { schemaVersion: 2, ask }
+                      : { schemaVersion: 2, work, asks: [ask], events: [] },
                 ),
               ),
             ),
@@ -206,6 +222,21 @@ it.effect("deduplicates unattended inbox work separately from an answer with the
       dispatched: false,
       reason: "not_a_t3_session",
     });
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a permission decision reaches its thread even when the card is gone", () =>
+  Effect.gen(function* () {
+    yield* createThread;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const decision = { ...wake, workId: "", domainId: "" };
+    for (const askId of ["pg_1", "pg_1", "pg_unreadable"]) {
+      assert.deepStrictEqual((yield* post({ ...decision, askId, wakeId: `grant:${askId}` })).body, {
+        ok: true,
+        dispatched: true,
+      });
+    }
+    assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).messages, 2);
   }).pipe(Effect.provide(layer)),
 );
 

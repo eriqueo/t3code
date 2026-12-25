@@ -22259,6 +22259,7 @@
   "c710ee112651e1dd": "Summary",
   "0d2b6612594cde03": "Create Work",
   "dbcf9ad7639543dd": "Create and Link",
+  "24b102a80a9165b7": "Tracker refused this. The request may no longer be open.",
   "b7417e17fe409ac1": "15 min",
   "51bc0e376d49308f": "1 hour",
   "2d48e20fc158d905": "4 hours",
@@ -22326,33 +22327,6 @@
     "."
   ],
   "b991067118ad8b26": "Active grant.",
-  "e445527423d55a32": [
-    "Revoked at ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ". Future enforcer checks will be refused."
-  ],
-  "2f15b06fa371b4a9": "Revoked. Future enforcer checks will be refused.",
-  "49446852d7f3baaa": [
-    "Denied at ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "165c44969afc426b": "Denied.",
-  "cbc8d93e06cc4cf8": [
-    "Expired at ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "4ee2e1ce15e8c406": "Expired.",
   "56bdc47bdddb79b8": "Could not change the tag",
   "19becfa99e8ee053": ["Change tag: ", ["tag"]],
   "66f3a83b1b19e685": "New tag…",

@@ -317,6 +317,7 @@ import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReact
 import * as SourceControlDiscovery from "./sourceControl/SourceControlDiscovery.ts";
 import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
 import * as TrackerAskWakes from "./tracker/TrackerAskWakes.ts";
+import { settlePermissionCard } from "./tracker/permissionCards.ts";
 import * as TrackerV2Hub from "./tracker/TrackerV2Hub.ts";
 import * as TrackerThreadTitles from "./tracker/TrackerThreadTitles.ts";
 import * as TextGenerators from "./textGeneration/TextGenerators.ts";
@@ -3750,7 +3751,11 @@ export const layerWsRpc = (
         [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
         [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
         [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
-        [WS_METHODS.trackerV2Grant]: (input) => trackerV2.grant(input),
+        // Showing a card also settles it: an expired or withdrawn grant sends no wake.
+        [WS_METHODS.trackerV2Grant]: (input) =>
+          trackerV2
+            .grant(input)
+            .pipe(Effect.tap((grant) => settlePermissionCard(threadManagement, grant))),
         [WS_METHODS.trackerV2Health]: () => trackerV2.health,
         [WS_METHODS.trackerV2Domains]: () => trackerV2.domains,
         [WS_METHODS.trackerV2UpdateDomain]: (input) => trackerV2.updateDomain(input),
