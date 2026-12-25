@@ -190,8 +190,18 @@ function PanelHeader(props: InspectorProps & { work: TrackerV2WorkSummary; needs
   );
 }
 
+/** A state and the result it reports are often logged together, in either order. */
+const OUTDATED_AFTER_MS = 5 * 60_000;
+
 /** What is true now: the hub's short line, with the whole summary one press away. */
-function WorkNow(props: { now: string; nowAt: string; summary: string }) {
+function WorkNow(props: {
+  now: string;
+  nowAt: string;
+  summary: string;
+  /** The mark from when the panel was opened. */
+  baseline: TrackerV2WorkPanelResult["seen"];
+  results: TrackerV2WorkPanelResult["results"];
+}) {
   const gt = useGT();
   const resolve = useMessages();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
@@ -199,6 +209,12 @@ function WorkNow(props: { now: string; nowAt: string; summary: string }) {
   const [all, setAll] = useState(false);
   const summary = props.summary.trim();
   const now = props.now.trim();
+  const isNew = props.baseline !== null && Date.parse(props.nowAt) > Date.parse(props.baseline.at);
+  const isOutdated = props.results.some(
+    (outcome) =>
+      !outcome.own && Date.parse(outcome.at) - Date.parse(props.nowAt) > OUTDATED_AFTER_MS,
+  );
+  const time = formatDayAwareTimestamp(props.nowAt, timestampFormat, nowMs, undefined, resolve);
   const holdsMore = now !== "" && summary !== "" && summary !== now;
   return (
     <section className="flex min-w-0 flex-col gap-1">
@@ -208,7 +224,14 @@ function WorkNow(props: { now: string; nowAt: string; summary: string }) {
         </h3>
         {now === "" ? null : (
           <p className="text-muted-foreground text-xs">
-            {gt`written ${{ time: formatDayAwareTimestamp(props.nowAt, timestampFormat, nowMs, undefined, resolve) }}`}
+            {isNew ? (
+              <span className="me-1.5 font-semibold text-info-foreground">
+                <T context="marks a result that arrived since the last visit">New</T>
+              </span>
+            ) : null}
+            {isOutdated
+              ? gt`written ${{ time }}, before the results below`
+              : gt`written ${{ time }}`}
           </p>
         )}
       </div>
@@ -265,7 +288,13 @@ function PanelBody(
         onOpenWork={props.onOpenWork}
         onGrantSettled={props.onRefresh}
       />
-      <WorkNow now={panel.now} nowAt={panel.nowAt} summary={work.summary} />
+      <WorkNow
+        now={panel.now}
+        nowAt={panel.nowAt}
+        summary={work.summary}
+        baseline={baseline}
+        results={panel.results}
+      />
       <WorkOutcomes
         environmentId={environmentId}
         threadRef={threadRef}
@@ -292,7 +321,7 @@ function PanelBody(
         </div>
         {panel.next === null ? (
           <p className="text-muted-foreground text-sm">
-            <T>No next step recorded.</T>
+            <T>No agent has written the next step.</T>
           </p>
         ) : (
           <p className="text-sm wrap-anywhere">{panel.next.text}</p>

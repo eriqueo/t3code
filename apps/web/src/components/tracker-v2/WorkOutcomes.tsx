@@ -63,6 +63,8 @@ function OutcomeRow(props: {
   threadRef: ScopedThreadRef | null;
   outcome: TrackerV2WorkOutcome;
   isNew: boolean;
+  /** He has had this row on screen before, so it steps back behind what is new. */
+  wasSeen: boolean;
 }) {
   const { outcome } = props;
   const resolve = useMessages();
@@ -76,7 +78,13 @@ function OutcomeRow(props: {
   const line = (
     <>
       <Icon aria-hidden className={cn("mt-0.75 size-3.5 shrink-0", tone)} />
-      <span className={cn("min-w-0 flex-1 wrap-anywhere", more && !open && "line-clamp-2")}>
+      <span
+        className={cn(
+          "min-w-0 flex-1 wrap-anywhere",
+          more && !open && (props.isNew ? "line-clamp-3" : "line-clamp-2"),
+          props.wasSeen && !open && "text-muted-foreground",
+        )}
+      >
         {props.isNew ? (
           <span className="me-1.5 font-semibold text-info-foreground text-xs">
             <T context="marks a result that arrived since the last visit">New</T>
@@ -176,7 +184,7 @@ export function WorkOutcomes(props: {
             {gt`${{ count }} new since ${{ time: since }}`}
           </p>
         ) : null}
-        {newCount === 0 && baseline !== null ? (
+        {newCount === 0 && baseline !== null && shown.length > 0 ? (
           <p className="text-muted-foreground text-xs">
             {panel.results.some((outcome) => outcome.id > baseline.eventId)
               ? gt`Only your own words since ${{ time: since }}`
@@ -200,6 +208,7 @@ export function WorkOutcomes(props: {
                   threadRef={props.threadRef}
                   outcome={outcome}
                   isNew={isNewOutcome(outcome, seenEventId)}
+                  wasSeen={seenEventId !== null && outcome.id <= seenEventId}
                 />
               ))}
             </ul>
