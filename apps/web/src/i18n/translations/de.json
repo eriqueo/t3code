@@ -22719,7 +22719,7 @@
   ],
   "a51df070b77d16e0": "Nothing needs you.",
   "5396bb510fb2442a": "Close work item",
-  "f0eb27c4fe5fcb60": ["geschrieben ", ["time"], ", vor den Ergebnissen unten"],
+  "034091a311e1bacd": ["geschrieben ", ["time"], ", neuere Ergebnisse unten"],
   "258c97556d7f0dc1": ["geschrieben ", ["time"]],
   "c744d2aa99d1fbed": [
     "Die Unterhaltung liegt auf ",
@@ -22809,6 +22809,7 @@
   "40ac1fc121143ea9": "Arbeit archivieren",
   "f34631dc72469d74": ["Wartet auf dich (", ["count"], ")"],
   "c473adbb911ed415": "Fragen zu anderer Arbeit",
+  "cd46bd206dc06401": "Antworte in der zugehörigen Unterhaltung.",
   "5665d4b2bb62b591": [["count"], " neu seit ", ["time"]],
   "588bc61069c2de69": ["Seit ", ["time"], " nur deine eigenen Worte"],
   "5e4213a758845b8b": ["Nichts Neues seit ", ["time"]],

@@ -22746,7 +22746,7 @@
   ],
   "a51df070b77d16e0": "Nothing needs you.",
   "5396bb510fb2442a": "Close work item",
-  "f0eb27c4fe5fcb60": ["écrit ", ["time"], ", avant les résultats ci-dessous"],
+  "034091a311e1bacd": ["écrit ", ["time"], ", résultats plus récents ci-dessous"],
   "258c97556d7f0dc1": ["écrit ", ["time"]],
   "c744d2aa99d1fbed": [
     "Sa conversation est sur ",
@@ -22836,6 +22836,7 @@
   "40ac1fc121143ea9": "Archiver le travail",
   "f34631dc72469d74": ["Attend votre action (", ["count"], ")"],
   "c473adbb911ed415": "Questions sur d’autres travaux",
+  "cd46bd206dc06401": "Répondez dans sa conversation.",
   "5665d4b2bb62b591": [["count"], " depuis la dernière visite (", ["time"], ")"],
   "588bc61069c2de69": ["Seulement vos propres mots depuis ", ["time"]],
   "5e4213a758845b8b": ["Rien de nouveau depuis ", ["time"]],

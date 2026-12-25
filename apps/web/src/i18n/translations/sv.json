@@ -22512,7 +22512,7 @@
   ],
   "a51df070b77d16e0": "Nothing needs you.",
   "5396bb510fb2442a": "Close work item",
-  "f0eb27c4fe5fcb60": ["skrivet ", ["time"], ", före resultaten nedan"],
+  "034091a311e1bacd": ["skrivet ", ["time"], ", nyare resultat nedan"],
   "258c97556d7f0dc1": ["skrivet ", ["time"]],
   "c744d2aa99d1fbed": [
     "Konversationen finns på ",
@@ -22602,6 +22602,7 @@
   "40ac1fc121143ea9": "Arkivera arbete",
   "f34631dc72469d74": ["Behöver dig (", ["count"], ")"],
   "c473adbb911ed415": "Frågor om annat arbete",
+  "cd46bd206dc06401": "Svara i konversationen.",
   "5665d4b2bb62b591": [["count"], " nya sedan ", ["time"]],
   "588bc61069c2de69": ["Bara dina egna ord sedan ", ["time"]],
   "5e4213a758845b8b": ["Inget nytt sedan ", ["time"]],

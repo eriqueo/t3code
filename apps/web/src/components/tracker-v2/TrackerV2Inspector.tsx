@@ -229,9 +229,7 @@ function WorkNow(props: {
                 <T context="marks a result that arrived since the last visit">New</T>
               </span>
             ) : null}
-            {isOutdated
-              ? gt`written ${{ time }}, before the results below`
-              : gt`written ${{ time }}`}
+            {isOutdated ? gt`written ${{ time }}, newer results below` : gt`written ${{ time }}`}
           </p>
         )}
       </div>

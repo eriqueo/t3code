@@ -22361,7 +22361,7 @@
   ],
   "a51df070b77d16e0": "Nothing needs you.",
   "5396bb510fb2442a": "Close work item",
-  "f0eb27c4fe5fcb60": ["written ", ["time"], ", before the results below"],
+  "034091a311e1bacd": ["written ", ["time"], ", newer results below"],
   "258c97556d7f0dc1": ["written ", ["time"]],
   "c744d2aa99d1fbed": [
     "Its conversation is on ",
@@ -22452,6 +22452,7 @@
   "40ac1fc121143ea9": "Archive Work",
   "f34631dc72469d74": ["Needs you (", ["count"], ")"],
   "c473adbb911ed415": "Questions on other work",
+  "cd46bd206dc06401": "Answer in its conversation.",
   "5665d4b2bb62b591": [["count"], " new since ", ["time"]],
   "588bc61069c2de69": ["Only your own words since ", ["time"]],
   "5e4213a758845b8b": ["Nothing new since ", ["time"]],

@@ -59,7 +59,14 @@ export function WorkNeeds(props: {
           ))}
         </ul>
       ) : null}
-      {needs === null ? null : <p className="text-sm wrap-anywhere">{needs}</p>}
+      {needs === null ? null : (
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <p className="text-sm wrap-anywhere">{needs}</p>
+          <p className="text-muted-foreground text-xs">
+            <T>Answer in its conversation.</T>
+          </p>
+        </div>
+      )}
       {waiting.length > 0 ? (
         <ul className="@container flex min-w-0 flex-col" aria-label={gt`Questions on other work`}>
           {shownWaiting.map((item) => (
