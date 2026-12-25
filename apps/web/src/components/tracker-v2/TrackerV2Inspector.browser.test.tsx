@@ -38,6 +38,7 @@ const panel: TrackerV2WorkPanelResult = {
   work,
   now: "The panel is built.",
   next: { text: "Release it.", source: "next" },
+  needs: "Waiting on Eric to pick a release time.",
   asks: [],
   grants: [],
   waiting: [
@@ -86,12 +87,13 @@ it("answers what needs Eric, what is true, what is new and what is next before l
     </RegistryContext>,
   );
 
-  await expect.element(screen.getByText("Needs you (1)")).toBeVisible();
+  await expect.element(screen.getByText("Needs you (2)")).toBeVisible();
+  await expect.element(screen.getByText(/pick a release time/)).toBeVisible();
   expect(
     [...screen.container.querySelectorAll("h2, h3")].map((heading) =>
       heading.textContent.replace(/updated.*/, "").trim(),
     ),
-  ).toEqual(["Rebuild the panel", "Needs you (1)", "Now", "Done", "Next", "Plan", "Full log (9)"]);
+  ).toEqual(["Rebuild the panel", "Needs you (2)", "Now", "Done", "Next", "Plan", "Full log (9)"]);
 
   // Opening the panel moves the hub's mark; what was new on arrival must stay marked.
   await screen.getByRole("button", { name: "Show 1 earlier" }).click();

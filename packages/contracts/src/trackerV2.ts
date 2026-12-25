@@ -265,6 +265,8 @@ export const TrackerV2WorkPanelResult = Schema.Struct({
   work: TrackerV2WorkSummary,
   now: Schema.String,
   next: Schema.NullOr(Schema.Struct({ text: Schema.String, source: Schema.String })),
+  /** What the item's own words ask of Eric when no question or permission request does. */
+  needs: Schema.NullOr(Schema.String),
   asks: Schema.Array(TrackerV2Ask),
   grants: Schema.Array(TrackerPermissionGrantSummary),
   waiting: Schema.Array(TrackerV2WaitingAsk),

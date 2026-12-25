@@ -32,8 +32,8 @@ the command palette goes straight there.
 
 An open item answers four questions, from the top down:
 
-- **Needs you** holds the permission requests and questions waiting on you. An orchestrator's item
-  also lists questions on other work in its domain. When nothing waits, one line says so.
+- **Needs you** holds the permission requests and questions waiting on you, or the line in which the
+  item says it waits on you. An orchestrator's item also lists questions on other work in its domain. When nothing waits, one line says so.
 - **Now** says what is true at the moment. Press **More** for the whole summary.
 - **Done** lists results by day, newest first. **New** marks what arrived since you last had the item
   open, on any device. The first time you open an item, nothing is marked. Press a result for its

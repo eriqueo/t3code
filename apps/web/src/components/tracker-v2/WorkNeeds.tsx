@@ -9,18 +9,18 @@ import { grantCardSubject, PermissionGrantCard } from "./PermissionGrantCard";
 
 const FIRST_WAITING = 5;
 
-/** What waits on Eric here: permission requests, questions, then questions on other work. */
+/** What waits on Eric here: permission requests, questions, the item's own words, then other work. */
 export function WorkNeeds(props: {
   environmentId: EnvironmentId;
-  panel: Pick<TrackerV2WorkPanelResult, "grants" | "asks" | "waiting">;
+  panel: Pick<TrackerV2WorkPanelResult, "needs" | "grants" | "asks" | "waiting">;
   onOpenWork: (workId: string) => void;
   onGrantSettled: () => void;
 }) {
   const { environmentId } = props;
-  const { grants, asks, waiting } = props.panel;
+  const { needs, grants, asks, waiting } = props.panel;
   const gt = useGT();
   const [allWaiting, setAllWaiting] = useState(false);
-  const count = grants.length + asks.length + waiting.length;
+  const count = grants.length + asks.length + (needs === null ? 0 : 1) + waiting.length;
   if (count === 0) {
     return (
       <p className="text-muted-foreground text-sm">
@@ -58,6 +58,7 @@ export function WorkNeeds(props: {
           ))}
         </ul>
       ) : null}
+      {needs === null ? null : <p className="text-sm wrap-anywhere">{needs}</p>}
       {waiting.length > 0 ? (
         <ul className="@container flex min-w-0 flex-col" aria-label={gt`Questions on other work`}>
           {shownWaiting.map((item) => (
