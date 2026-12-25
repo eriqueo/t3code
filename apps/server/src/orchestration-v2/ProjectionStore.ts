@@ -1521,6 +1521,7 @@ type ShellThreadRow = {
   readonly pending_request_payload_json: string | null;
   readonly pending_secret_request_payload_json: string | null;
   readonly pending_link_request_payload_json: string | null;
+  readonly pending_permission_request_payload_json: string | null;
   readonly latest_user_message_at: string | null;
   readonly latest_user_authored_message_at: string | null;
   readonly has_actionable_proposed_plan: number;
@@ -2084,7 +2085,12 @@ function pendingRuntimeRequestSummary(
 function secretRequestAsPendingInput(
   item: OrchestrationV2TurnItem | null,
 ): OrchestrationV2PendingRuntimeRequestSummary | null {
-  if ((item?.type !== "secret_request" && item?.type !== "link_request") || item.nodeId === null)
+  if (
+    (item?.type !== "secret_request" &&
+      item?.type !== "link_request" &&
+      item?.type !== "permission_request") ||
+    item.nodeId === null
+  )
     return null;
   return {
     id: RuntimeRequestId.make(item.id),
@@ -2096,10 +2102,8 @@ function secretRequestAsPendingInput(
 }
 
 /**
- * A secret card is answered while its agent waits in the run. A link card's
- * agent asked without waiting, so the card waits on the user after its run,
- * until the user writes in the thread again or a later run completes, either of
- * which moves past it. The shell SQL checks the later run in its link queries.
+ * A secret card is answered inside its run. A link or permission card outlives its run and asks
+ * until the user writes (an approval does) or a later run completes; the shell SQL checks the latter.
  */
 const waitsOnUser = (
   item: OrchestrationV2TurnItem,
@@ -2107,10 +2111,13 @@ const waitsOnUser = (
   latestUserAuthoredMessageAt: DateTime.Utc | null,
   latestCompletedRunRequestedAt: DateTime.Utc | null,
 ) =>
-  (item.type === "link_request" &&
+  (asksAfterItsRun(item) &&
     linkCardStillAsks(item, latestUserAuthoredMessageAt) &&
     linkCardStillAsks(item, latestCompletedRunRequestedAt)) ||
   (item.type === "secret_request" && item.runId !== null && liveRunIds.has(item.runId));
+
+const asksAfterItsRun = (item: OrchestrationV2TurnItem) =>
+  item.type === "link_request" || item.type === "permission_request";
 
 const linkCardStillAsks = (item: OrchestrationV2TurnItem, movedOnAt: DateTime.Utc | null) =>
   movedOnAt === null || !DateTime.isGreaterThan(movedOnAt, item.startedAt ?? item.updatedAt);
@@ -10824,6 +10831,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 LIMIT 1
               ) AS pending_link_request_payload_json,
               (
+                SELECT permission.payload_json
+                -- The status IN term must match active_run_idx exactly.
+                FROM orchestration_v2_projection_turn_items permission
+                  INDEXED BY orchestration_v2_projection_turn_items_active_run_idx
+                WHERE permission.thread_id = t.thread_id
+                  AND permission.status IN ('pending', 'running', 'waiting')
+                  AND permission.type = 'permission_request' AND permission.status = 'waiting'
+                  -- linkCardStillAsks: a later completed run has moved past the card.
+                  AND NOT EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_runs later
+                    WHERE later.thread_id = t.thread_id AND later.status = 'completed'
+                      AND later.requested_at > COALESCE(
+                        json_extract(permission.payload_json, '$.startedAt'), permission.updated_at
+                      )
+                      AND NOT ${isSilentShellRun("later")}
+                  )
+                ORDER BY permission.updated_at DESC, permission.turn_item_id DESC
+                LIMIT 1
+              ) AS pending_permission_request_payload_json,
+              (
                 SELECT message.updated_at
                 FROM orchestration_v2_projection_messages message
                 WHERE message.thread_id = t.thread_id
@@ -11261,9 +11288,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               )
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_turn_items link
-                  INDEXED BY orchestration_v2_projection_turn_items_waiting_link_idx
+                  INDEXED BY orchestration_v2_projection_turn_items_active_run_idx
                 WHERE link.thread_id = t.thread_id
-                  AND link.type = 'link_request' AND link.status = 'waiting'
+                  AND link.status IN ('pending', 'running', 'waiting')
+                  AND link.type IN ('link_request', 'permission_request')
+                  AND link.status = 'waiting'
                   -- linkCardStillAsks: once the user writes or a later run completes after the
                   -- card, it stops asking.
                   AND NOT EXISTS (
@@ -11507,11 +11536,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           row.pending_link_request_payload_json === null
             ? null
             : yield* decodeTurnItemPayload(row.pending_link_request_payload_json),
+          row.pending_permission_request_payload_json === null
+            ? null
+            : yield* decodeTurnItemPayload(row.pending_permission_request_payload_json),
         ]
           .filter((item) => item !== null)
           .filter(
             (item) =>
-              item.type !== "link_request" || linkCardStillAsks(item, latestUserAuthoredMessageAt),
+              !asksAfterItsRun(item) || linkCardStillAsks(item, latestUserAuthoredMessageAt),
           );
         let pendingRuntimeRequest =
           row.pending_request_payload_json !== null
@@ -11901,6 +11933,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       OR t.thread_id IN (
         SELECT link_request.thread_id FROM orchestration_v2_projection_turn_items link_request
         WHERE link_request.type = 'link_request' AND link_request.status = 'waiting'
+      )
+      OR t.thread_id IN (
+        SELECT permission.thread_id FROM orchestration_v2_projection_turn_items permission
+          INDEXED BY orchestration_v2_projection_turn_items_active_run_idx
+        WHERE permission.status IN ('pending', 'running', 'waiting')
+          AND permission.type = 'permission_request' AND permission.status = 'waiting'
       )
       -- A provider-native subagent's live runless root turn, as runlessWorkShellColumn reads it.
       OR t.thread_id IN (

@@ -520,6 +520,73 @@ it.effect("a link answer holds only the follow-up that requested it", () =>
   }),
 );
 
+it.live("a permission card keeps asking after the run until the user answers or writes", () =>
+  withBoth((a) =>
+    Effect.gen(function* () {
+      yield* seedThread(a);
+      yield* a.orchestrator.dispatch({
+        type: "permission_request.record",
+        commandId: CommandId.make("command:permission-card"),
+        threadId,
+        runId,
+        nodeId: rootNode,
+        turnItemId: TurnItemId.make("turn-item:permission-card"),
+        grantId: "pg_card",
+        enforcer: "operator-exec",
+        action: "policy-activate",
+        resource: "manifest/test",
+        scopeHash: "scope",
+        ttlSeconds: 3600,
+        maxUses: 1,
+        reason: "Turn on the reviewed commands.",
+        permissionStatus: "pending",
+      });
+      const shellRequest = Effect.gen(function* () {
+        const stored = (yield* a.orchestrator.getThreadShell(threadId))?.pendingRuntimeRequest;
+        const projected = ProjectionStore.threadShellFromProjection(
+          yield* a.orchestrator.getThreadProjection(threadId),
+        ).pendingRuntimeRequest;
+        expect(projected).toEqual(stored);
+        return stored;
+      });
+
+      // The agent ends its turn to wait, so the thread must say it waits on the user.
+      yield* endRun(a);
+      expect(yield* shellRequest).toMatchObject({ kind: "user_input", userOnly: true });
+      expect(yield* a.projections.getSettlementCandidates(threadId)).toEqual([]);
+
+      // Tracker reports the approval as a user message, which moves past the card.
+      const at = DateTime.add(yield* DateTime.now, { seconds: 1 });
+      yield* a.sink.write({
+        commandId: CommandId.make("command:permission-approved"),
+        events: [
+          {
+            id: EventId.make("event:permission-approved"),
+            type: "message.updated",
+            threadId,
+            occurredAt: at,
+            payload: {
+              createdBy: "user",
+              creationSource: "server",
+              id: MessageId.make("message:permission-approved"),
+              threadId,
+              runId: null,
+              nodeId: null,
+              role: "user",
+              text: "Permission grant pg_card approved",
+              attachments: [],
+              streaming: false,
+              createdAt: at,
+              updatedAt: at,
+            },
+          },
+        ],
+      });
+      expect(yield* shellRequest).toBeNull();
+    }),
+  ),
+);
+
 it.live("the agent asks without waiting, and the user links the box after its turn ended", () =>
   withBoth((a, b) =>
     Effect.gen(function* () {
