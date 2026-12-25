@@ -1,268 +1,375 @@
-import type { EnvironmentId, ScopedThreadRef, TrackerV2Event } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ScopedThreadRef,
+  TrackerV2WorkPanelResult,
+  TrackerV2WorkSummary,
+} from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { ArchiveIcon, MessageSquareIcon, UnlinkIcon, XIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { MessageSquareIcon, XIcon } from "lucide-react";
+import { type ReactNode, useState } from "react";
 
-import ChatMarkdown from "~/components/ChatMarkdown";
-import { requestConfirmDialog } from "~/confirmDialog";
+import { RelativeTime } from "~/components/RelativeTime";
+import { cn } from "~/lib/utils";
 import {
   trackerV2Environment,
   useSessionThreadRef,
   useTrackerV2Domains,
-  useTrackerV2Work,
+  useTrackerV2FullWork,
+  useTrackerV2Panel,
+  useTrackerV2PanelSupported,
+  useTrackerV2PlanDraft,
   useTrackerV2Write,
 } from "~/state/trackerV2";
 import { buildThreadRouteParams } from "~/threadRoutes";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
 
+import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Skeleton } from "../ui/skeleton";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { AskCard } from "./AskCard";
-import { TagEditor } from "./TagEditor";
+import { PanelFold } from "./PanelFold";
+import { NewTagForm } from "./TagEditor";
 import { TrackerV2Notice } from "./TrackerV2Notice";
-import {
-  ACTOR_LABEL,
-  domainTags,
-  eventRefMarkdown,
-  WORK_STATUS_LABEL,
-  WORK_STATUSES,
-} from "./trackerV2.logic";
+import { domainTags, outcomeLimit, WORK_STATUS_LABEL } from "./trackerV2.logic";
+import { useMarkWorkSeen } from "./useMarkWorkSeen";
+import { WorkLog } from "./WorkLog";
+import { WorkMenu } from "./WorkMenu";
+import { WorkNeeds } from "./WorkNeeds";
+import { WorkOutcomes } from "./WorkOutcomes";
 import { WorkPlan } from "./WorkPlan";
 
-function ActivityLog(props: {
-  environmentId: EnvironmentId;
-  events: readonly TrackerV2Event[];
-  threadRef: ScopedThreadRef | null;
-}) {
-  const resolve = useMessages();
-  const newestFirst = props.events.toSorted((left, right) => right.id - left.id);
-  return (
-    <section className="flex flex-col gap-2">
-      <h3 className="font-medium text-sm">
-        <T>Activity</T>
-      </h3>
-      {newestFirst.length === 0 ? (
-        <p className="text-muted-foreground text-sm">
-          <T>Nothing logged yet.</T>
-        </p>
-      ) : (
-        <ol className="flex flex-col gap-3">
-          {newestFirst.map((event) => (
-            <li key={event.id} className="flex min-w-0 flex-col gap-0.5 text-sm">
-              <p className="wrap-anywhere">{event.summary}</p>
-              <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-muted-foreground text-xs">
-                <span>{resolve(ACTOR_LABEL[event.actor])}</span>
-                <time dateTime={event.at}>
-                  {formatRelativeTimeLabel(event.at, undefined, resolve)}
-                </time>
-                {event.refs.length > 0 ? (
-                  <ChatMarkdown
-                    text={event.refs.map(eventRefMarkdown).join(" · ")}
-                    cwd={undefined}
-                    environmentId={props.environmentId}
-                    threadRef={props.threadRef ?? undefined}
-                    className="text-xs"
-                  />
-                ) : null}
-              </div>
-            </li>
-          ))}
-        </ol>
-      )}
-    </section>
-  );
-}
-
-function HeaderAction(props: {
-  label: string;
-  disabled: boolean;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            size="icon-xs"
-            variant="ghost-muted"
-            aria-label={props.label}
-            disabled={props.disabled}
-            onClick={props.onClick}
-          />
-        }
-      >
-        {props.children}
-      </TooltipTrigger>
-      <TooltipPopup>{props.label}</TooltipPopup>
-    </Tooltip>
-  );
-}
-
-/** One work item: its open questions, the shared plan and its log, all editable in place. */
-export function TrackerV2Inspector(props: {
+interface InspectorProps {
   environmentId: EnvironmentId;
   workId: string;
   /** The conversation this sits beside, which needs no link to itself. */
   besideThread?: ScopedThreadRef;
   actions?: ReactNode;
+  onOpenWork: (workId: string) => void;
   onClose?: () => void;
+}
+
+/** The title row: whatever names the work, then its controls, spaced so touch targets stay apart. */
+function TitleRow(props: {
+  title: ReactNode;
+  actions?: ReactNode;
+  menu?: ReactNode;
+  onClose: (() => void) | undefined;
 }) {
-  const { environmentId, workId } = props;
+  const gt = useGT();
+  return (
+    <div className="flex items-start gap-2">
+      <div className="min-w-0 flex-1">{props.title}</div>
+      <div className="flex shrink-0 items-center gap-1 pointer-coarse:gap-4">
+        {props.actions}
+        {props.menu}
+        {props.onClose ? (
+          <Button
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-label={gt`Close work item`}
+            onClick={props.onClose}
+          >
+            <XIcon aria-hidden />
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/** Holds the shape of a loaded panel, so its text lands where the bars were. */
+export function WorkPanelSkeleton(props: { actions?: ReactNode; onClose?: () => void }) {
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-1">
+        <TitleRow
+          title={<Skeleton className="h-6 w-3/4" />}
+          actions={props.actions}
+          onClose={props.onClose}
+        />
+        <Skeleton className="my-1 h-4 w-1/3" />
+      </div>
+      <Skeleton className="h-5 w-2/5" />
+      <div className="flex flex-col gap-1">
+        <Skeleton className="h-5 w-12" />
+        <Skeleton className="h-10 w-full" />
+      </div>
+      <div className="flex flex-col gap-3">
+        <Skeleton className="h-5 w-14" />
+        {[0, 1, 2, 3, 4].map((row) => (
+          <Skeleton key={row} className="h-9 w-full" />
+        ))}
+      </div>
+      <div className="flex flex-col gap-1">
+        <Skeleton className="h-5 w-12" />
+        <Skeleton className="h-5 w-5/6" />
+      </div>
+    </div>
+  );
+}
+
+function PanelHeader(props: InspectorProps & { work: TrackerV2WorkSummary }) {
+  const { environmentId, work } = props;
   const gt = useGT();
   const resolve = useMessages();
   const navigate = useNavigate();
-  const detail = useTrackerV2Work(environmentId, workId);
   const domains = useTrackerV2Domains(environmentId);
-  const update = useTrackerV2Write(
+  const domain = domains.data?.domains.find((entry) => entry.id === work.domainId);
+  const sessionThread = useSessionThreadRef(work.session);
+  const [draft, setDraft] = useTrackerV2PlanDraft(environmentId, work.id);
+  const [namingTag, setNamingTag] = useState(false);
+  const updateTag = useTrackerV2Write(
     environmentId,
     trackerV2Environment.workUpdate,
-    gt`Could not change the status`,
+    gt`Could not change the tag`,
   );
-  const unlink = useTrackerV2Write(
-    environmentId,
-    trackerV2Environment.workUpdate,
-    gt`Could not unlink the conversation`,
-  );
-  const archive = useTrackerV2Write(
-    environmentId,
-    trackerV2Environment.workUpdate,
-    gt`Could not archive the work`,
-  );
-  const work = detail.data?.work ?? null;
-  const sessionThread = useSessionThreadRef(work?.session ?? null);
-  const domain = domains.data?.domains.find((entry) => entry.id === work?.domainId);
-  const openAsks = detail.data?.asks.filter((ask) => ask.state === "open") ?? [];
-  const confirmArchive = async (title: string) => {
-    const approved = await requestConfirmDialog(
-      gt`Archive “${{ title }}”? It leaves the work list and becomes Done. Show Done lists it again.`,
-    );
-    if (approved === true) await archive.run({ id: workId, status: "done", actor: "eric" });
+  const saveTag = (tag: string) => {
+    if (tag !== "" && tag !== work.tag) void updateTag.run({ id: work.id, tag, actor: "eric" });
   };
   const isBesideItsThread =
-    props.besideThread !== undefined && props.besideThread.threadId === work?.session?.id;
-
+    props.besideThread !== undefined && props.besideThread.threadId === work.session?.id;
   return (
-    <div className="scrollbar-gutter-both h-full min-h-0 min-w-0 overflow-y-auto">
-      <div className="mx-auto flex w-full min-w-0 max-w-2xl flex-col gap-6 p-4">
-        {detail.error ? <TrackerV2Notice error={detail.error} stale={work !== null} /> : null}
-        {work === null ? (
-          detail.error ? null : (
-            <Skeleton className="h-64 w-full" />
-          )
+    <header className="flex flex-col gap-1">
+      <TitleRow
+        title={<h2 className="font-semibold text-base leading-snug wrap-anywhere">{work.title}</h2>}
+        actions={props.actions}
+        menu={
+          <WorkMenu
+            environmentId={environmentId}
+            work={work}
+            tags={domainTags(domain?.tags ?? [], [work])}
+            onNewTag={() => setNamingTag(true)}
+            onTag={saveTag}
+            onWritePlan={
+              work.hasPlan || draft !== null ? null : () => setDraft({ base: "", text: "" })
+            }
+          />
+        }
+        onClose={props.onClose}
+      />
+      <div className="flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground text-xs">
+        <span
+          className={cn(
+            (work.status === "blocked" || work.status === "waiting") &&
+              "font-medium text-warning-foreground",
+          )}
+        >
+          {resolve(WORK_STATUS_LABEL[work.status])}
+        </span>
+        <span aria-hidden>·</span>
+        <span>{domain?.label ?? work.domainId}</span>
+        {namingTag ? (
+          <NewTagForm workTitle={work.title} onSave={saveTag} onClose={() => setNamingTag(false)} />
+        ) : null}
+        {isBesideItsThread || work.session === null ? null : sessionThread === null ? (
+          <span>
+            <T>
+              Conversation on <Var>{work.session.host}</Var>, not loaded here
+            </T>
+          </span>
         ) : (
-          <>
-            <header className="flex flex-col gap-2">
-              <div className="flex items-start gap-2">
-                <h2 className="min-w-0 flex-1 font-semibold text-base leading-snug wrap-anywhere">
-                  {work.title}
-                </h2>
-                {props.actions}
-                {work.session === null ? null : (
-                  <HeaderAction
-                    label={gt`Unlink Conversation`}
-                    disabled={unlink.disabled}
-                    onClick={() => void unlink.run({ id: work.id, session: null, actor: "eric" })}
-                  >
-                    <UnlinkIcon aria-hidden />
-                  </HeaderAction>
-                )}
-                {work.status === "done" ? null : (
-                  <HeaderAction
-                    label={gt`Archive Work`}
-                    disabled={archive.disabled}
-                    onClick={() => void confirmArchive(work.title)}
-                  >
-                    <ArchiveIcon aria-hidden />
-                  </HeaderAction>
-                )}
-                {props.onClose ? (
-                  <Button
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    aria-label={gt`Close work item`}
-                    onClick={props.onClose}
-                  >
-                    <XIcon aria-hidden />
-                  </Button>
-                ) : null}
-              </div>
-              {work.summary ? (
-                <p className="text-muted-foreground text-sm wrap-anywhere">{work.summary}</p>
-              ) : null}
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-muted-foreground text-xs">
-                  {domain?.label ?? work.domainId}
-                </span>
-                <div>
-                  <Select
-                    value={work.status}
-                    disabled={update.disabled}
-                    onValueChange={(status) => {
-                      if (status !== null && status !== work.status) {
-                        void update.run({ id: work.id, status, actor: "eric" });
-                      }
-                    }}
-                  >
-                    <SelectTrigger size="xs" variant="ghost" aria-label={gt`Status`}>
-                      <SelectValue>{resolve(WORK_STATUS_LABEL[work.status])}</SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup>
-                      {WORK_STATUSES.map((status) => (
-                        <SelectItem key={status} value={status}>
-                          {resolve(WORK_STATUS_LABEL[status])}
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                </div>
-                <TagEditor
-                  environmentId={environmentId}
-                  work={work}
-                  tags={domainTags(domain?.tags ?? [], [work])}
-                />
-                {isBesideItsThread || work.session === null ? null : sessionThread === null ? (
-                  <span className="text-muted-foreground text-xs">
-                    <T>
-                      Conversation on <Var>{work.session.host}</Var>, not loaded here
-                    </T>
-                  </span>
-                ) : (
-                  <Button
-                    size="xs"
-                    variant="ghost-muted"
-                    onClick={() =>
-                      void navigate({
-                        to: "/$environmentId/$threadId",
-                        params: buildThreadRouteParams(sessionThread),
-                      })
-                    }
-                  >
-                    <MessageSquareIcon aria-hidden />
-                    <T>Open Conversation</T>
-                  </Button>
-                )}
-              </div>
-            </header>
-            {openAsks.length > 0 ? (
-              <ul className="flex flex-col gap-3" aria-label={gt`Open questions`}>
-                {openAsks.map((ask) => (
-                  <li key={ask.id}>
-                    <AskCard environmentId={environmentId} ask={ask} />
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-            <WorkPlan environmentId={environmentId} work={work} threadRef={sessionThread} />
-            <ActivityLog
+          <Button
+            size="xs"
+            variant="ghost-muted"
+            onClick={() =>
+              void navigate({
+                to: "/$environmentId/$threadId",
+                params: buildThreadRouteParams(sessionThread),
+              })
+            }
+          >
+            <MessageSquareIcon aria-hidden />
+            <T>Open Conversation</T>
+          </Button>
+        )}
+      </div>
+    </header>
+  );
+}
+
+/** What is true now: the hub's short line, with the whole summary one press away. */
+function WorkNow(props: { now: string; summary: string }) {
+  const [all, setAll] = useState(false);
+  const summary = props.summary.trim();
+  const now = props.now.trim();
+  const holdsMore = now !== "" && summary !== "" && summary !== now;
+  return (
+    <section className="flex min-w-0 flex-col gap-1">
+      <h3 className="font-medium text-sm">
+        <T context="heading over what is true at the moment">Now</T>
+      </h3>
+      {now === "" && summary === "" ? (
+        <p className="text-muted-foreground text-sm">
+          <T>No summary recorded.</T>
+        </p>
+      ) : (
+        <p className="whitespace-pre-line text-sm wrap-anywhere">
+          {now === "" || (all && holdsMore) ? summary : now}
+        </p>
+      )}
+      {holdsMore ? (
+        <div className="-ms-2">
+          <Button size="xs" variant="ghost-muted" aria-expanded={all} onClick={() => setAll(!all)}>
+            {all ? (
+              <T context="verb: show a shorter text">Less</T>
+            ) : (
+              <T context="verb: show the whole text">More</T>
+            )}
+          </Button>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function PanelBody(
+  props: InspectorProps & {
+    panel: TrackerV2WorkPanelResult;
+    rows: number | null;
+    loadingMore: boolean;
+    onRows: (rows: number) => void;
+    onRefresh: () => void;
+  },
+) {
+  const { environmentId, workId, panel } = props;
+  const { work } = panel;
+  const [baseline] = useState(panel.seen);
+  const [planUnfolded, setPlanUnfolded] = useState(false);
+  const [logOpen, setLogOpen] = useState(false);
+  const [draft] = useTrackerV2PlanDraft(environmentId, workId);
+  const planOpen = planUnfolded || draft !== null;
+  const full = useTrackerV2FullWork(environmentId, planOpen || logOpen ? workId : null);
+  const threadRef = useSessionThreadRef(work.session);
+  const latestId = panel.results.reduce((latest, outcome) => Math.max(latest, outcome.id), 0);
+  const seenRef = useMarkWorkSeen(environmentId, workId, latestId);
+  return (
+    <div ref={seenRef} className="flex min-w-0 flex-col gap-5">
+      <PanelHeader {...props} work={work} />
+      <WorkNeeds
+        environmentId={environmentId}
+        panel={panel}
+        onOpenWork={props.onOpenWork}
+        onGrantSettled={props.onRefresh}
+      />
+      <WorkNow now={panel.now} summary={work.summary} />
+      <WorkOutcomes
+        environmentId={environmentId}
+        threadRef={threadRef}
+        panel={panel}
+        baseline={baseline}
+        rows={props.rows}
+        loadingMore={props.loadingMore}
+        onRows={props.onRows}
+      />
+      <section className="flex min-w-0 flex-col gap-1">
+        <h3 className="font-medium text-sm">
+          <T context="heading over what happens next">Next</T>
+        </h3>
+        {panel.next === null ? (
+          <p className="text-muted-foreground text-sm">
+            <T>No next step recorded.</T>
+          </p>
+        ) : (
+          <p className="text-sm wrap-anywhere">{panel.next.text}</p>
+        )}
+      </section>
+      <div className="flex min-w-0 flex-col gap-2">
+        {full.error ? <TrackerV2Notice error={full.error} stale={full.data !== null} /> : null}
+        {work.hasPlan || draft !== null ? (
+          <PanelFold
+            title={<T context="a work item's written plan">Plan</T>}
+            aside={
+              panel.planUpdatedAt === null ? undefined : (
+                <T>
+                  updated{" "}
+                  <Var>
+                    <RelativeTime timestamp={panel.planUpdatedAt} />
+                  </Var>
+                </T>
+              )
+            }
+            open={planOpen}
+            onToggle={draft === null ? () => setPlanUnfolded(!planUnfolded) : null}
+          >
+            {full.error && full.data === null && draft === null ? null : (
+              <WorkPlan
+                environmentId={environmentId}
+                workId={workId}
+                plan={full.data?.work.plan ?? null}
+                threadRef={threadRef}
+              />
+            )}
+          </PanelFold>
+        ) : null}
+        <PanelFold
+          title={
+            <T>
+              Full log (<Var>{panel.eventCount}</Var>)
+            </T>
+          }
+          open={logOpen}
+          onToggle={() => setLogOpen(!logOpen)}
+        >
+          {full.error && full.data === null ? null : (
+            <WorkLog
               environmentId={environmentId}
-              events={detail.data?.events ?? []}
-              threadRef={sessionThread}
+              events={full.data?.events ?? null}
+              threadRef={threadRef}
             />
-          </>
+          )}
+        </PanelFold>
+      </div>
+    </div>
+  );
+}
+
+function SupportedInspector(props: InspectorProps) {
+  const [rows, setRows] = useState<number | null>(null);
+  const panel = useTrackerV2Panel(props.environmentId, props.workId, outcomeLimit(rows));
+  return (
+    <>
+      {panel.error ? <TrackerV2Notice error={panel.error} stale={panel.data !== null} /> : null}
+      {panel.data !== null ? (
+        <PanelBody
+          {...props}
+          panel={panel.data}
+          rows={rows}
+          loadingMore={panel.isLoadingMore}
+          onRows={setRows}
+          onRefresh={panel.refresh}
+        />
+      ) : panel.error ? (
+        <TitleRow title={null} actions={props.actions} onClose={props.onClose} />
+      ) : (
+        <WorkPanelSkeleton
+          actions={props.actions}
+          {...(props.onClose === undefined ? {} : { onClose: props.onClose })}
+        />
+      )}
+    </>
+  );
+}
+
+/** One work item, readable in seconds: what needs Eric, what is true, what got done, what is next. */
+export function TrackerV2Inspector(props: InspectorProps) {
+  const supported = useTrackerV2PanelSupported(props.environmentId);
+  return (
+    // Positioned, so its visually hidden text cannot stretch and scroll the page around it.
+    <div className="scrollbar-gutter-both relative h-full min-h-0 min-w-0 overflow-y-auto">
+      <div className="mx-auto flex w-full min-w-0 max-w-2xl flex-col gap-5 p-4">
+        {supported ? (
+          <SupportedInspector {...props} />
+        ) : (
+          <TitleRow
+            title={
+              <Alert variant="notice">
+                <AlertDescription>
+                  <T>This machine needs a newer T3 Code to show its work here.</T>
+                </AlertDescription>
+              </Alert>
+            }
+            actions={props.actions}
+            onClose={props.onClose}
+          />
         )}
       </div>
     </div>

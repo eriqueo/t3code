@@ -6371,6 +6371,8 @@
   "b93a0fc300745519": "Nachrichten konnten nicht synchronisiert werden",
   "62c207851d05f9f0": [["time"], ", ", ["date"]],
   "c93553a31cf568c7": ["gestern um ", ["time"]],
+  "1275fcec3d46aa47": "Heute",
+  "58c0ef93f0e768e5": "Gestern",
   "268dae0b09025f0b": ["morgen um ", ["time"]],
   "8f8ba5038bf094fa": [["count"], " s"],
   "a97d902d2ae15d65": [["count"], " Min."],
@@ -22742,19 +22744,7 @@
     " to answer"
   ],
   "a51df070b77d16e0": "Nothing needs you.",
-  "1e9178dd49cb8ae5": "Could not change the status",
-  "3f7e5d29eb9dccbe": "Could not unlink the conversation",
-  "5885198e570338b8": "Could not archive the work",
-  "d4323ec459ce62b6": [
-    "Archive “",
-    ["title"],
-    "”? It leaves the work list and becomes Done. Show Done lists it again."
-  ],
-  "3ee56b0df5c5bc2c": "Unlink Conversation",
-  "b5b4965503cce75f": "Archive Work",
   "5396bb510fb2442a": "Close work item",
-  "051acc34eaf9d1df": "Activity",
-  "442c27456faccba6": "Nothing logged yet.",
   "02654fbbbf0e3924": [
     "Conversation on ",
     {
@@ -22764,6 +22754,29 @@
     ", not loaded here"
   ],
   "9547452315c815d0": "Open Conversation",
+  "5868ffc588e338c8": "Jetzt",
+  "70fb067b36a5b0bb": "Keine Zusammenfassung vorhanden.",
+  "e55df9fb3f2279f8": "Weniger",
+  "e9b829184ecf2006": "Mehr",
+  "35d9a3f2640dd03f": "Als Nächstes",
+  "4f5d8dfede745630": "Kein nächster Schritt eingetragen.",
+  "e84f1104475ee07d": "Plan",
+  "c1c094704eb8d22a": [
+    "aktualisiert ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "7fff3f7987218e91": [
+    "Gesamtes Protokoll (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "07636247729d35e9": "Dieser Rechner braucht eine neuere Version von T3 Code, um seine Arbeit hier anzuzeigen.",
   "067c081a848a0318": "Showing the last answer from Tracker",
   "2ac2767b7242fdbd": "Tracker did not answer",
   "8883aaa1cc775ee0": [
@@ -22801,13 +22814,33 @@
   "407a19694ef9a59d": "Create Work for This Conversation",
   "49d1c27188a9e211": "No matching work.",
   "d380f121be608c8d": "Open Tracker",
+  "442c27456faccba6": "Nothing logged yet.",
+  "1e9178dd49cb8ae5": "Could not change the status",
+  "3f7e5d29eb9dccbe": "Could not unlink the conversation",
+  "5885198e570338b8": "Could not archive the work",
+  "d4323ec459ce62b6": [
+    "Archive “",
+    ["title"],
+    "”? It leaves the work list and becomes Done. Show Done lists it again."
+  ],
+  "3d7bbc303ccd2dd1": "Weitere Aktionen",
+  "80615a966d89927f": "Status ändern",
+  "51b4be512e8bed6b": "Tag ändern",
+  "938dfe0f480d0bf0": "Plan schreiben",
+  "10d558ee19d8359a": "Verknüpfung mit Unterhaltung lösen",
+  "40ac1fc121143ea9": "Arbeit archivieren",
+  "f34631dc72469d74": ["Wartet auf dich (", ["count"], ")"],
+  "c473adbb911ed415": "Fragen zu anderer Arbeit",
+  "5665d4b2bb62b591": [["count"], " neu seit ", ["time"]],
+  "2d3eeb85ad6822c5": [["count"], " frühere anzeigen"],
+  "5efe656b671d939e": "Neu",
+  "029284040d3981e9": "Erledigt",
+  "a190054b96d5704f": "Noch keine Ergebnisse.",
   "951c5677562e445c": "Could not save the plan",
   "01a984a26e6f7c7e": "Plan in Markdown",
-  "e84f1104475ee07d": "Plan",
   "2c27be2abb91e13f": "Edit",
-  "9d2ca91da5d659f8": "Replace Their Version",
   "2714fd4b8239cc0c": "This plan was saved by someone else while you were editing. Cancel shows their version; saving replaces it with yours.",
-  "c6adf86cbef2807f": "No plan yet.",
+  "9d2ca91da5d659f8": "Replace Their Version",
   "825a6af66d0120f3": "New",
   "9d2cf7dd81d55aa3": "Active",
   "f6624462cce7fc9f": "Waiting",
@@ -22817,6 +22850,15 @@
   "14729c1c0e69bede": "Eric",
   "0d955fbc12dedebd": "Agent",
   "1dab3b0b3d59ded8": "System",
+  "2dffaeb0333476d7": "Live",
+  "5069266f5eb338d3": "Fehlgeschlagen",
+  "468377cb68f392b2": "Verworfen",
+  "cf9311d28e73a2c0": "Wartet",
+  "1193cd92d0377a0c": "Wird ausgerollt",
+  "2fa463da328fcc2b": "Geschlossen",
+  "7a1487c24f01f243": "Entscheidung",
+  "a9fba724d4810932": "Problem",
+  "5a19db098adfd56c": "Ergebnis",
   "aed147971ae54e39": "Kopieren fehlgeschlagen",
   "6f1987ad33d55517": ["Sättigung und Helligkeit von ", ["label"]],
   "7370efcc114209eb": ["Sättigung von ", ["label"]],

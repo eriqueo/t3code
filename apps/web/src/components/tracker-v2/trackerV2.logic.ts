@@ -1,6 +1,7 @@
 import type {
   TrackerV2Actor,
   TrackerV2EventRef,
+  TrackerV2WorkOutcome,
   TrackerV2WorkStatus,
   TrackerV2WorkSummary,
 } from "@t3tools/contracts";
@@ -29,6 +30,101 @@ export const ACTOR_LABEL = {
   agent: msg({ context: "who wrote a log entry" })`Agent`,
   system: msg({ context: "who wrote a log entry" })`System`,
 } satisfies Record<TrackerV2Actor, unknown>;
+
+/** What a result row draws. The hub may name a kind or state this build does not know. */
+export type OutcomeLook =
+  | "live"
+  | "failed"
+  | "dropped"
+  | "waiting"
+  | "rolling"
+  | "closed"
+  | "decision"
+  | "problem"
+  | "result";
+
+export function outcomeLook(outcome: Pick<TrackerV2WorkOutcome, "kind" | "state">): OutcomeLook {
+  switch (outcome.kind) {
+    case "release":
+      switch (outcome.state) {
+        case "live":
+        case "failed":
+        case "dropped":
+        case "waiting":
+        case "rolling":
+          return outcome.state;
+        default:
+          return "result";
+      }
+    case "closed":
+    case "decision":
+    case "problem":
+      return outcome.kind;
+    default:
+      return "result";
+  }
+}
+
+export const OUTCOME_LABEL = {
+  live: msg({ context: "a release's state" })`Live`,
+  failed: msg({ context: "a release's state" })`Failed`,
+  dropped: msg({ context: "a release's state: given up, never shipped" })`Dropped`,
+  waiting: msg({ context: "a release's state" })`Waiting`,
+  rolling: msg({ context: "a release's state" })`Rolling out`,
+  closed: msg({ context: "a kind of finished work: a ticket was closed" })`Closed`,
+  decision: msg({ context: "a kind of log entry" })`Decision`,
+  problem: msg({ context: "a kind of log entry" })`Problem`,
+  result: msg({ context: "a kind of log entry" })`Result`,
+} satisfies Record<OutcomeLook, unknown>;
+
+/** Rows newer than the last look. A first visit marks none: with everything new, marks say nothing. */
+export function isNewOutcome(
+  outcome: Pick<TrackerV2WorkOutcome, "id">,
+  seenEventId: number | null,
+): boolean {
+  return seenEventId !== null && outcome.id > seenEventId;
+}
+
+const FIRST_ROWS = 5;
+const FIRST_ROWS_WHEN_BUSY = 8;
+const ROW_STEP = 30;
+/** Each row carries its full text and the panel polls, so the first request stays small. */
+const FIRST_LIMIT = 10;
+
+/** Rows before "Show earlier" is pressed: five, or up to eight when more than five are new. */
+export function firstRowCount(newCount: number): number {
+  return Math.min(FIRST_ROWS_WHEN_BUSY, Math.max(FIRST_ROWS, newCount));
+}
+
+/** Rows after another press, a page at a time so a long history is not polled whole. */
+export function nextRowCount(shown: number): number {
+  return (Math.floor(shown / ROW_STEP) + 1) * ROW_STEP;
+}
+
+/** The `limit` to ask the hub for; the hub refuses more than 500. */
+export function outcomeLimit(rows: number | null): number {
+  return Math.min(500, rows ?? FIRST_LIMIT);
+}
+
+export interface OutcomeDay {
+  readonly label: string;
+  readonly outcomes: readonly TrackerV2WorkOutcome[];
+}
+
+/** Rows under one heading per day, in the order the hub sent them. */
+export function outcomeDays(
+  outcomes: readonly TrackerV2WorkOutcome[],
+  labelOf: (at: string) => string,
+): readonly OutcomeDay[] {
+  const days: { label: string; outcomes: TrackerV2WorkOutcome[] }[] = [];
+  for (const outcome of outcomes) {
+    const label = labelOf(outcome.at);
+    const last = days.at(-1);
+    if (last?.label === label) last.outcomes.push(outcome);
+    else days.push({ label, outcomes: [outcome] });
+  }
+  return days;
+}
 
 /** A domain's configured tags, then any its work still carries, each once. */
 export function domainTags(

@@ -7024,6 +7024,8 @@
   "b93a0fc300745519": "Nie udało się zsynchronizować wiadomości",
   "62c207851d05f9f0": [["date"], ", ", ["time"]],
   "c93553a31cf568c7": ["wczoraj o ", ["time"]],
+  "1275fcec3d46aa47": "Dzisiaj",
+  "58c0ef93f0e768e5": "Wczoraj",
   "268dae0b09025f0b": ["jutro o ", ["time"]],
   "8f8ba5038bf094fa": [["count"], "s"],
   "a97d902d2ae15d65": [["count"], "m"],
@@ -24298,19 +24300,7 @@
     " to answer"
   ],
   "a51df070b77d16e0": "Nothing needs you.",
-  "1e9178dd49cb8ae5": "Could not change the status",
-  "3f7e5d29eb9dccbe": "Could not unlink the conversation",
-  "5885198e570338b8": "Could not archive the work",
-  "d4323ec459ce62b6": [
-    "Archive “",
-    ["title"],
-    "”? It leaves the work list and becomes Done. Show Done lists it again."
-  ],
-  "3ee56b0df5c5bc2c": "Unlink Conversation",
-  "b5b4965503cce75f": "Archive Work",
   "5396bb510fb2442a": "Close work item",
-  "051acc34eaf9d1df": "Activity",
-  "442c27456faccba6": "Nothing logged yet.",
   "02654fbbbf0e3924": [
     "Conversation on ",
     {
@@ -24320,6 +24310,29 @@
     ", not loaded here"
   ],
   "9547452315c815d0": "Open Conversation",
+  "5868ffc588e338c8": "Teraz",
+  "70fb067b36a5b0bb": "Brak podsumowania.",
+  "e55df9fb3f2279f8": "Mniej",
+  "e9b829184ecf2006": "Więcej",
+  "35d9a3f2640dd03f": "Następnie",
+  "4f5d8dfede745630": "Brak następnego kroku.",
+  "e84f1104475ee07d": "Plan",
+  "c1c094704eb8d22a": [
+    "zaktualizowano ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "7fff3f7987218e91": [
+    "Pełny dziennik (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "07636247729d35e9": "Ten komputer wymaga nowszej wersji T3 Code, aby pokazać tutaj swoją pracę.",
   "067c081a848a0318": "Showing the last answer from Tracker",
   "2ac2767b7242fdbd": "Tracker did not answer",
   "8883aaa1cc775ee0": [
@@ -24357,13 +24370,33 @@
   "407a19694ef9a59d": "Create Work for This Conversation",
   "49d1c27188a9e211": "No matching work.",
   "d380f121be608c8d": "Open Tracker",
+  "442c27456faccba6": "Nothing logged yet.",
+  "1e9178dd49cb8ae5": "Could not change the status",
+  "3f7e5d29eb9dccbe": "Could not unlink the conversation",
+  "5885198e570338b8": "Could not archive the work",
+  "d4323ec459ce62b6": [
+    "Archive “",
+    ["title"],
+    "”? It leaves the work list and becomes Done. Show Done lists it again."
+  ],
+  "3d7bbc303ccd2dd1": "Więcej działań",
+  "80615a966d89927f": "Zmień status",
+  "51b4be512e8bed6b": "Zmień etykietę",
+  "938dfe0f480d0bf0": "Napisz plan",
+  "10d558ee19d8359a": "Odłącz rozmowę",
+  "40ac1fc121143ea9": "Zarchiwizuj pracę",
+  "f34631dc72469d74": ["Wymaga Twojej uwagi (", ["count"], ")"],
+  "c473adbb911ed415": "Pytania dotyczące innych prac",
+  "5665d4b2bb62b591": ["Nowe od ", ["time"], ": ", ["count"]],
+  "2d3eeb85ad6822c5": ["Pokaż wcześniejsze: ", ["count"]],
+  "5efe656b671d939e": "Nowe",
+  "029284040d3981e9": "Zrobione",
+  "a190054b96d5704f": "Brak wyników.",
   "951c5677562e445c": "Could not save the plan",
   "01a984a26e6f7c7e": "Plan in Markdown",
-  "e84f1104475ee07d": "Plan",
   "2c27be2abb91e13f": "Edit",
-  "9d2ca91da5d659f8": "Replace Their Version",
   "2714fd4b8239cc0c": "This plan was saved by someone else while you were editing. Cancel shows their version; saving replaces it with yours.",
-  "c6adf86cbef2807f": "No plan yet.",
+  "9d2ca91da5d659f8": "Replace Their Version",
   "825a6af66d0120f3": "New",
   "9d2cf7dd81d55aa3": "Active",
   "f6624462cce7fc9f": "Waiting",
@@ -24373,6 +24406,15 @@
   "14729c1c0e69bede": "Eric",
   "0d955fbc12dedebd": "Agent",
   "1dab3b0b3d59ded8": "System",
+  "2dffaeb0333476d7": "Wdrożone",
+  "5069266f5eb338d3": "Niepowodzenie",
+  "468377cb68f392b2": "Porzucone",
+  "cf9311d28e73a2c0": "Oczekuje",
+  "1193cd92d0377a0c": "Wdrażanie",
+  "2fa463da328fcc2b": "Zamknięte",
+  "7a1487c24f01f243": "Decyzja",
+  "a9fba724d4810932": "Problem",
+  "5a19db098adfd56c": "Wynik",
   "aed147971ae54e39": "Nie udało się skopiować",
   "6f1987ad33d55517": ["Nasycenie i jasność: ", ["label"]],
   "7370efcc114209eb": ["Nasycenie: ", ["label"]],

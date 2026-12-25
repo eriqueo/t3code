@@ -6184,6 +6184,8 @@
   "b93a0fc300745519": "Could not sync messages",
   "62c207851d05f9f0": [["time"], ", ", ["date"]],
   "c93553a31cf568c7": ["yesterday at ", ["time"]],
+  "1275fcec3d46aa47": "Today",
+  "58c0ef93f0e768e5": "Yesterday",
   "268dae0b09025f0b": ["tomorrow at ", ["time"]],
   "8f8ba5038bf094fa": [["count"], "s"],
   "a97d902d2ae15d65": [["count"], "m"],
@@ -22384,19 +22386,7 @@
     " to answer"
   ],
   "a51df070b77d16e0": "Nothing needs you.",
-  "1e9178dd49cb8ae5": "Could not change the status",
-  "3f7e5d29eb9dccbe": "Could not unlink the conversation",
-  "5885198e570338b8": "Could not archive the work",
-  "d4323ec459ce62b6": [
-    "Archive “",
-    ["title"],
-    "”? It leaves the work list and becomes Done. Show Done lists it again."
-  ],
-  "3ee56b0df5c5bc2c": "Unlink Conversation",
-  "b5b4965503cce75f": "Archive Work",
   "5396bb510fb2442a": "Close work item",
-  "051acc34eaf9d1df": "Activity",
-  "442c27456faccba6": "Nothing logged yet.",
   "02654fbbbf0e3924": [
     "Conversation on ",
     {
@@ -22406,6 +22396,30 @@
     ", not loaded here"
   ],
   "9547452315c815d0": "Open Conversation",
+  "5868ffc588e338c8": "Now",
+  "70fb067b36a5b0bb": "No summary recorded.",
+  "e55df9fb3f2279f8": "Less",
+  "e9b829184ecf2006": "More",
+  "35d9a3f2640dd03f": "Next",
+  "4f5d8dfede745630": "No next step recorded.",
+  "e84f1104475ee07d": "Plan",
+  "c1c094704eb8d22a": [
+    "updated",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "7fff3f7987218e91": [
+    "Full log (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "07636247729d35e9": "This machine needs a newer T3 Code to show its work here.",
   "067c081a848a0318": "Showing the last answer from Tracker",
   "2ac2767b7242fdbd": "Tracker did not answer",
   "8883aaa1cc775ee0": [
@@ -22443,13 +22457,33 @@
   "407a19694ef9a59d": "Create Work for This Conversation",
   "49d1c27188a9e211": "No matching work.",
   "d380f121be608c8d": "Open Tracker",
+  "442c27456faccba6": "Nothing logged yet.",
+  "1e9178dd49cb8ae5": "Could not change the status",
+  "3f7e5d29eb9dccbe": "Could not unlink the conversation",
+  "5885198e570338b8": "Could not archive the work",
+  "d4323ec459ce62b6": [
+    "Archive “",
+    ["title"],
+    "”? It leaves the work list and becomes Done. Show Done lists it again."
+  ],
+  "3d7bbc303ccd2dd1": "More actions",
+  "80615a966d89927f": "Change Status",
+  "51b4be512e8bed6b": "Change Tag",
+  "938dfe0f480d0bf0": "Write a Plan",
+  "10d558ee19d8359a": "Unlink Conversation",
+  "40ac1fc121143ea9": "Archive Work",
+  "f34631dc72469d74": ["Needs you (", ["count"], ")"],
+  "c473adbb911ed415": "Questions on other work",
+  "5665d4b2bb62b591": [["count"], " new since ", ["time"]],
+  "2d3eeb85ad6822c5": ["Show ", ["count"], " earlier"],
+  "5efe656b671d939e": "New",
+  "029284040d3981e9": "Done",
+  "a190054b96d5704f": "No results yet.",
   "951c5677562e445c": "Could not save the plan",
   "01a984a26e6f7c7e": "Plan in Markdown",
-  "e84f1104475ee07d": "Plan",
   "2c27be2abb91e13f": "Edit",
-  "9d2ca91da5d659f8": "Replace Their Version",
   "2714fd4b8239cc0c": "This plan was saved by someone else while you were editing. Cancel shows their version; saving replaces it with yours.",
-  "c6adf86cbef2807f": "No plan yet.",
+  "9d2ca91da5d659f8": "Replace Their Version",
   "825a6af66d0120f3": "New",
   "9d2cf7dd81d55aa3": "Active",
   "f6624462cce7fc9f": "Waiting",
@@ -22459,6 +22493,15 @@
   "14729c1c0e69bede": "Eric",
   "0d955fbc12dedebd": "Agent",
   "1dab3b0b3d59ded8": "System",
+  "2dffaeb0333476d7": "Live",
+  "5069266f5eb338d3": "Failed",
+  "468377cb68f392b2": "Dropped",
+  "cf9311d28e73a2c0": "Waiting",
+  "1193cd92d0377a0c": "Rolling out",
+  "2fa463da328fcc2b": "Closed",
+  "7a1487c24f01f243": "Decision",
+  "a9fba724d4810932": "Problem",
+  "5a19db098adfd56c": "Result",
   "aed147971ae54e39": "Failed to copy",
   "6f1987ad33d55517": [["label"], " saturation and brightness"],
   "7370efcc114209eb": [["label"], " saturation"],

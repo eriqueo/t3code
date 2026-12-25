@@ -288,6 +288,32 @@ export function formatDayAwareTimestamp(
   return `${formatNumericDate(date, messageDay.year === today.year, timeZone)} ${time}`;
 }
 
+const headingDateOptions: Intl.DateTimeFormatOptions = {
+  weekday: "short",
+  month: "short",
+  day: "numeric",
+};
+
+/** Names the local calendar day a timestamp falls on, for a heading over that day's rows. */
+export function formatDayHeading(
+  isoDate: string,
+  nowMs: number,
+  resolve: MessageResolver = m,
+): string {
+  const date = parseTimestampDate(isoDate);
+  if (!date) return "";
+  const today = calendarDay(new Date(nowMs), undefined);
+  const day = calendarDay(date, undefined);
+  const dayDiff = today.index - day.index;
+  if (dayDiff === 0) return resolve(msg({ context: "heading over one day's entries" })`Today`);
+  if (dayDiff === 1) return resolve(msg({ context: "heading over one day's entries" })`Yesterday`);
+  return new Intl.DateTimeFormat(timestampLocale, {
+    ...headingDateOptions,
+    ...(day.year === today.year ? {} : { year: "numeric" }),
+    timeZone: "UTC",
+  }).format(wallClockAsUtc(date));
+}
+
 /** `timeZone` overrides the system's current zone. */
 export function formatUpcomingTimestamp(
   isoDate: string,

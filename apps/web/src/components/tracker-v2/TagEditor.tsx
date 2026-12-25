@@ -17,6 +17,37 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 
+export function NewTagForm(props: {
+  workTitle: string;
+  onSave: (tag: string) => void;
+  onClose: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <form
+      className="w-32 shrink-0"
+      onSubmit={(event) => {
+        event.preventDefault();
+        props.onSave(String(new FormData(event.currentTarget).get("tag") ?? "").trim());
+        props.onClose();
+      }}
+    >
+      <Input
+        autoFocus
+        name="tag"
+        size="compact"
+        maxLength={40}
+        aria-label={gt`New tag for ${{ title: props.workTitle }}`}
+        placeholder={gt`New tag`}
+        onBlur={props.onClose}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") props.onClose();
+        }}
+      />
+    </form>
+  );
+}
+
 /** A work item's tag. Pressing it picks another of the domain's tags or names a new one. */
 export function TagEditor(props: {
   environmentId: EnvironmentId;
@@ -36,29 +67,7 @@ export function TagEditor(props: {
   };
 
   if (naming) {
-    return (
-      <form
-        className="w-32 shrink-0"
-        onSubmit={(event) => {
-          event.preventDefault();
-          save(String(new FormData(event.currentTarget).get("tag") ?? "").trim());
-          setNaming(false);
-        }}
-      >
-        <Input
-          autoFocus
-          name="tag"
-          size="compact"
-          maxLength={40}
-          aria-label={gt`New tag for ${{ title: work.title }}`}
-          placeholder={gt`New tag`}
-          onBlur={() => setNaming(false)}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") setNaming(false);
-          }}
-        />
-      </form>
-    );
+    return <NewTagForm workTitle={work.title} onSave={save} onClose={() => setNaming(false)} />;
   }
   return (
     <Menu>

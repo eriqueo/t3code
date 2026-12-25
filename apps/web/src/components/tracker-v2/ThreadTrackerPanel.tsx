@@ -6,8 +6,7 @@ import { PanelTopOpenIcon } from "lucide-react";
 import { useThreadTrackerV2Work } from "~/state/trackerV2";
 
 import { Button } from "../ui/button";
-import { Skeleton } from "../ui/skeleton";
-import { TrackerV2Inspector } from "./TrackerV2Inspector";
+import { TrackerV2Inspector, WorkPanelSkeleton } from "./TrackerV2Inspector";
 import { TrackerV2Notice } from "./TrackerV2Notice";
 import { UnlinkedThreadPanel } from "./UnlinkedThreadPanel";
 
@@ -17,7 +16,15 @@ export function ThreadTrackerPanel(props: { threadRef: ScopedThreadRef }) {
   const navigate = useNavigate();
   const work = useThreadTrackerV2Work(threadRef);
 
-  if (work.status === "checking") return <Skeleton className="m-4 h-64" />;
+  const openWork = (id: string) => void navigate({ to: "/tracker", search: { work: id } });
+
+  if (work.status === "checking") {
+    return (
+      <div className="p-4">
+        <WorkPanelSkeleton />
+      </div>
+    );
+  }
   if (work.status === "unavailable" || work.status === "failed") {
     return (
       <div className="p-4">
@@ -33,12 +40,13 @@ export function ThreadTrackerPanel(props: { threadRef: ScopedThreadRef }) {
       environmentId={threadRef.environmentId}
       workId={workId}
       besideThread={threadRef}
+      onOpenWork={openWork}
       actions={
         <Button
           size="icon-xs"
           variant="ghost-muted"
           aria-label={gt`Open Tracker`}
-          onClick={() => void navigate({ to: "/tracker", search: { work: workId } })}
+          onClick={() => openWork(workId)}
         >
           <PanelTopOpenIcon aria-hidden />
         </Button>

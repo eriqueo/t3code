@@ -6304,6 +6304,8 @@
   "b93a0fc300745519": "Não foi possível sincronizar as mensagens",
   "62c207851d05f9f0": [["time"], ", ", ["date"]],
   "c93553a31cf568c7": ["ontem às ", ["time"]],
+  "1275fcec3d46aa47": "Hoje",
+  "58c0ef93f0e768e5": "Ontem",
   "268dae0b09025f0b": ["amanhã às ", ["time"]],
   "8f8ba5038bf094fa": [["count"], "s"],
   "a97d902d2ae15d65": [["count"], "min"],
@@ -22674,19 +22676,7 @@
     " to answer"
   ],
   "a51df070b77d16e0": "Nothing needs you.",
-  "1e9178dd49cb8ae5": "Could not change the status",
-  "3f7e5d29eb9dccbe": "Could not unlink the conversation",
-  "5885198e570338b8": "Could not archive the work",
-  "d4323ec459ce62b6": [
-    "Archive “",
-    ["title"],
-    "”? It leaves the work list and becomes Done. Show Done lists it again."
-  ],
-  "3ee56b0df5c5bc2c": "Unlink Conversation",
-  "b5b4965503cce75f": "Archive Work",
   "5396bb510fb2442a": "Close work item",
-  "051acc34eaf9d1df": "Activity",
-  "442c27456faccba6": "Nothing logged yet.",
   "02654fbbbf0e3924": [
     "Conversation on ",
     {
@@ -22696,6 +22686,29 @@
     ", not loaded here"
   ],
   "9547452315c815d0": "Open Conversation",
+  "5868ffc588e338c8": "Agora",
+  "70fb067b36a5b0bb": "Nenhum resumo registrado.",
+  "e55df9fb3f2279f8": "Menos",
+  "e9b829184ecf2006": "Mais",
+  "35d9a3f2640dd03f": "A seguir",
+  "4f5d8dfede745630": "Nenhum próximo passo registrado.",
+  "e84f1104475ee07d": "Plan",
+  "c1c094704eb8d22a": [
+    "atualizado ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "7fff3f7987218e91": [
+    "Registro completo (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "07636247729d35e9": "Esta máquina precisa de uma versão mais recente do T3 Code para mostrar seu trabalho aqui.",
   "067c081a848a0318": "Showing the last answer from Tracker",
   "2ac2767b7242fdbd": "Tracker did not answer",
   "8883aaa1cc775ee0": [
@@ -22733,13 +22746,33 @@
   "407a19694ef9a59d": "Create Work for This Conversation",
   "49d1c27188a9e211": "No matching work.",
   "d380f121be608c8d": "Open Tracker",
+  "442c27456faccba6": "Nothing logged yet.",
+  "1e9178dd49cb8ae5": "Could not change the status",
+  "3f7e5d29eb9dccbe": "Could not unlink the conversation",
+  "5885198e570338b8": "Could not archive the work",
+  "d4323ec459ce62b6": [
+    "Archive “",
+    ["title"],
+    "”? It leaves the work list and becomes Done. Show Done lists it again."
+  ],
+  "3d7bbc303ccd2dd1": "Mais ações",
+  "80615a966d89927f": "Alterar status",
+  "51b4be512e8bed6b": "Alterar etiqueta",
+  "938dfe0f480d0bf0": "Escrever um plano",
+  "10d558ee19d8359a": "Desvincular conversa",
+  "40ac1fc121143ea9": "Arquivar trabalho",
+  "f34631dc72469d74": ["Precisa de você (", ["count"], ")"],
+  "c473adbb911ed415": "Perguntas sobre outros trabalhos",
+  "5665d4b2bb62b591": [["count"], " novos desde ", ["time"]],
+  "2d3eeb85ad6822c5": ["Mostrar ", ["count"], " anteriores"],
+  "5efe656b671d939e": "Novo",
+  "029284040d3981e9": "Concluído",
+  "a190054b96d5704f": "Ainda não há resultados.",
   "951c5677562e445c": "Could not save the plan",
   "01a984a26e6f7c7e": "Plan in Markdown",
-  "e84f1104475ee07d": "Plan",
   "2c27be2abb91e13f": "Edit",
-  "9d2ca91da5d659f8": "Replace Their Version",
   "2714fd4b8239cc0c": "This plan was saved by someone else while you were editing. Cancel shows their version; saving replaces it with yours.",
-  "c6adf86cbef2807f": "No plan yet.",
+  "9d2ca91da5d659f8": "Replace Their Version",
   "825a6af66d0120f3": "New",
   "9d2cf7dd81d55aa3": "Active",
   "f6624462cce7fc9f": "Waiting",
@@ -22749,6 +22782,15 @@
   "14729c1c0e69bede": "Eric",
   "0d955fbc12dedebd": "Agent",
   "1dab3b0b3d59ded8": "System",
+  "2dffaeb0333476d7": "No ar",
+  "5069266f5eb338d3": "Falhou",
+  "468377cb68f392b2": "Descartado",
+  "cf9311d28e73a2c0": "Aguardando",
+  "1193cd92d0377a0c": "Em implantação",
+  "2fa463da328fcc2b": "Fechado",
+  "7a1487c24f01f243": "Decisão",
+  "a9fba724d4810932": "Problema",
+  "5a19db098adfd56c": "Resultado",
   "aed147971ae54e39": "Falha ao copiar",
   "6f1987ad33d55517": ["Saturação e brilho de ", ["label"]],
   "7370efcc114209eb": ["Saturação de ", ["label"]],

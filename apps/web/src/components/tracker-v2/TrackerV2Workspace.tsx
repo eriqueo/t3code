@@ -381,6 +381,7 @@ export function TrackerV2Workspace(props: { environmentId: EnvironmentId }) {
               key={search.work}
               environmentId={environmentId}
               workId={search.work}
+              onOpenWork={openWork}
               onClose={() => void navigate({ search: ({ work: _work, ...rest }) => rest })}
             />
           </aside>

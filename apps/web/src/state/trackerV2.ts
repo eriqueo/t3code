@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   createEnvironmentQueryAtomFamily,
@@ -96,11 +96,31 @@ export function useTrackerV2WorkList(
   );
 }
 
-export function useTrackerV2Work(environmentId: EnvironmentId, id: string) {
+/** The plan and every raw event: up to 200 KB a poll, so pass null until one of them is on screen. */
+export function useTrackerV2FullWork(environmentId: EnvironmentId, id: string | null) {
   return useEnvironmentQuery(
-    trackerV2Environment.workDetail({ environmentId, input: { id } }),
+    id === null
+      ? null
+      : trackerV2Environment.workDetail({ environmentId, input: { id, log: "full" } }),
     useMessages(),
   );
+}
+
+/** Each `limit` is its own query, so the last answer stays up while a longer one loads. */
+export function useTrackerV2Panel(environmentId: EnvironmentId, id: string, limit: number) {
+  const query = useEnvironmentQuery(
+    trackerV2Environment.workPanel({ environmentId, input: { id, limit } }),
+    useMessages(),
+  );
+  const [held, setHeld] = useState(query.data);
+  if (query.data !== null && query.data !== held) setHeld(query.data);
+  return { ...query, data: query.data ?? held, isLoadingMore: query.data === null && !query.error };
+}
+
+/** False once a connected server has said it is too old to serve the work panel. */
+export function useTrackerV2PanelSupported(environmentId: EnvironmentId): boolean {
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  return !config || config.environment.capabilities.trackerV2Panel === true;
 }
 
 export function useTrackerV2Inbox(environmentId: EnvironmentId) {
@@ -234,9 +254,13 @@ interface PlanDraft {
 }
 
 /** Kept outside the inspector so closing it, or opening another item, loses no edit. */
-export const trackerV2PlanDraftAtom = Atom.family((_key: string) =>
+const trackerV2PlanDraftAtom = Atom.family((_key: string) =>
   Atom.make<PlanDraft | null>(null).pipe(Atom.keepAlive),
 );
+
+export function useTrackerV2PlanDraft(environmentId: EnvironmentId, workId: string) {
+  return useAtom(trackerV2PlanDraftAtom(`${environmentId}\n${workId}`));
+}
 
 /** One Tracker write: whether it may run, whether it is running, and a toast when it fails. */
 export function useTrackerV2Write<Input, A, E>(
