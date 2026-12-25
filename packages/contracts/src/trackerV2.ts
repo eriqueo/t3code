@@ -247,6 +247,8 @@ export const TrackerV2WorkOutcome = Schema.Struct({
   headline: Schema.String,
   detail: Schema.String,
   refs: Schema.Array(TrackerV2EventRef),
+  /** Eric's own decision, which is no news to him. */
+  own: Schema.Boolean,
 });
 export type TrackerV2WorkOutcome = typeof TrackerV2WorkOutcome.Type;
 
@@ -264,9 +266,20 @@ export const TrackerV2WorkPanelResult = Schema.Struct({
   schemaVersion,
   work: TrackerV2WorkSummary,
   now: Schema.String,
-  next: Schema.NullOr(Schema.Struct({ text: Schema.String, source: Schema.String })),
+  /** When `now` was written, so a reader can tell whether it knows about something newer. */
+  nowAt: Schema.String,
+  next: Schema.NullOr(
+    Schema.Struct({
+      text: Schema.String,
+      source: Schema.String,
+      /** `eric`, `agent`, or null when the text names someone else or nobody has to act. */
+      who: Schema.NullOr(Schema.String),
+    }),
+  ),
   /** What the item's own words ask of Eric when no question or permission request does. */
   needs: Schema.NullOr(Schema.String),
+  /** Why nothing needs Eric even though the item looks stuck. */
+  needsNote: Schema.NullOr(Schema.String),
   asks: Schema.Array(TrackerV2Ask),
   grants: Schema.Array(TrackerPermissionGrantSummary),
   waiting: Schema.Array(TrackerV2WaitingAsk),

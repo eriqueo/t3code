@@ -2,6 +2,7 @@ import type {
   TrackerV2Actor,
   TrackerV2EventRef,
   TrackerV2WorkOutcome,
+  TrackerV2WorkPanelResult,
   TrackerV2WorkStatus,
   TrackerV2WorkSummary,
 } from "@t3tools/contracts";
@@ -77,12 +78,20 @@ export const OUTCOME_LABEL = {
   result: msg({ context: "a kind of log entry" })`Result`,
 } satisfies Record<OutcomeLook, unknown>;
 
-/** Rows newer than the last look. A first visit marks none: with everything new, marks say nothing. */
+/** How many things on the panel wait on Eric. */
+export function needCount(
+  panel: Pick<TrackerV2WorkPanelResult, "needs" | "grants" | "asks" | "waiting">,
+): number {
+  const { needs, grants, asks, waiting } = panel;
+  return grants.length + asks.length + (needs === null ? 0 : 1) + waiting.length;
+}
+
+/** Rows newer than the last look, without Eric's own. A first visit marks none: with everything new, marks say nothing. */
 export function isNewOutcome(
-  outcome: Pick<TrackerV2WorkOutcome, "id">,
+  outcome: Pick<TrackerV2WorkOutcome, "id" | "own">,
   seenEventId: number | null,
 ): boolean {
-  return seenEventId !== null && outcome.id > seenEventId;
+  return seenEventId !== null && outcome.id > seenEventId && !outcome.own;
 }
 
 const FIRST_ROWS = 5;

@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import { Button } from "../ui/button";
 import { AskCard } from "./AskCard";
+import { needCount } from "./trackerV2.logic";
 import { grantCardSubject, PermissionGrantCard } from "./PermissionGrantCard";
 
 const FIRST_WAITING = 5;
@@ -12,7 +13,7 @@ const FIRST_WAITING = 5;
 /** What waits on Eric here: permission requests, questions, the item's own words, then other work. */
 export function WorkNeeds(props: {
   environmentId: EnvironmentId;
-  panel: Pick<TrackerV2WorkPanelResult, "needs" | "grants" | "asks" | "waiting">;
+  panel: Pick<TrackerV2WorkPanelResult, "needs" | "needsNote" | "grants" | "asks" | "waiting">;
   onOpenWork: (workId: string) => void;
   onGrantSettled: () => void;
 }) {
@@ -20,11 +21,11 @@ export function WorkNeeds(props: {
   const { needs, grants, asks, waiting } = props.panel;
   const gt = useGT();
   const [allWaiting, setAllWaiting] = useState(false);
-  const count = grants.length + asks.length + (needs === null ? 0 : 1) + waiting.length;
+  const count = needCount(props.panel);
   if (count === 0) {
     return (
       <p className="text-muted-foreground text-sm">
-        <T>Nothing needs you.</T>
+        <T>Nothing needs you.</T> {props.panel.needsNote}
       </p>
     );
   }

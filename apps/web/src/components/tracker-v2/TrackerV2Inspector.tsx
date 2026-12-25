@@ -10,6 +10,8 @@ import { MessageSquareIcon, XIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { RelativeTime } from "~/components/RelativeTime";
+import { useNowMinute } from "~/hooks/useNowMinute";
+import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
 import {
   trackerV2Environment,
@@ -22,6 +24,7 @@ import {
   useTrackerV2Write,
 } from "~/state/trackerV2";
 import { buildThreadRouteParams } from "~/threadRoutes";
+import { formatDayAwareTimestamp } from "~/timestampFormat";
 
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
@@ -29,7 +32,7 @@ import { Skeleton } from "../ui/skeleton";
 import { PanelFold } from "./PanelFold";
 import { NewTagForm } from "./TagEditor";
 import { TrackerV2Notice } from "./TrackerV2Notice";
-import { domainTags, outcomeLimit, WORK_STATUS_LABEL } from "./trackerV2.logic";
+import { domainTags, needCount, outcomeLimit, WORK_STATUS_LABEL } from "./trackerV2.logic";
 import { useMarkWorkSeen } from "./useMarkWorkSeen";
 import { WorkLog } from "./WorkLog";
 import { WorkMenu } from "./WorkMenu";
@@ -107,7 +110,7 @@ export function WorkPanelSkeleton(props: { actions?: ReactNode; onClose?: () => 
   );
 }
 
-function PanelHeader(props: InspectorProps & { work: TrackerV2WorkSummary }) {
+function PanelHeader(props: InspectorProps & { work: TrackerV2WorkSummary; needsYou: boolean }) {
   const { environmentId, work } = props;
   const gt = useGT();
   const resolve = useMessages();
@@ -149,7 +152,8 @@ function PanelHeader(props: InspectorProps & { work: TrackerV2WorkSummary }) {
       <div className="flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground text-xs">
         <span
           className={cn(
-            (work.status === "blocked" || work.status === "waiting") &&
+            props.needsYou &&
+              (work.status === "blocked" || work.status === "waiting") &&
               "font-medium text-warning-foreground",
           )}
         >
@@ -187,16 +191,27 @@ function PanelHeader(props: InspectorProps & { work: TrackerV2WorkSummary }) {
 }
 
 /** What is true now: the hub's short line, with the whole summary one press away. */
-function WorkNow(props: { now: string; summary: string }) {
+function WorkNow(props: { now: string; nowAt: string; summary: string }) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const nowMs = Date.parse(`${useNowMinute()}:00.000Z`);
   const [all, setAll] = useState(false);
   const summary = props.summary.trim();
   const now = props.now.trim();
   const holdsMore = now !== "" && summary !== "" && summary !== now;
   return (
     <section className="flex min-w-0 flex-col gap-1">
-      <h3 className="font-medium text-sm">
-        <T context="heading over what is true at the moment">Now</T>
-      </h3>
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <h3 className="font-medium text-sm">
+          <T context="heading over what is true at the moment">Now</T>
+        </h3>
+        {now === "" ? null : (
+          <p className="text-muted-foreground text-xs">
+            {gt`written ${{ time: formatDayAwareTimestamp(props.nowAt, timestampFormat, nowMs, undefined, resolve) }}`}
+          </p>
+        )}
+      </div>
       {now === "" && summary === "" ? (
         <p className="text-muted-foreground text-sm">
           <T>No summary recorded.</T>
@@ -243,14 +258,14 @@ function PanelBody(
   const seenRef = useMarkWorkSeen(environmentId, workId, latestId);
   return (
     <div ref={seenRef} className="flex min-w-0 flex-col gap-5">
-      <PanelHeader {...props} work={work} />
+      <PanelHeader {...props} work={work} needsYou={needCount(panel) > 0} />
       <WorkNeeds
         environmentId={environmentId}
         panel={panel}
         onOpenWork={props.onOpenWork}
         onGrantSettled={props.onRefresh}
       />
-      <WorkNow now={panel.now} summary={work.summary} />
+      <WorkNow now={panel.now} nowAt={panel.nowAt} summary={work.summary} />
       <WorkOutcomes
         environmentId={environmentId}
         threadRef={threadRef}
@@ -261,9 +276,20 @@ function PanelBody(
         onRows={props.onRows}
       />
       <section className="flex min-w-0 flex-col gap-1">
-        <h3 className="font-medium text-sm">
-          <T context="heading over what happens next">Next</T>
-        </h3>
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <h3 className="font-medium text-sm">
+            <T context="heading over what happens next">Next</T>
+          </h3>
+          {panel.next?.who === "eric" ? (
+            <p className="text-warning-foreground text-xs">
+              <T context="beside the next step">you do this</T>
+            </p>
+          ) : panel.next?.who === "agent" ? (
+            <p className="text-muted-foreground text-xs">
+              <T context="beside the next step">the agent does this</T>
+            </p>
+          ) : null}
+        </div>
         {panel.next === null ? (
           <p className="text-muted-foreground text-sm">
             <T>No next step recorded.</T>

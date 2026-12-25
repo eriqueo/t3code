@@ -31,21 +31,28 @@ const outcome = (id: number, day: string, headline: string) => ({
   headline,
   detail: `${headline} in detail`,
   refs: [],
+  own: false,
 });
 
 const panel: TrackerV2WorkPanelResult = {
   schemaVersion: 2,
   work,
   now: "The panel is built.",
-  next: { text: "Release it.", source: "next" },
+  nowAt: work.updatedAt,
+  next: { text: "Release it.", source: "set", who: "agent" },
   needs: "Waiting on Eric to pick a release time.",
+  needsNote: null,
   asks: [],
   grants: [],
   waiting: [
     { workId: "work-2", title: "Other work", ask: "Which name?", createdAt: work.createdAt },
   ],
-  results: [outcome(30, "03", "Third result"), outcome(20, "02", "Second result")],
-  resultCount: 3,
+  results: [
+    { ...outcome(31, "03", "You chose: ship it"), own: true },
+    outcome(30, "03", "Third result"),
+    outcome(20, "02", "Second result"),
+  ],
+  resultCount: 4,
   eventCount: 9,
   planUpdatedAt: work.updatedAt,
   seen: { eventId: 20, at: "2026-01-02T13:00:00Z" },
@@ -54,7 +61,7 @@ const panel: TrackerV2WorkPanelResult = {
 const afterVisit: TrackerV2WorkPanelResult = {
   ...panel,
   results: [...panel.results, outcome(10, "01", "First result")],
-  seen: { eventId: 30, at: "2026-01-03T13:00:00Z" },
+  seen: { eventId: 31, at: "2026-01-03T13:00:00Z" },
 };
 
 it("answers what needs Eric, what is true, what is new and what is next before loading the log", async () => {
@@ -93,7 +100,15 @@ it("answers what needs Eric, what is true, what is new and what is next before l
     [...screen.container.querySelectorAll("h2, h3")].map((heading) =>
       heading.textContent.replace(/updated.*/, "").trim(),
     ),
-  ).toEqual(["Rebuild the panel", "Needs you (2)", "Now", "Done", "Next", "Plan", "Full log (9)"]);
+  ).toEqual([
+    "Rebuild the panel",
+    "Needs you (2)",
+    "Now",
+    "What changed",
+    "Next",
+    "Plan",
+    "Full log (9)",
+  ]);
 
   // Opening the panel moves the hub's mark; what was new on arrival must stay marked.
   await screen.getByRole("button", { name: "Show 1 earlier" }).click();

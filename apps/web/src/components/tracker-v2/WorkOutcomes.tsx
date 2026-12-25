@@ -135,7 +135,7 @@ function OutcomeRow(props: {
   );
 }
 
-/** What got done, newest first under one heading per day, with what is new since `baseline`. */
+/** What changed, newest first under one heading per day, with what is new since `baseline`. */
 export function WorkOutcomes(props: {
   environmentId: EnvironmentId;
   threadRef: ScopedThreadRef | null;
@@ -161,16 +161,23 @@ export function WorkOutcomes(props: {
     newCount === panel.results.length && panel.resultCount > newCount
       ? `${newCount}+`
       : `${newCount}`;
+  const since =
+    baseline === null
+      ? ""
+      : formatDayAwareTimestamp(baseline.at, timestampFormat, nowMs, undefined, resolve);
   return (
     <section className="flex min-w-0 flex-col gap-1">
       <div className="flex flex-wrap items-baseline gap-x-2">
         <h3 className="font-medium text-sm">
-          <T context="heading over finished results">Done</T>
+          <T context="heading over recent results and decisions">What changed</T>
         </h3>
         {newCount > 0 && baseline !== null ? (
           <p className="text-info-foreground text-xs">
-            {gt`${{ count }} new since ${{ time: formatDayAwareTimestamp(baseline.at, timestampFormat, nowMs, undefined, resolve) }}`}
+            {gt`${{ count }} new since ${{ time: since }}`}
           </p>
+        ) : null}
+        {newCount === 0 && baseline !== null ? (
+          <p className="text-muted-foreground text-xs">{gt`Nothing new since ${{ time: since }}`}</p>
         ) : null}
       </div>
       {shown.length === 0 ? (

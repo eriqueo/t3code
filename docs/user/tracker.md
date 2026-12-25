@@ -33,15 +33,16 @@ the command palette goes straight there.
 An open item answers four questions, from the top down:
 
 - **Needs you** holds the permission requests and questions waiting on you, or the line in which the
-  item says it waits on you. An orchestrator's item also lists questions on other work in its domain. When nothing waits, one line says so.
-- **Now** says what is true at the moment. Press **More** for the whole summary.
-- **Done** lists results by day, newest first. **New** marks what arrived since you last had the item
-  open, on any device. The first time you open an item, nothing is marked. Press a result for its
-  detail, or **Show earlier** for older ones.
-- **Next** says what happens next.
+  item says it waits on you. An orchestrator's item also lists questions on other work in its domain. When nothing waits, one line says so, and why if the item looks stuck.
+- **Now** says what is true at the moment and when that was written. Press **More** for the whole
+  summary.
+- **What changed** lists results and decisions by day, newest first. **New** marks what arrived since
+  you last had the item open, on any device; your own decisions are never marked. The first time you
+  open an item, nothing is marked. Press a result for its detail, or **Show earlier** for older ones.
+- **Next** says what happens next, and whether you or the agent does it.
 
 **Plan** and **Full log** are folded below. The log holds every entry, including the routine ones
-that **Done** leaves out.
+that **What changed** leaves out.
 
 A work item has one plan, shared with your agents. If an agent saves the plan while you are editing
 it, T3 Code asks before replacing that version. An unsaved plan stays unfolded until you save or

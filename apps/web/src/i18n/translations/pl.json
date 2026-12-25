@@ -24301,6 +24301,7 @@
   ],
   "a51df070b77d16e0": "Nothing needs you.",
   "5396bb510fb2442a": "Close work item",
+  "258c97556d7f0dc1": ["zapisano ", ["time"]],
   "02654fbbbf0e3924": [
     "Conversation on ",
     {
@@ -24315,6 +24316,8 @@
   "e55df9fb3f2279f8": "Mniej",
   "e9b829184ecf2006": "Więcej",
   "35d9a3f2640dd03f": "Następnie",
+  "1413a9ed5aa12a8c": "robisz to Ty",
+  "ef07fca0dca34f94": "robi to agent",
   "4f5d8dfede745630": "Brak następnego kroku.",
   "e84f1104475ee07d": "Plan",
   "c1c094704eb8d22a": [
@@ -24388,9 +24391,10 @@
   "f34631dc72469d74": ["Wymaga Twojej uwagi (", ["count"], ")"],
   "c473adbb911ed415": "Pytania dotyczące innych prac",
   "5665d4b2bb62b591": ["Nowe od ", ["time"], ": ", ["count"]],
+  "5e4213a758845b8b": ["Nic nowego od ", ["time"]],
   "2d3eeb85ad6822c5": ["Pokaż wcześniejsze: ", ["count"]],
   "5efe656b671d939e": "Nowe",
-  "029284040d3981e9": "Zrobione",
+  "16ba23839f08bf4b": "Co się zmieniło",
   "a190054b96d5704f": "Brak wyników.",
   "951c5677562e445c": "Could not save the plan",
   "01a984a26e6f7c7e": "Plan in Markdown",
