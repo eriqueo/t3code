@@ -18178,17 +18178,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }),
           );
         });
-        // Checked under the thread lock: a message sent since the client looked keeps the thread.
+        // A message sent since the client looked keeps the whole cascade. All its locks are held.
         if (command.onlyIfUnused === true) {
-          const usage = yield* projectionStore
-            .getThreadRecords(command.threadId, ["runs", "messages"])
-            .pipe(
-              Effect.mapError(
-                (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
-              ),
-            );
-          if (usage.runs.length > 0 || usage.messages.length > 0) {
-            return { events: [], effects: [] };
+          for (const threadId of [command.threadId, ...cascadeIds]) {
+            const usage = yield* projectionStore
+              .getThreadRecords(threadId, ["runs", "messages"])
+              .pipe(
+                Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+              );
+            if (usage.runs.length > 0 || usage.messages.length > 0) {
+              return { events: [], effects: [] };
+            }
           }
         }
         // The dispatch wrapper holds each cascaded thread's lock, so none can commit after this plan.
