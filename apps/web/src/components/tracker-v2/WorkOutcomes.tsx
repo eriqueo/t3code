@@ -154,7 +154,7 @@ export function WorkOutcomes(props: {
   const nowMs = Date.parse(`${useNowMinute()}:00.000Z`);
   const seenEventId = baseline?.eventId ?? null;
   const newCount = panel.results.filter((outcome) => isNewOutcome(outcome, seenEventId)).length;
-  const shown = panel.results.slice(0, props.rows ?? firstRowCount(newCount));
+  const shown = panel.results.slice(0, props.rows ?? firstRowCount(newCount, baseline === null));
   const earlier = panel.resultCount - shown.length;
   // Every loaded row is new, so older ones that were not sent may be too.
   const count =

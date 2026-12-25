@@ -95,13 +95,18 @@ export function isNewOutcome(
 }
 
 const FIRST_ROWS = 5;
+const FIRST_ROWS_WHEN_QUIET = 3;
 const FIRST_ROWS_WHEN_BUSY = 8;
 const ROW_STEP = 30;
 /** Each row carries its full text and the panel polls, so the first request stays small. */
 const FIRST_LIMIT = 10;
 
-/** Rows before "Show earlier" is pressed: five, or up to eight when more than five are new. */
-export function firstRowCount(newCount: number): number {
+/**
+ * Rows before "Show earlier" is pressed: five on a first visit, up to eight when more are new, and
+ * three when nothing is, so the next step stays on a phone's first screen.
+ */
+export function firstRowCount(newCount: number, firstVisit: boolean): number {
+  if (newCount === 0 && !firstVisit) return FIRST_ROWS_WHEN_QUIET;
   return Math.min(FIRST_ROWS_WHEN_BUSY, Math.max(FIRST_ROWS, newCount));
 }
 
