@@ -21,21 +21,43 @@ Open **Tracker** from the sidebar footer or the command palette. Every domain ha
 work. Press a tag above the list to filter it, or the tag on a row to change it. Finished work
 stays hidden until you press **Show Done**.
 
-Press **New Work** to add an item. **Archive Work** marks one Done, and its status brings it back.
-Hide the domain list with the button above it when you want the room.
+Press **New Work** to add an item. Hide the domain list with the button above it when you want the
+room.
 
 **Inbox** gathers permission requests and open questions from every domain. The recommended choice
 is in bold italics. A note you type is sent with the choice you press. **Open Tracker Inbox** in
 the command palette goes straight there.
 
+## Read a work item
+
+An open item answers four questions, from the top down:
+
+- **Needs you** holds the permission requests and questions waiting on you. An orchestrator's item
+  also lists questions on other work in its domain. When nothing waits, one line says so.
+- **Now** says what is true at the moment. Press **More** for the whole summary.
+- **Done** lists results by day, newest first. **New** marks what arrived since you last had the item
+  open, on any device. The first time you open an item, nothing is marked. Press a result for its
+  detail, or **Show earlier** for older ones.
+- **Next** says what happens next.
+
+**Plan** and **Full log** are folded below. The log holds every entry, including the routine ones
+that **Done** leaves out.
+
 A work item has one plan, shared with your agents. If an agent saves the plan while you are editing
-it, T3 Code asks before replacing that version.
+it, T3 Code asks before replacing that version. An unsaved plan stays unfolded until you save or
+cancel it.
+
+The **More actions** button beside the title changes the status or tag, starts a plan, unlinks the
+conversation and archives the work. **Archive Work** marks the item Done, and changing its status
+brings it back.
+
+A machine whose T3 Code is too old for this view says so in place of the item. Update T3 Code there.
 
 ## See a conversation's work
 
-When a work item is linked to the conversation, the Tracker panel shows that item's questions, plan
-and activity. Otherwise, search there for work to link, or create some that starts out linked.
-**Unlink Conversation** undoes it.
+When a work item is linked to the conversation, the Tracker panel shows that item. Otherwise, search
+there for work to link, or create some that starts out linked. **Unlink Conversation** under **More
+actions** undoes it.
 
 Your answer to a question goes to the linked conversation right away and starts its agent if it is
 idle. Archived conversations are not woken. A hub that takes answers elsewhere, such as from a phone,
