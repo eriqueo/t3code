@@ -61,6 +61,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.projectsCreateFromThread]: AuthOrchestrationOperateScope,
   // Tracker v2 is shared by every host, and an answer or a resumed domain directs agents.
   [WS_METHODS.trackerV2UpdateDomain]: AuthOrchestrationOperateScope,
+  [WS_METHODS.trackerV2WorkSeen]: AuthOrchestrationOperateScope,
   [WS_METHODS.trackerV2WorkCreate]: AuthOrchestrationOperateScope,
   [WS_METHODS.trackerV2WorkUpdate]: AuthOrchestrationOperateScope,
   [WS_METHODS.trackerV2AskCreate]: AuthOrchestrationOperateScope,

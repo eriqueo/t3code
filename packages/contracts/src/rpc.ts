@@ -462,7 +462,11 @@ import {
   TrackerV2WorkDetailResult,
   TrackerV2WorkListInput,
   TrackerV2WorkListResult,
+  TrackerV2WorkPanelInput,
+  TrackerV2WorkPanelResult,
   TrackerV2WorkResult,
+  TrackerV2WorkSeenInput,
+  TrackerV2WorkSeenResult,
   TrackerV2WorkUpdateInput,
 } from "./trackerV2.ts";
 import {
@@ -713,6 +717,8 @@ export const WS_METHODS = {
   trackerV2UpdateDomain: "trackerV2.updateDomain",
   trackerV2WorkList: "trackerV2.workList",
   trackerV2WorkDetail: "trackerV2.workDetail",
+  trackerV2WorkPanel: "trackerV2.workPanel",
+  trackerV2WorkSeen: "trackerV2.workSeen",
   trackerV2WorkCreate: "trackerV2.workCreate",
   trackerV2WorkUpdate: "trackerV2.workUpdate",
   trackerV2Inbox: "trackerV2.inbox",
@@ -1385,6 +1391,18 @@ const WsTrackerV2WorkListRpc = Rpc.make(WS_METHODS.trackerV2WorkList, {
 const WsTrackerV2WorkDetailRpc = Rpc.make(WS_METHODS.trackerV2WorkDetail, {
   payload: TrackerV2WorkDetailInput,
   success: TrackerV2WorkDetailResult,
+  error: trackerV2RpcError,
+});
+
+const WsTrackerV2WorkPanelRpc = Rpc.make(WS_METHODS.trackerV2WorkPanel, {
+  payload: TrackerV2WorkPanelInput,
+  success: TrackerV2WorkPanelResult,
+  error: trackerV2RpcError,
+});
+
+const WsTrackerV2WorkSeenRpc = Rpc.make(WS_METHODS.trackerV2WorkSeen, {
+  payload: TrackerV2WorkSeenInput,
+  success: TrackerV2WorkSeenResult,
   error: trackerV2RpcError,
 });
 
@@ -2907,6 +2925,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsTrackerV2UpdateDomainRpc,
   WsTrackerV2WorkListRpc,
   WsTrackerV2WorkDetailRpc,
+  WsTrackerV2WorkPanelRpc,
+  WsTrackerV2WorkSeenRpc,
   WsTrackerV2WorkCreateRpc,
   WsTrackerV2WorkUpdateRpc,
   WsTrackerV2InboxRpc,

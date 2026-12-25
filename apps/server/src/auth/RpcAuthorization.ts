@@ -146,6 +146,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.trackerV2UpdateDomain]: AuthOrchestrationOperateScope,
   [WS_METHODS.trackerV2WorkList]: AuthOrchestrationReadScope,
   [WS_METHODS.trackerV2WorkDetail]: AuthOrchestrationReadScope,
+  [WS_METHODS.trackerV2WorkPanel]: AuthOrchestrationReadScope,
+  [WS_METHODS.trackerV2WorkSeen]: AuthOrchestrationOperateScope,
   [WS_METHODS.trackerV2WorkCreate]: AuthOrchestrationOperateScope,
   [WS_METHODS.trackerV2WorkUpdate]: AuthOrchestrationOperateScope,
   [WS_METHODS.trackerV2Inbox]: AuthOrchestrationReadScope,

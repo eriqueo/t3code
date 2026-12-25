@@ -56,6 +56,16 @@ export function createTrackerV2EnvironmentAtoms<R, E>(
       tag: WS_METHODS.trackerV2WorkDetail,
       ...polled,
     }),
+    workPanel: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:tracker-v2:work-panel",
+      tag: WS_METHODS.trackerV2WorkPanel,
+      ...polled,
+    }),
+    // Refreshes nothing: a reader's own mark must not clear the "new" marks on their screen.
+    workSeen: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:tracker-v2:work-seen",
+      tag: WS_METHODS.trackerV2WorkSeen,
+    }),
     inbox: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:tracker-v2:inbox",
       tag: WS_METHODS.trackerV2Inbox,

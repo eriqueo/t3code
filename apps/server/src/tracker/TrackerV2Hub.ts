@@ -10,7 +10,9 @@ import {
   TrackerV2InboxResult,
   TrackerV2WorkDetailResult,
   TrackerV2WorkListResult,
+  TrackerV2WorkPanelResult,
   TrackerV2WorkResult,
+  TrackerV2WorkSeenResult,
   type TrackerV2AskAnswerInput,
   type TrackerV2AskCreateInput,
   type TrackerV2AskDismissInput,
@@ -20,6 +22,8 @@ import {
   type TrackerV2WorkCreateInput,
   type TrackerV2WorkDetailInput,
   type TrackerV2WorkListInput,
+  type TrackerV2WorkPanelInput,
+  type TrackerV2WorkSeenInput,
   type TrackerV2WorkUpdateInput,
 } from "@t3tools/contracts";
 import * as Config from "effect/Config";
@@ -61,6 +65,8 @@ export class TrackerV2Hub extends Context.Service<
     readonly workDetail: (
       input: TrackerV2WorkDetailInput,
     ) => Reply<typeof TrackerV2WorkDetailResult>;
+    readonly workPanel: (input: TrackerV2WorkPanelInput) => Reply<typeof TrackerV2WorkPanelResult>;
+    readonly workSeen: (input: TrackerV2WorkSeenInput) => Reply<typeof TrackerV2WorkSeenResult>;
     readonly workCreate: (input: TrackerV2WorkCreateInput) => Reply<typeof TrackerV2WorkResult>;
     readonly workUpdate: (input: TrackerV2WorkUpdateInput) => Reply<typeof TrackerV2WorkResult>;
     readonly inbox: (input: TrackerV2InboxInput) => Reply<typeof TrackerV2InboxResult>;
@@ -183,8 +189,17 @@ const make = Effect.fn("TrackerV2Hub.make")(function* (options: {
     workList: Effect.fn("TrackerV2Hub.workList")((query) =>
       send(get("/work", query), TrackerV2WorkListResult),
     ),
-    workDetail: Effect.fn("TrackerV2Hub.workDetail")(({ id }) =>
-      send(get(`/work/${segment(id)}`), TrackerV2WorkDetailResult),
+    workDetail: Effect.fn("TrackerV2Hub.workDetail")(({ id, ...query }) =>
+      send(get(`/work/${segment(id)}`, query), TrackerV2WorkDetailResult),
+    ),
+    workPanel: Effect.fn("TrackerV2Hub.workPanel")(({ id, limit }) =>
+      send(
+        get(`/work/${segment(id)}/panel`, { limit: limit?.toString() }),
+        TrackerV2WorkPanelResult,
+      ),
+    ),
+    workSeen: Effect.fn("TrackerV2Hub.workSeen")(({ id, ...body }) =>
+      send(post(`/work/${segment(id)}/seen`, body), TrackerV2WorkSeenResult),
     ),
     workCreate: Effect.fn("TrackerV2Hub.workCreate")((body) =>
       send(post("/work", body), TrackerV2WorkResult),

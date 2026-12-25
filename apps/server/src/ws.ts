@@ -3756,6 +3756,8 @@ export const layerWsRpc = (
         [WS_METHODS.trackerV2UpdateDomain]: (input) => trackerV2.updateDomain(input),
         [WS_METHODS.trackerV2WorkList]: (input) => trackerV2.workList(input),
         [WS_METHODS.trackerV2WorkDetail]: (input) => trackerV2.workDetail(input),
+        [WS_METHODS.trackerV2WorkPanel]: (input) => trackerV2.workPanel(input),
+        [WS_METHODS.trackerV2WorkSeen]: (input) => trackerV2.workSeen(input),
         [WS_METHODS.trackerV2WorkCreate]: (input) =>
           trackerV2
             .workCreate(input)

@@ -120,6 +120,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.trackerV2UpdateDomain]: "tracker",
   [WS_METHODS.trackerV2WorkList]: "tracker",
   [WS_METHODS.trackerV2WorkDetail]: "tracker",
+  [WS_METHODS.trackerV2WorkPanel]: "tracker",
+  [WS_METHODS.trackerV2WorkSeen]: "tracker",
   [WS_METHODS.trackerV2WorkCreate]: "tracker",
   [WS_METHODS.trackerV2WorkUpdate]: "tracker",
   [WS_METHODS.trackerV2Inbox]: "tracker",

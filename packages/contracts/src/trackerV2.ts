@@ -213,7 +213,11 @@ export const TrackerV2WorkListResult = Schema.Struct({
   items: Schema.Array(TrackerV2WorkSummary),
 });
 
-export const TrackerV2WorkDetailInput = Schema.Struct({ id: TrimmedNonEmptyString });
+export const TrackerV2WorkDetailInput = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  /** `full` asks for every raw event; without it the hub may answer with results alone. */
+  log: Schema.optionalKey(Schema.Literal("full")),
+});
 export type TrackerV2WorkDetailInput = typeof TrackerV2WorkDetailInput.Type;
 export const TrackerV2WorkDetailResult = Schema.Struct({
   schemaVersion,
@@ -222,11 +226,70 @@ export const TrackerV2WorkDetailResult = Schema.Struct({
   events: Schema.Array(TrackerV2Event),
 });
 
+/** An open question on another work item, for the orchestrator that waits on it. */
+export const TrackerV2WaitingAsk = Schema.Struct({
+  workId: Schema.String,
+  title: Schema.String,
+  ask: Schema.String,
+  createdAt: Schema.String,
+});
+export type TrackerV2WaitingAsk = typeof TrackerV2WaitingAsk.Type;
+
+/**
+ * One outcome the hub drew from the log. `kind` and `state` stay plain strings, so a hub that
+ * names a new one does not cost an older T3 the whole panel.
+ */
+export const TrackerV2WorkOutcome = Schema.Struct({
+  id: Schema.Number,
+  at: Schema.String,
+  kind: Schema.String,
+  state: Schema.NullOr(Schema.String),
+  headline: Schema.String,
+  detail: Schema.String,
+  refs: Schema.Array(TrackerV2EventRef),
+});
+export type TrackerV2WorkOutcome = typeof TrackerV2WorkOutcome.Type;
+
+const TrackerV2Seen = Schema.Struct({ eventId: Schema.Number, at: Schema.String });
+
+export const TrackerV2WorkPanelInput = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  /** How many results to send, newest first. */
+  limit: Schema.optionalKey(
+    Schema.Int.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(500)),
+  ),
+});
+export type TrackerV2WorkPanelInput = typeof TrackerV2WorkPanelInput.Type;
+export const TrackerV2WorkPanelResult = Schema.Struct({
+  schemaVersion,
+  work: TrackerV2WorkSummary,
+  now: Schema.String,
+  next: Schema.NullOr(Schema.Struct({ text: Schema.String, source: Schema.String })),
+  asks: Schema.Array(TrackerV2Ask),
+  grants: Schema.Array(TrackerPermissionGrantSummary),
+  waiting: Schema.Array(TrackerV2WaitingAsk),
+  results: Schema.Array(TrackerV2WorkOutcome),
+  resultCount: Schema.Number,
+  eventCount: Schema.Number,
+  planUpdatedAt: Schema.NullOr(Schema.String),
+  seen: Schema.NullOr(TrackerV2Seen),
+});
+export type TrackerV2WorkPanelResult = typeof TrackerV2WorkPanelResult.Type;
+
+/** Marks everything up to `eventId` as read. The hub never moves the mark backwards. */
+export const TrackerV2WorkSeenInput = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  eventId: Schema.Number,
+});
+export type TrackerV2WorkSeenInput = typeof TrackerV2WorkSeenInput.Type;
+export const TrackerV2WorkSeenResult = Schema.Struct({ schemaVersion, seen: TrackerV2Seen });
+
 const workPatchFields = {
   tag: Schema.optionalKey(Schema.String),
   status: Schema.optionalKey(TrackerV2WorkStatus),
   summary: Schema.optionalKey(Schema.String),
   plan: Schema.optionalKey(Schema.String),
+  next: Schema.optionalKey(Schema.NullOr(Schema.String)),
   parentId: Schema.optionalKey(Schema.NullOr(Schema.String)),
   session: Schema.optionalKey(Schema.NullOr(TrackerV2SessionRef)),
   actor: Schema.optionalKey(TrackerV2Actor),
