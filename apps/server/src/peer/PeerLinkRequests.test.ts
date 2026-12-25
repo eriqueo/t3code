@@ -617,14 +617,15 @@ it.live("a withdrawn permission request stops asking though its thread never hea
       const waits = a.orchestrator
         .getThreadShell(threadId)
         .pipe(Effect.map((shell) => shell?.pendingRuntimeRequest != null));
-      const settle = (status: "pending" | "revoked", id = grant.grantId) =>
+      const settle = (status: "pending" | "approved" | "revoked", id = grant.grantId) =>
         settlePermissionCard(a.orchestrator, { ...grant, grantId: id, threadId, status });
 
       yield* settle("pending");
       yield* settle("revoked", "pg_other");
       expect(yield* waits).toBe(true);
       yield* settle("revoked");
-      yield* settle("revoked");
+      // An older read that arrives late.
+      yield* settle("approved");
       expect(yield* waits).toBe(false);
       const { turnItems, messages } = yield* a.orchestrator.getThreadProjection(threadId);
       expect(turnItems.find((item) => item.id === turnItemId)).toMatchObject({

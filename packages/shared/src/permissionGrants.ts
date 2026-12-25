@@ -10,15 +10,17 @@ const decodeOperation = Schema.decodeSync(TrackerV2GrantOperation);
 const decodeGrants = Schema.decodeUnknownSync(TrackerV2GrantsResult);
 const decodeGrant = Schema.decodeUnknownSync(TrackerPermissionGrantSummary);
 
-/** Starts the message of an error Tracker answered with, as opposed to no answer. */
+/** Starts the message when Tracker said no, as opposed to failing or not answering. */
 export const GRANT_REFUSED = "Tracker refused the grant request";
 
-export const grantOperationError = () =>
-  new TrackerV2Error({
-    reason: "unreachable",
+export const grantOperationError = (cause: unknown) => {
+  const refused = cause instanceof Error && cause.message.startsWith(GRANT_REFUSED);
+  return new TrackerV2Error({
+    reason: refused ? "refused" : "unreachable",
     status: null,
-    detail: "Tracker approval endpoint unavailable.",
+    detail: refused ? cause.message : "Tracker approval endpoint unavailable.",
   });
+};
 
 // Tracker checks the operator's peer address. Only the operator's client can go through
 // Caddy, which supplies the approval token without giving it to T3 or the requesting agent.
@@ -54,6 +56,7 @@ export async function requestPermissionGrants(
   if (response.headers.get("X-Hwc-Tracker-Proxy") !== "1") {
     throw new Error("Tracker approval endpoint unavailable.");
   }
+  if (response.status >= 500) throw new Error(`Tracker failed (HTTP ${response.status}).`);
   if (!response.ok) throw new Error(`${GRANT_REFUSED} (HTTP ${response.status}).`);
   const payload: unknown = await response.json();
   if (operation === "pending") return decodeGrants(payload);

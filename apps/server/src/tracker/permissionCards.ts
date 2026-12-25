@@ -23,6 +23,9 @@ export function toIsoTimestamp(value: number | string | null | undefined): strin
   return typeof value === "string" && value.trim().length > 0 ? value : null;
 }
 
+/** A grant only moves forward, so a slow read that lost the race cannot take its card back. */
+const ORDER = ["pending", "approved", "exhausted", "expired", "denied", "revoked"] as const;
+
 /**
  * Copy a grant's status from Tracker onto its chat card. A card is recorded as pending and
  * marks its thread as waiting on the user, so it must stop once the grant is decided,
@@ -49,7 +52,7 @@ export const settlePermissionCard = Effect.fn("settlePermissionCard")(
       card === undefined ||
       card.runId === null ||
       card.nodeId === null ||
-      card.permissionStatus === grant.status
+      ORDER.indexOf(card.permissionStatus) >= ORDER.indexOf(grant.status)
     ) {
       return;
     }

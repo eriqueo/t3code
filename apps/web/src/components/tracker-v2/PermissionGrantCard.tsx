@@ -170,7 +170,8 @@ export function PermissionGrantCard(props: {
   const resource = liveGrant?.resource ?? grant.resource;
   const ttlSeconds = liveGrant?.ttlSeconds ?? grant.ttlSeconds;
   const maxUses = liveGrant !== null ? liveGrant.maxUses : grant.maxUses;
-  const uses = liveGrant?.uses ?? grant.uses ?? 0;
+  // A stored chat card has no use count; an exhausted one has used them all.
+  const uses = liveGrant?.uses ?? grant.uses ?? (status === "exhausted" ? (maxUses ?? 0) : 0);
   const expiresAt = liveGrant !== null ? liveGrant.expiresAt : (grant.expiresAt ?? null);
   const revokedAt = liveGrant !== null ? liveGrant.revokedAt : (grant.revokedAt ?? null);
   const decidedAt = liveGrant !== null ? liveGrant.decidedAt : (grant.decidedAt ?? null);
