@@ -17,6 +17,7 @@ import {
 import { useId, useState } from "react";
 
 import { Button } from "../ui/button";
+import { GRANT_REFUSED } from "@t3tools/shared/permissionGrants";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 import { trackerV2Environment, runGrantOperation } from "~/state/trackerV2";
@@ -194,8 +195,13 @@ export function PermissionGrantCard(props: {
             }
           : { grantId, decision },
       );
-    } catch {
-      setDecisionError(gt`The tracker hub did not answer.`);
+    } catch (cause) {
+      // The desktop bridge keeps only an error's text, so both paths are told apart by it.
+      setDecisionError(
+        String(cause).includes(GRANT_REFUSED)
+          ? gt`Tracker refused this. The request may no longer be open.`
+          : gt`The tracker hub did not answer.`,
+      );
     }
     // Even a lost response may have committed. Re-read, never repeat the decision.
     refreshGrant();
@@ -216,6 +222,25 @@ export function PermissionGrantCard(props: {
   const revokedText = formatTimestamp(revokedAt);
   const decidedText = formatTimestamp(decidedAt);
   const contextLabel = grant.project ?? null;
+
+  if (status === "denied" || status === "revoked" || status === "expired") {
+    const at = status === "denied" ? decidedText : status === "revoked" ? revokedText : expiryText;
+    return (
+      <p
+        data-v2-item-type={itemTypeAttr}
+        data-grant-id={grant.id}
+        data-grant-status={status}
+        className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
+      >
+        <StatusIcon className="size-3.5 shrink-0" aria-hidden />
+        <span className="shrink-0 font-medium">{meta.label}</span>
+        <span className="min-w-0 truncate">
+          {enforcer} · {action}
+        </span>
+        {at ? <span className="shrink-0">{at}</span> : null}
+      </p>
+    );
+  }
 
   return (
     <section
@@ -396,33 +421,7 @@ export function PermissionGrantCard(props: {
             {busyAction === "revoke" ? gt`Revoking…` : gt`Revoke`}
           </Button>
         </div>
-      ) : (
-        <p className="border-t border-border/60 pt-2 text-xs wrap-anywhere text-muted-foreground">
-          {status === "revoked" ? (
-            revokedText ? (
-              <T>
-                Revoked at <Var>{revokedText}</Var>. Future enforcer checks will be refused.
-              </T>
-            ) : (
-              <T>Revoked. Future enforcer checks will be refused.</T>
-            )
-          ) : status === "denied" ? (
-            decidedText ? (
-              <T>
-                Denied at <Var>{decidedText}</Var>.
-              </T>
-            ) : (
-              <T>Denied.</T>
-            )
-          ) : expiryText ? (
-            <T>
-              Expired at <Var>{expiryText}</Var>.
-            </T>
-          ) : (
-            <T>Expired.</T>
-          )}
-        </p>
-      )}
+      ) : null}
     </section>
   );
 }

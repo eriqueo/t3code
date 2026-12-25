@@ -10,6 +10,9 @@ const decodeOperation = Schema.decodeSync(TrackerV2GrantOperation);
 const decodeGrants = Schema.decodeUnknownSync(TrackerV2GrantsResult);
 const decodeGrant = Schema.decodeUnknownSync(TrackerPermissionGrantSummary);
 
+/** Starts the message of an error Tracker answered with, as opposed to no answer. */
+export const GRANT_REFUSED = "Tracker refused the grant request";
+
 export const grantOperationError = () =>
   new TrackerV2Error({
     reason: "unreachable",
@@ -51,7 +54,7 @@ export async function requestPermissionGrants(
   if (response.headers.get("X-Hwc-Tracker-Proxy") !== "1") {
     throw new Error("Tracker approval endpoint unavailable.");
   }
-  if (!response.ok) throw new Error(`Tracker refused the grant request (HTTP ${response.status}).`);
+  if (!response.ok) throw new Error(`${GRANT_REFUSED} (HTTP ${response.status}).`);
   const payload: unknown = await response.json();
   if (operation === "pending") return decodeGrants(payload);
   const grant = decodeGrant(payload);

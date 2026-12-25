@@ -56,6 +56,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinkRequests from "./PeerLinkRequests.ts";
 import * as PermissionRequests from "../tracker/PermissionRequests.ts";
+import { settlePermissionCard } from "../tracker/permissionCards.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import {
   descriptorOf,
@@ -583,6 +584,54 @@ it.live("a permission card keeps asking after the run until the user answers or 
         ],
       });
       expect(yield* shellRequest).toBeNull();
+    }),
+  ),
+);
+
+it.live("a withdrawn permission request stops asking though its thread never hears of it", () =>
+  withBoth((a) =>
+    Effect.gen(function* () {
+      yield* seedThread(a);
+      const grant = {
+        grantId: "pg_card",
+        enforcer: "operator-exec",
+        action: "policy-activate",
+        resource: "manifest/test",
+        scopeHash: "scope",
+        ttlSeconds: 3600,
+        maxUses: 1,
+        reason: "Turn on the reviewed commands.",
+      };
+      const turnItemId = TurnItemId.make("turn-item:permission-card");
+      yield* a.orchestrator.dispatch({
+        ...grant,
+        type: "permission_request.record",
+        commandId: CommandId.make("command:permission-card"),
+        threadId,
+        runId,
+        nodeId: rootNode,
+        turnItemId,
+        permissionStatus: "pending",
+      });
+      yield* endRun(a);
+      const waits = a.orchestrator
+        .getThreadShell(threadId)
+        .pipe(Effect.map((shell) => shell?.pendingRuntimeRequest != null));
+      const settle = (status: "pending" | "revoked", id = grant.grantId) =>
+        settlePermissionCard(a.orchestrator, { ...grant, grantId: id, threadId, status });
+
+      yield* settle("pending");
+      yield* settle("revoked", "pg_other");
+      expect(yield* waits).toBe(true);
+      yield* settle("revoked");
+      yield* settle("revoked");
+      expect(yield* waits).toBe(false);
+      const { turnItems, messages } = yield* a.orchestrator.getThreadProjection(threadId);
+      expect(turnItems.find((item) => item.id === turnItemId)).toMatchObject({
+        permissionStatus: "revoked",
+        status: "cancelled",
+      });
+      expect(messages.filter((message) => message.creationSource === "server")).toEqual([]);
     }),
   ),
 );

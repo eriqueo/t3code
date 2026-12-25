@@ -67,3 +67,20 @@ it("keeps a reason that no enforcer checks collapsed as untrusted", async () => 
   expect(details?.open).toBe(false);
   expect(details?.querySelector("summary")?.textContent).toBe("Agent reason (untrusted)");
 });
+
+it.each(["denied", "revoked", "expired"] as const)(
+  "shrinks a %s request to one line with nothing to press",
+  async (status) => {
+    await using screen = await render(
+      <PermissionGrantCard
+        environmentId={environmentId}
+        pollOnMount={false}
+        grant={pendingGrant({ status })}
+      />,
+    );
+    const card = screen.container.querySelector<HTMLElement>(`[data-grant-status="${status}"]`);
+    expect(card?.tagName).toBe("P");
+    expect(card?.textContent).toContain("operator-exec · borg-archive-then-delete");
+    expect(screen.container.querySelector("button")).toBeNull();
+  },
+);
