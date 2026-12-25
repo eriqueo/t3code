@@ -3022,6 +3022,80 @@ const writeHtmlRenderRun = Effect.fn("test.writeHtmlRenderRun")(function* (input
 });
 
 it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
+  it.effect.each([
+    { name: "an empty parent with a used side chat", sideChat: "used" },
+    { name: "an empty parent with an unused side chat", sideChat: "unused" },
+    { name: "an unused leaf", sideChat: null },
+  ])("guards deletion of $name", ({ name, sideChat }) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const key = `guarded-delete:${name}`;
+      const projectId = ProjectId.make(`${key}:project`);
+      const threadId = ThreadId.make(`${key}:target`);
+      const sideChatId = ThreadId.make(`${key}:side-chat`);
+      yield* seedProject({
+        projectId,
+        title: "Guarded deletion project",
+        workspaceRoot: process.cwd(),
+        defaultModelSelection: modelSelection,
+        createdAt: DateTime.formatIso(yield* DateTime.now),
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${key}:create`),
+        threadId,
+        projectId,
+        title: "Empty draft",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      if (sideChat !== null) {
+        yield* orchestrator.dispatch({
+          type: "thread.fork",
+          commandId: CommandId.make(`${key}:fork`),
+          sourceThreadId: threadId,
+          targetThreadId: sideChatId,
+          sideChat: true,
+          sourcePoint: { type: "latest_stable" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+      }
+      if (sideChat === "used") {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${key}:message`),
+          threadId: sideChatId,
+          messageId: MessageId.make(`${key}:message`),
+          text: "Keep this side chat",
+          attachments: [],
+          dispatchMode: { type: "defer_start" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+      }
+
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make(`${key}:delete`),
+        threadId,
+        onlyIfUnused: true,
+      });
+
+      const target = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(target.thread.deletedAt !== null, sideChat !== "used", "target deletion");
+      if (sideChat !== null) {
+        const side = yield* orchestrator.getThreadProjection(sideChatId);
+        assert.equal(side.thread.deletedAt !== null, sideChat === "unused", "side chat deletion");
+      }
+    }),
+  );
+
   it.effect("deleting a thread deletes nested and archived subagent threads", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

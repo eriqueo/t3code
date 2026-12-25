@@ -176,6 +176,8 @@ interface HarnessOptions {
   /** What each checkout's remotes resolve to, by its path. */
   readonly checkouts?: Readonly<Record<string, OrchestrationProjectShell["repositoryIdentity"]>>;
   readonly localOnlyCheckouts?: ReadonlyArray<string>;
+  /** Older lookups still cached, which only a refresh replaces with `checkouts`. */
+  readonly cachedCheckouts?: HarnessOptions["checkouts"];
 }
 
 const NO_GUIDE: PullRequestReviewGuideResult = { guide: null, run: null, currentHeadSha: "head-1" };
@@ -199,6 +201,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       yield* Ref.update(commands, (recorded) => [...recorded, command]);
       return { sequence: 1, storedEvents: [] };
     });
+  const cached = new Map(Object.entries(options.cachedCheckouts ?? {}));
   const layerDependencies = Layer.mergeAll(
     Layer.mock(PullRequestWatchService.PullRequestWatchService)({}),
     Layer.mock(ProjectService.ProjectService)({
@@ -250,7 +253,12 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
         }),
     }),
     Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
-      resolve: (cwd) => Effect.succeed(options.checkouts?.[cwd] ?? null),
+      resolve: (cwd, lookup) =>
+        Effect.sync(() => {
+          if (lookup?.refresh || !cached.has(cwd))
+            cached.set(cwd, options.checkouts?.[cwd] ?? null);
+          return cached.get(cwd) ?? null;
+        }),
       hasOnlyLocalRemotes: (cwd) =>
         Effect.succeed(options.localOnlyCheckouts?.includes(cwd) ?? false),
     }),
@@ -295,6 +303,7 @@ function recordingForge() {
     comment: record("respond"),
     submitReview: record("review"),
     runAction: record("merge"),
+    rerunChecks: (ref) => record("rerun")(ref).pipe(Effect.as([])),
     summary: () => Effect.succeed({ state: "merged" } as never),
   };
   return { writes, pullRequests };
@@ -1780,6 +1789,109 @@ describe("source control tools", () => {
       }),
     );
 
+    // The project's repository, as the thread's own folder or worktree has it.
+    const worktree = "/workspace/worktree";
+    const inWorktree = { ...makeThread([]), worktreePath: worktree };
+    const own = (host: string, provider: string) => checkout(host, "t3tools/t3code", provider);
+    // Azure DevOps names a repository by its bare name, and its old host spells the key otherwise.
+    const legacyAzure: OrchestrationProjectShell["repositoryIdentity"] = {
+      canonicalKey: "contoso.visualstudio.com/project/_git/repo",
+      displayName: "project/_git/repo",
+      name: "repo",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "https://contoso.visualstudio.com/project/_git/repo",
+      },
+      provider: SourceControlProviderKind.make("azure-devops"),
+    };
+
+    it.effect.each([
+      {
+        folder: "its worktree on the project's forge",
+        thread: inWorktree,
+        cwd: worktree,
+        identity: root.repositoryIdentity,
+        url: "https://github.com/t3tools/t3code/pull/7",
+      },
+      {
+        folder: "its worktree on another forge",
+        thread: inWorktree,
+        cwd: worktree,
+        identity: own("gitlab.com", "gitlab"),
+        url: "https://gitlab.com/t3tools/t3code/-/merge_requests/7",
+      },
+      {
+        folder: "the project folder moved to another forge",
+        thread: makeThread([]),
+        cwd: root.workspaceRoot,
+        identity: own("gitlab.com", "gitlab"),
+        url: "https://gitlab.com/t3tools/t3code/-/merge_requests/7",
+      },
+      {
+        folder: "a legacy Azure DevOps project folder",
+        thread: makeThread([]),
+        cwd: root.workspaceRoot,
+        identity: legacyAzure,
+        project: makeProject(legacyAzure),
+        repository: "repo",
+        written: "contoso/project/_git/repo",
+        url: "https://dev.azure.com/contoso/project/_git/repo/pullrequest/7",
+      },
+    ])(
+      "writes the project's repository where $folder reads it",
+      ({ thread, cwd, identity, project, repository, written, url }) =>
+        Effect.gen(function* () {
+          const { harness, writes } = yield* readsAndWrites({
+            thread,
+            checkouts: { [cwd]: identity },
+            ...(project === undefined ? {} : { project }),
+          });
+          const target = { repository: repository ?? "T3Tools/T3Code", number: 7 };
+          expect(yield* harness.call("pull_request_read", target)).toMatchObject({ url });
+          for (const { call } of WRITES) {
+            expect(yield* call(harness, target)).toMatchObject({ url });
+          }
+          expect(writes).toEqual(writtenTo(new URL(url).host, written ?? "t3tools/t3code", 7));
+        }),
+    );
+
+    it.effect.each([
+      {
+        case: "its worktree cannot be identified",
+        thread: inWorktree,
+        checkouts: {},
+        local: "project-unreadable",
+      },
+      {
+        case: "the PR it linked is on another forge than its worktree",
+        thread: { ...makeThread([makeLink(7)]), worktreePath: worktree },
+        checkouts: { [worktree]: own("gitlab.com", "gitlab") },
+        local: "several-repositories",
+      },
+      {
+        case: "its branch PR is on another forge than its worktree",
+        thread: { ...branchThread, worktreePath: worktree },
+        checkouts: { [worktree]: own("gitlab.com", "gitlab") },
+        number: 3,
+        local: "several-repositories",
+      },
+    ])("writes nothing when $case", ({ thread, checkouts, number, local }) =>
+      Effect.gen(function* () {
+        const forge = recordingForge();
+        const harness = yield* makeHarness({ thread, checkouts, pullRequests: forge.pullRequests });
+        const target = { repository: "t3tools/t3code", number: number ?? 7 };
+        for (const { call } of [
+          ...WRITES,
+          { call: (on: Harness, at: WriteTarget) => on.call("ci_rerun", at) },
+        ]) {
+          const error = yield* call(harness, target).pipe(Effect.flip);
+          expect(error).toMatchObject({ local });
+        }
+        expect(forge.writes).toEqual([]);
+      }),
+    );
+
     // The branch's PR as the thread recorded it: by status sync, or when the thread opened it.
     const recorded = {
       ...branchThread,
@@ -1937,6 +2049,319 @@ describe("source control tools", () => {
         expect(forge.writes).toEqual([]);
       }),
     );
+
+    const EVERY_WRITE = [
+      ...WRITES,
+      { write: "rerun", call: (on: Harness, at: WriteTarget) => on.call("ci_rerun", at) },
+    ];
+    const azure = (key: string): NonNullable<OrchestrationProjectShell["repositoryIdentity"]> => {
+      const path = key.slice(key.indexOf("/") + 1);
+      return {
+        canonicalKey: key,
+        displayName: path,
+        name: path.split("/").at(-1)!,
+        locator: { source: "git-remote", remoteName: "origin", remoteUrl: `https://${key}` },
+        provider: SourceControlProviderKind.make("azure-devops"),
+      };
+    };
+    const services = azure("dev.azure.com/contoso/project/_git/repo");
+    const azureLink = (repository: string) =>
+      makeLink(7, {
+        host: "dev.azure.com",
+        repository,
+        url: `https://dev.azure.com/${repository}/pullrequest/7`,
+      });
+
+    it.effect.each([
+      {
+        case: "its worktree is on an Azure DevOps Server",
+        identity: azure("tfs.acme.com/collection/project/_git/repo"),
+      },
+      {
+        case: "its worktree is in another Azure project",
+        identity: azure("dev.azure.com/contoso/other/_git/repo"),
+      },
+    ])("writes nothing by a bare name recorded at its full path when $case", ({ identity }) =>
+      Effect.gen(function* () {
+        const { harness, writes } = yield* readsAndWrites({
+          project: makeProject(services),
+          thread: {
+            ...makeThread([azureLink("contoso/project/_git/repo")]),
+            worktreePath: worktree,
+          },
+          checkouts: { [root.workspaceRoot]: services, [worktree]: identity },
+        });
+        for (const { call } of EVERY_WRITE) {
+          const error = yield* call(harness, { repository: "repo", number: 7 }).pipe(Effect.flip);
+          expect(error).toMatchObject({ local: "several-repositories" });
+        }
+        expect(writes).toEqual([]);
+      }),
+    );
+
+    it.effect.each([
+      { records: "another Azure project's", links: ["contoso/other/_git/repo"] },
+      {
+        records: "two Azure projects'",
+        links: ["contoso/project/_git/repo", "contoso/other/_git/repo"],
+      },
+    ])(
+      "needs the full path once the thread recorded $records repository of that name",
+      ({ links }) =>
+        Effect.gen(function* () {
+          const { harness, writes } = yield* readsAndWrites({
+            project: makeProject(services),
+            thread: makeThread(links.map(azureLink)),
+            checkouts: { [root.workspaceRoot]: services },
+          });
+          for (const { call } of EVERY_WRITE) {
+            const error = yield* call(harness, { repository: "repo", number: 7 }).pipe(Effect.flip);
+            expect(error).toMatchObject({ local: "several-repositories" });
+          }
+          expect(writes).toEqual([]);
+          const full = { repository: "contoso/other/_git/repo", number: 7 };
+          const url = "https://dev.azure.com/contoso/other/_git/repo/pullrequest/7";
+          expect(yield* harness.call("pull_request_read", full)).toMatchObject({ url });
+          for (const { call } of WRITES) expect(yield* call(harness, full)).toMatchObject({ url });
+          expect(writes).toEqual(writtenTo("dev.azure.com", "contoso/other/_git/repo", 7));
+        }),
+    );
+
+    it.effect("writes a bare name only a recorded PR knows at that PR's address", () =>
+      Effect.gen(function* () {
+        const web = azure("dev.azure.com/contoso/project/_git/web");
+        const { harness, writes } = yield* readsAndWrites({
+          project: makeProject(web),
+          thread: makeThread([azureLink("contoso/other/_git/repo")]),
+          checkouts: { [root.workspaceRoot]: web },
+        });
+        const target = { repository: "repo", number: 7 };
+        const url = "https://dev.azure.com/contoso/other/_git/repo/pullrequest/7";
+        expect(yield* harness.call("pull_request_read", target)).toMatchObject({ url });
+        for (const { call } of WRITES) expect(yield* call(harness, target)).toMatchObject({ url });
+        expect(writes).toEqual(writtenTo("dev.azure.com", "contoso/other/_git/repo", 7));
+      }),
+    );
+
+    it.effect("writes nothing for a bare name two nested Azure repositories share", () =>
+      Effect.gen(function* () {
+        const options = nested(["one", "two"]);
+        const { harness, writes } = yield* readsAndWrites({
+          project: options.project,
+          checkouts: {
+            [root.workspaceRoot]: root.repositoryIdentity,
+            [`${root.workspaceRoot}/one`]: services,
+            [`${root.workspaceRoot}/two`]: azure("dev.azure.com/contoso/other/_git/repo"),
+          },
+        });
+        const target = { repository: "repo", number: 7 };
+        for (const { call } of EVERY_WRITE) {
+          const error = yield* call(harness, target).pipe(Effect.flip);
+          expect(error).toMatchObject({ local: "several-repositories" });
+        }
+        const read = yield* harness.call("pull_request_read", target).pipe(Effect.flip);
+        expect(read).toMatchObject({ local: "several-repositories" });
+        expect(writes).toEqual([]);
+      }),
+    );
+
+    it.effect.each([
+      { name: "its bare name", target: { repository: "repo", number: 7 } },
+      {
+        name: "the path reads report",
+        target: { repository: "contoso/project/_git/repo", number: 7 },
+      },
+      {
+        name: "that path in other case",
+        target: { repository: "Contoso/Project/_git/Repo", number: 7 },
+      },
+      { name: "its legacy path", target: { repository: "project/_git/repo", number: 7 } },
+      { name: "a number alone", target: { number: 7 } },
+      { name: "the branch's recorded PR", target: {} },
+    ])("reads and writes a legacy Azure repository named by $name", ({ target }) =>
+      Effect.gen(function* () {
+        const url = "https://dev.azure.com/contoso/project/_git/repo/pullrequest/7";
+        const { harness, writes } = yield* readsAndWrites({
+          project: makeProject(legacyAzure),
+          thread: {
+            ...branchThread,
+            branchPullRequest: {
+              ...azureLink("contoso/project/_git/repo"),
+              projectId: PROJECT_ID,
+            },
+          },
+          checkouts: { [root.workspaceRoot]: legacyAzure },
+        });
+        expect(yield* harness.call("pull_request_read", target)).toMatchObject({ url });
+        for (const { call } of WRITES) expect(yield* call(harness, target)).toMatchObject({ url });
+        expect(writes).toEqual(writtenTo("dev.azure.com", "contoso/project/_git/repo", 7));
+      }),
+    );
+
+    const moved = own("gitlab.com", "gitlab");
+    const movedUrl = "https://gitlab.com/t3tools/t3code/-/merge_requests/7";
+    const byNameAndNumber = [
+      { by: "name and number", target: { repository: "t3tools/t3code", number: 7 } },
+      { by: "number alone", target: { number: 7 } },
+    ];
+
+    it.effect.each(byNameAndNumber)(
+      "reads and writes by $by where the remote points now, not where it was cached",
+      ({ target }) =>
+        Effect.gen(function* () {
+          const { harness, writes } = yield* readsAndWrites({
+            checkouts: { [root.workspaceRoot]: moved },
+            cachedCheckouts: { [root.workspaceRoot]: root.repositoryIdentity },
+          });
+          expect(yield* harness.call("pull_request_read", target)).toMatchObject({ url: movedUrl });
+          for (const { call } of WRITES) {
+            expect(yield* call(harness, target)).toMatchObject({ url: movedUrl });
+          }
+          expect(writes).toEqual(writtenTo("gitlab.com", "t3tools/t3code", 7));
+        }),
+    );
+
+    it.effect.each(byNameAndNumber)(
+      "writes nothing by $by once the remote changed after the read, until it is read again",
+      ({ target }) =>
+        Effect.gen(function* () {
+          const checkouts = { [root.workspaceRoot]: root.repositoryIdentity };
+          const { harness, writes } = yield* readsAndWrites({ checkouts });
+          expect(yield* harness.call("pull_request_read", target)).toMatchObject({
+            host: "github.com",
+          });
+          checkouts[root.workspaceRoot] = moved;
+          // Retrying does not get through: only a read shows the agent the new target.
+          for (const { call } of [...EVERY_WRITE, ...EVERY_WRITE]) {
+            const error = yield* call(harness, target).pipe(Effect.flip);
+            expect(error).toMatchObject({ local: "repository-unmatched" });
+          }
+          expect(writes).toEqual([]);
+          expect(yield* harness.call("pull_request_read", target)).toMatchObject({ url: movedUrl });
+          for (const { call } of WRITES) yield* call(harness, target);
+          expect(writes).toEqual(writtenTo("gitlab.com", "t3tools/t3code", 7));
+        }),
+    );
+
+    it.effect.each([
+      {
+        read: "fails for the same PR",
+        attempted: { repository: "t3tools/t3code", number: 7 },
+        fails: true,
+      },
+      {
+        read: "shows a different PR number",
+        attempted: { repository: "t3tools/t3code", number: 8 },
+        fails: false,
+      },
+      {
+        read: "shows a different repository",
+        attempted: { repository: "other/repo", number: 7 },
+        fails: false,
+      },
+    ])(
+      "keeps the original PR binding when a read after a remote change $read",
+      ({ attempted, fails }) =>
+        Effect.gen(function* () {
+          const target = { repository: "t3tools/t3code", number: 7 };
+          const checkouts = { [root.workspaceRoot]: root.repositoryIdentity };
+          const forge = recordingForge();
+          let failRead = false;
+          const harness = yield* makeHarness({
+            checkouts,
+            pullRequests: {
+              ...forge.pullRequests,
+              activity: () =>
+                failRead
+                  ? Effect.fail(
+                      new PullRequestOperationError({
+                        operation: "activity",
+                        detail: "PR not found",
+                        reason: "not-found",
+                      }),
+                    )
+                  : Effect.succeed(activity),
+            },
+            git: { pullRequestDetail: () => Effect.succeed(detail) },
+          });
+          expect(yield* harness.call("pull_request_read", target)).toMatchObject({
+            host: "github.com",
+            ...target,
+          });
+          checkouts[root.workspaceRoot] = moved;
+          failRead = fails;
+          const attempt = harness.call("pull_request_read", attempted);
+          if (fails) {
+            expect(yield* attempt.pipe(Effect.flip)).toMatchObject({
+              cause: { reason: "not-found" },
+            });
+          } else {
+            expect(yield* attempt).toMatchObject({ host: "gitlab.com", ...attempted });
+          }
+
+          const refused = yield* Effect.forEach(EVERY_WRITE, ({ call }) =>
+            call(harness, target).pipe(Effect.result),
+          );
+          expect(forge.writes).toEqual([]);
+          expect(refused).toMatchObject(
+            EVERY_WRITE.map(() => ({
+              _tag: "Failure",
+              failure: { local: "repository-unmatched" },
+            })),
+          );
+
+          failRead = false;
+          expect(yield* harness.call("pull_request_read", target)).toMatchObject({ url: movedUrl });
+          for (const { call } of EVERY_WRITE) {
+            expect(yield* call(harness, target)).toMatchObject({ url: movedUrl });
+          }
+          expect(forge.writes).toEqual(
+            EVERY_WRITE.map(({ write }) => ({
+              write,
+              projectId: PROJECT_ID,
+              host: "gitlab.com",
+              ...target,
+            })),
+          );
+        }),
+    );
+
+    it.effect("requires a fresh read when a number alone now names another repository", () =>
+      Effect.gen(function* () {
+        const target = { number: 7 };
+        const checkouts = { [root.workspaceRoot]: root.repositoryIdentity };
+        const { harness, writes } = yield* readsAndWrites({ checkouts });
+        expect(yield* harness.call("pull_request_read", target)).toMatchObject({
+          host: "github.com",
+          repository: "t3tools/t3code",
+        });
+        checkouts[root.workspaceRoot] = checkout("gitlab.com", "group/new", "gitlab");
+        expect(
+          yield* harness.call("pull_request_read", { repository: "other/repo", ...target }),
+        ).toMatchObject({ host: "gitlab.com", repository: "other/repo" });
+        const refused = yield* Effect.forEach(EVERY_WRITE, ({ call }) =>
+          call(harness, target).pipe(Effect.result),
+        );
+        expect(writes).toEqual([]);
+        expect(refused).toMatchObject(
+          EVERY_WRITE.map(() => ({ _tag: "Failure", failure: { local: "repository-unmatched" } })),
+        );
+        expect(yield* harness.call("pull_request_read", target)).toMatchObject({
+          host: "gitlab.com",
+          repository: "group/new",
+        });
+        for (const { call } of EVERY_WRITE) yield* call(harness, target);
+        expect(writes).toEqual(
+          EVERY_WRITE.map(({ write }) => ({
+            write,
+            projectId: PROJECT_ID,
+            host: "gitlab.com",
+            repository: "group/new",
+            ...target,
+          })),
+        );
+      }),
+    );
   });
 
   describe("a PR address recorded elsewhere, through the pull request service", () => {
@@ -2031,6 +2456,21 @@ describe("source control tools", () => {
           yield* call(harness, { repository: "t3tools/t3code", number: 5 });
         }
         expect(writes).toEqual(servedBy("git.acme.com", "t3tools/t3code", 5));
+      }),
+    );
+
+    it.effect("asks the SSH host again before a write, past its cached answer", () =>
+      Effect.gen(function* () {
+        let served = "https://github.com/t3tools/t3code/pull/3";
+        const { harness, writes } = yield* serve({
+          identity: sshRemote("git.acme.com", "t3tools/t3code", "github"),
+          thread: branchThread(makeLink(3)),
+          urlOf: () => served,
+        });
+        yield* harness.call("pull_request_read", {});
+        served = "https://git.acme.com/t3tools/t3code/pull/3";
+        for (const { call } of SERVICE_WRITES) yield* call(harness, {}).pipe(Effect.exit);
+        expect(writes).toEqual([]);
       }),
     );
 
