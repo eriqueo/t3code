@@ -74,9 +74,11 @@ The work's status also moves the conversation in the sidebar:
 
 It stays where it is while other open work is linked to it, when it belongs to a standing
 orchestrator, or when you pinned it or set **Auto-settle behavior** to **Never**. If you write in it,
-un-settle it or wake it after the status changed, that wins. Inactivity
-and merged pull requests do not settle a conversation that open work is linked to. After a restart, T3
-Code settles nothing for those reasons until it has reached the hub.
+un-settle it or wake it after the status changed, that wins. Linking open work to a settled
+conversation brings it back.
+
+Inactivity and merged pull requests do not settle a conversation that open work is linked to. While
+the hub is out of reach, they settle none.
 
 ## While the hub is out of reach
 

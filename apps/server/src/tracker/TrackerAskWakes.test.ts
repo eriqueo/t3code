@@ -291,12 +291,16 @@ it.effect("refuses callers that are not local and reports threads it cannot wake
 );
 
 const change = Effect.fn("change")(function* (
-  action: "settle" | "snooze" | "reopen",
-  options: { readonly since?: string; readonly headers?: Record<string, string> } = {},
+  action: "settle" | "snooze" | "reopen" | "unsettle",
+  options: {
+    readonly since?: string;
+    readonly unsettle?: boolean;
+    readonly headers?: Record<string, string>;
+  } = {},
 ) {
   const since = options.since ?? DateTime.formatIso(yield* DateTime.now);
   return yield* post(
-    { schemaVersion: 2, action, since, session },
+    { schemaVersion: 2, action, since, session, unsettle: options.unsettle ?? false },
     options.headers,
     "thread-lifecycle",
   );
@@ -334,8 +338,27 @@ it.effect("a status change puts a thread away, and a wake or a reopening brings 
     for (const action of ["settle", "snooze"] as const) {
       assert.deepStrictEqual(yield* change(action), applied);
     }
-    // The second change found the thread settled and left it there.
+    // The snooze found the thread settled by someone else and left it there.
     assert.isNull((yield* thread).snoozedUntil);
+
+    // Its own work went from finished to waiting. A repeat changes nothing.
+    yield* TestClock.adjust("1 second");
+    for (let time = 0; time < 2; time++) {
+      assert.deepStrictEqual(yield* change("snooze", { unsettle: true }), applied);
+      const waiting = yield* thread;
+      assert.strictEqual(waiting.settledOverride, "active");
+      assert.isNotNull(waiting.snoozedUntil);
+    }
+    // Newly linked work ends a settlement, not a snooze.
+    assert.deepStrictEqual(yield* change("unsettle"), applied);
+    assert.isNotNull((yield* thread).snoozedUntil);
+    yield* TestClock.adjust("1 second");
+    assert.deepStrictEqual(yield* change("settle"), applied);
+    assert.deepStrictEqual(yield* change("unsettle"), applied);
+    assert.strictEqual((yield* thread).settledOverride, "active");
+
+    yield* TestClock.adjust("1 second");
+    assert.deepStrictEqual(yield* change("settle"), applied);
     yield* post(wake);
     assert.isNull((yield* thread).settledOverride);
   }).pipe(Effect.provide(layer)),
@@ -426,6 +449,58 @@ it.effect("what the user did after the change wins", () =>
       threadId,
     });
     assert.deepStrictEqual(yield* change("settle"), notApplied("kept_by_user"));
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a pin or an auto-settle choice made while a change is applied wins", () =>
+  Effect.gen(function* () {
+    yield* createThread;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const random = yield* SecureRandom.SecureRandom;
+    for (const [command, field] of [
+      [{ type: "thread.pin" }, "pinnedAt"],
+      [{ type: "thread.auto-settle.set", enabled: false }, "autoSettleDisabledAt"],
+    ] as const) {
+      for (const action of ["settle", "snooze"] as const) {
+        yield* TestClock.adjust("1 second");
+        const refused = yield* TrackerThreadLifecycle.applyThreadLifecycle(
+          {
+            ...threads,
+            // The user acts between the reads and the command.
+            getThreadRecords: (...args: Parameters<typeof threads.getThreadRecords>) =>
+              threads.getThreadRecords(...args).pipe(
+                Effect.tap(() => TestClock.adjust("1 second")),
+                Effect.tap(() =>
+                  threads.dispatch({
+                    ...command,
+                    commandId: CommandId.make(`${command.type}:${action}`),
+                    threadId,
+                  }),
+                ),
+              ),
+          } as typeof threads,
+          random,
+          { schemaVersion: 2, action, since: yield* DateTime.now, session },
+        ).pipe(Effect.flip);
+        assert.strictEqual(refused._tag, "OrchestratorDispatchError");
+        const { thread } = yield* orchestrator.getThreadProjection(threadId);
+        assert.isNotNull(thread[field] ?? null);
+        assert.isNull(thread.settledOverride);
+        assert.isNull(thread.snoozedUntil ?? null);
+        for (const undo of [
+          { type: "thread.unpin" },
+          { type: "thread.auto-settle.set", enabled: true },
+        ] as const) {
+          yield* TestClock.adjust("1 second");
+          yield* threads.dispatch({
+            ...undo,
+            commandId: CommandId.make(`undo:${undo.type}:${command.type}:${action}`),
+            threadId,
+          });
+        }
+      }
+    }
   }).pipe(Effect.provide(layer)),
 );
 

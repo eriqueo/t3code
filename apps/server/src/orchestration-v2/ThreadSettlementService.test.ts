@@ -21,6 +21,7 @@ import {
   type PullRequestSummary,
   type ServerSettings as ContractServerSettings,
   type ServerSettingsPatch,
+  TrackerV2Error,
   type TrackerV2WorkSummary,
 } from "@t3tools/contracts";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
@@ -49,7 +50,7 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerActivation from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
-import * as TrackerThreadTitles from "../tracker/TrackerThreadTitles.ts";
+import * as TrackerV2Hub from "../tracker/TrackerV2Hub.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -484,6 +485,7 @@ interface HarnessOptions {
   readonly hasActiveSubprocess?: (input: { readonly threadId: string }) => Effect.Effect<boolean>;
   readonly currentThreads?: ReadonlyArray<OrchestrationV2AppThread>;
   readonly projections?: ProjectionStore.ProjectionStoreV2Shape;
+  readonly trackerWork?: () => ReadonlyArray<TrackerV2WorkSummary> | "unreachable";
 }
 
 const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options: HarnessOptions) {
@@ -629,6 +631,15 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
         Stream.tap((event) => Queue.offer(observedEvents, event.id)),
       ),
       dispatch,
+    }),
+    Layer.mock(TrackerV2Hub.TrackerV2Hub)({
+      workList: () =>
+        Effect.suspend(() => {
+          const items = options.trackerWork?.() ?? [];
+          return items === "unreachable"
+            ? Effect.fail(new TrackerV2Error({ reason: "unreachable", status: null, detail: "" }))
+            : Effect.succeed({ schemaVersion: 2 as const, items: [...items] });
+        }),
     }),
     Layer.mock(TerminalManager.TerminalManager)({
       closeOnSettle: (input) =>
@@ -903,37 +914,42 @@ describe("ThreadSettlementServiceV2 worker", () => {
   it.effect("leaves idle threads with open Tracker work, and orchestrators, to Tracker", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse(NOW));
-      const threads = ["untracked", "finished", "active", "waiting", "orchestrator"].map((id) =>
-        makeThread(id),
-      );
       const work = (id: string, status: TrackerV2WorkSummary["status"], threadId: string) =>
         ({
           id,
           status,
           session: { surface: "t3", host: "hwc-work", id: threadId },
         }) as TrackerV2WorkSummary;
+      let trackerWork: ReadonlyArray<TrackerV2WorkSummary> | "unreachable" = "unreachable";
       const fixture = yield* makeHarness({
-        snapshot: makeSnapshot(threads),
+        snapshot: makeSnapshot([
+          ...["untracked", "finished", "active", "waiting", "orchestrator"].map((id) =>
+            makeThread(id),
+          ),
+          makeThread("child", {
+            lineage: {
+              parentThreadId: ThreadId.make("parent"),
+              relationshipToParent: "subagent",
+              rootThreadId: ThreadId.make("parent"),
+            },
+          }),
+        ]),
         settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: 3 },
+        trackerWork: () => trackerWork,
       });
-      const linked = yield* TrackerThreadTitles.LinkedWorkTitles.pipe(
-        Effect.provide(TrackerThreadTitles.layerLinkedWorkTitles),
-      );
       yield* Effect.gen(function* () {
         const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
         yield* startHarness(service, fixture.activation, fixture.snapshotReads);
-        // Nothing settles until the hub has said which threads have open work.
+        // Without an answer any of these may have open work.
         expect(yield* Ref.get(fixture.commands)).toEqual([]);
-        linked.replace(
-          new Map(),
-          TrackerThreadTitles.threadsHeldByTracker([
-            work("shipped", "done", "finished"),
-            work("shipped-too", "done", "active"),
-            work("building", "active", "active"),
-            work("waits", "waiting", "waiting"),
-            work("infra-orchestrator", "parked", "orchestrator"),
-          ]),
-        );
+        trackerWork = [
+          work("shipped", "done", "finished"),
+          work("shipped-too", "done", "active"),
+          work("building", "active", "active"),
+          work("waits", "waiting", "waiting"),
+          work("infra-orchestrator", "parked", "orchestrator"),
+          work("delegated", "active", "child"),
+        ];
         yield* TestClock.adjust("1 minute");
         yield* Queue.take(fixture.snapshotReads);
         yield* service.drain;
@@ -941,13 +957,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
           "untracked",
           "finished",
         ]);
-      }).pipe(
-        Effect.provide(
-          fixture.layer.pipe(
-            Layer.provide(Layer.succeed(TrackerThreadTitles.LinkedWorkTitles, linked)),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(fixture.layer));
     }),
   );
 

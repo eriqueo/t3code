@@ -11,6 +11,7 @@ import {
   isDelegatedAppThread,
   isOrchestrationV2WorkActive,
   type ThreadId,
+  type TrackerV2WorkSummary,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
@@ -37,7 +38,7 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
-import { LinkedWorkTitles } from "../tracker/TrackerThreadTitles.ts";
+import * as TrackerV2Hub from "../tracker/TrackerV2Hub.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
@@ -299,6 +300,17 @@ function autoSettlementSettingsKey(settings: import("@t3tools/contracts").Server
   ]);
 }
 
+/** Threads with open work, or of a standing orchestrator. Any one of several links holds a thread. */
+const threadsHeldByTracker = (items: readonly TrackerV2WorkSummary[]): ReadonlySet<string> =>
+  new Set(
+    items.flatMap((work) =>
+      work.session?.surface === "t3" &&
+      (work.id.endsWith("-orchestrator") || (work.status !== "done" && work.status !== "parked"))
+        ? [work.session.id]
+        : [],
+    ),
+  );
+
 export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -308,7 +320,7 @@ export const make = Effect.gen(function* () {
   const pullRequests = yield* PullRequestService.PullRequestService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const random = yield* SecureRandom.SecureRandom;
-  const linkedWork = yield* LinkedWorkTitles;
+  const tracker = yield* TrackerV2Hub.TrackerV2Hub;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   // A shell merge or close sends no event, and the branch lookup caches an open pull request for
@@ -355,10 +367,24 @@ export const make = Effect.gen(function* () {
     // Merge events resweep all candidates because unlinked threads settle through branch lookup.
     const candidates = threads.filter(
       (thread) =>
-        // Tracker settles or snoozes the threads of its own open work.
-        (isDelegatedAppThread(thread) ||
-          (automaticSettlementEnabled && !linkedWork.isHeld(thread.id))) &&
+        (automaticSettlementEnabled || isDelegatedAppThread(thread)) &&
         isAutoSettlementCandidate(thread, nowMs),
+    );
+    // Tracker settles or snoozes the threads of its open work and of standing orchestrators. Read
+    // once per sweep, and only when a thread is due. No answer holds every thread.
+    const trackerHolds = yield* Effect.cached(
+      tracker.workList({ status: "all" }).pipe(
+        Effect.map(({ items }) => {
+          const held = threadsHeldByTracker(items);
+          return (id: ThreadId) => held.has(id);
+        }),
+        Effect.catchTags({
+          TrackerV2Error: (error) =>
+            Effect.logWarning("automatic settlement waits for Tracker", {
+              reason: error.reason,
+            }).pipe(Effect.as(() => true)),
+        }),
+      ),
     );
 
     // Runs per candidate thread, thousands per sweep on busy servers; the sweep owns the span.
@@ -367,6 +393,7 @@ export const make = Effect.gen(function* () {
         if (isDelegatedAppThread(thread)) {
           if (isSnoozed(thread, nowMs)) return null;
           if (yield* terminals.hasActiveSubprocess({ threadId: thread.id })) return null;
+          if ((yield* trackerHolds)(thread.id)) return null;
           // The store returns a subagent once its parent is done, or once its own run ended and
           // the parent holds its result. A task delegated from a linked environment has no parent
           // here, so it settles once its own work is done. Neither runs its own lookup.
@@ -396,6 +423,7 @@ export const make = Effect.gen(function* () {
         if (settledAt === null) return thread;
         // A terminal still running a program keeps its thread open; a later sweep settles it.
         if (yield* terminals.hasActiveSubprocess({ threadId: thread.id })) return null;
+        if ((yield* trackerHolds)(thread.id)) return null;
         const uuid = yield* random.uuidV4();
         yield* orchestrator.dispatch({
           type: "thread.auto-settle",

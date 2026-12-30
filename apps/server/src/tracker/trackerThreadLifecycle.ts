@@ -51,16 +51,17 @@ export const applyThreadLifecycle = Effect.fn("applyThreadLifecycle")(function* 
   const settled = shell.settledOverride === "settled";
   const commandId = `tracker-lifecycle:${change.action}:${yield* random.uuidV4()}`;
 
-  if (change.action === "reopen") {
-    if (settled) {
-      yield* threads.dispatch({
-        type: "thread.unsettle",
-        reason: "user",
-        commandId: CommandId.make(commandId),
-        threadId,
-      });
-    }
-    if (shell.snoozedUntil != null) {
+  const unsettle = () =>
+    threads.dispatch({
+      type: "thread.unsettle",
+      reason: "user",
+      commandId: CommandId.make(`${commandId}:unsettle`),
+      threadId,
+    });
+
+  if (change.action === "reopen" || change.action === "unsettle") {
+    if (settled) yield* unsettle();
+    if (change.action === "reopen" && shell.snoozedUntil != null) {
       yield* threads.dispatch({
         type: "thread.unsnooze",
         reason: "user",
@@ -71,7 +72,9 @@ export const applyThreadLifecycle = Effect.fn("applyThreadLifecycle")(function* 
     return APPLIED;
   }
 
-  if (settled) return APPLIED;
+  // Waiting work left in Settled would lose its worktree to cleanup.
+  const endsSettlement = settled && change.action === "snooze" && change.unsettle === true;
+  if (settled && !endsSettlement) return APPLIED;
   if (shell.pinnedAt != null || shell.autoSettleDisabledAt != null) return skipped("kept_by_user");
   // The turn that closed the work is often still writing its last message.
   if (shell.activeRunId !== null) return skipped("busy");
@@ -112,15 +115,17 @@ export const applyThreadLifecycle = Effect.fn("applyThreadLifecycle")(function* 
       latestRunCompletedAt: shell.latestRunCompletedAt ?? null,
     };
     // A snooze the user set keeps its own wake time.
-    if (ProjectionStore.isSnoozed(snooze, DateTime.toEpochMillis(yield* DateTime.now))) {
-      return APPLIED;
+    if (!ProjectionStore.isSnoozed(snooze, DateTime.toEpochMillis(yield* DateTime.now))) {
+      yield* threads.dispatch({
+        type: "thread.snooze",
+        commandId: CommandId.make(commandId),
+        threadId,
+        snoozedUntil: TRACKER_SNOOZED_UNTIL,
+        snapshotAt: shell.updatedAt,
+      });
     }
-    yield* threads.dispatch({
-      type: "thread.snooze",
-      commandId: CommandId.make(commandId),
-      threadId,
-      snoozedUntil: TRACKER_SNOOZED_UNTIL,
-    });
+    // Last, so a try that stops halfway leaves the thread settled for the next one.
+    if (endsSettlement) yield* unsettle();
     return APPLIED;
   }
 
@@ -129,7 +134,8 @@ export const applyThreadLifecycle = Effect.fn("applyThreadLifecycle")(function* 
     type: "thread.settle",
     commandId: CommandId.make(commandId),
     threadId,
-    // Refuses if a message starts a run between the reads above and here.
+    // Both refuse if the user pins it, writes in it or changes it after the reads above.
+    snapshotAt: shell.updatedAt,
     ...(shell.latestRunId === null ? {} : { expectedLatestRunId: shell.latestRunId }),
   });
   return APPLIED;
