@@ -3946,6 +3946,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       });
       assert.deepEqual(result, { settlesWhenTurnEnds: true });
       assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.settledOverride);
+      const requestedAt = yield* DateTime.now;
+      yield* TestClock.adjust("1 minute");
       const now = yield* DateTime.now;
       yield* eventSink.write({
         commandId: CommandId.make("runtime-layer-settle-after-run-completed"),
@@ -3964,6 +3966,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
       const projection = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(projection.thread.settledOverride, "settled");
+      // Not when it took effect: Tracker brings the thread back for work linked in between.
+      assert.deepEqual(projection.thread.settledAt, requestedAt);
     }),
   );
 

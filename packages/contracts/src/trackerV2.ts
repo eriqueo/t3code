@@ -390,8 +390,11 @@ export type TrackerV2Wake = typeof TrackerV2Wake.Type;
  */
 export const TrackerThreadLifecycle = Schema.Struct({
   schemaVersion,
-  /** `reopen` ends a settlement and a snooze. `unsettle`, for newly linked work, only the first. */
-  action: Schema.Literals(["settle", "snooze", "reopen", "unsettle"]),
+  /**
+   * `reopen` ends a settlement and a snooze. `unsettle`, for newly linked work, only the first.
+   * `release` leaves the thread as if no work had been linked to it.
+   */
+  action: Schema.Literals(["settle", "snooze", "reopen", "unsettle", "release"]),
   /** With `snooze`: also end a settlement. Without it, the user settled the thread. */
   unsettle: Schema.optionalKey(Schema.Boolean),
   since: Schema.DateTimeUtcFromString,

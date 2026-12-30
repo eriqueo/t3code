@@ -1408,9 +1408,10 @@ const make = Effect.gen(function* () {
     )
       return;
     const afterSequence = yield* orchestrator.getThreadEventSequence(input.threadId);
-    const trySettle = Effect.gen(function* () {
-      const sequence = yield* orchestrator.getThreadEventSequence(input.threadId);
+    const trySettle: Effect.Effect<boolean, ThreadManagementFailure> = Effect.gen(function* () {
+      // Before the events, so a change they miss makes the settle refuse.
       const records = yield* getProjectThreadRecords(input, ["runs"]);
+      const sequence = yield* orchestrator.getThreadEventSequence(input.threadId);
       // An explicit unsettle after the request cancels it, even on an active thread. A new run's
       // dispatch also emits thread.unsettled, but clears the override instead of pinning it active.
       const unsettled = yield* orchestrator
@@ -1506,11 +1507,21 @@ const make = Effect.gen(function* () {
         commandId: CommandId.make(`server:settle-after-run:${input.runId}:${sequence}`),
         threadId: input.threadId,
         expectedLatestRunId: latest.id,
+        snapshotAt: records.thread.updatedAt,
+        // Work linked after the request still brings the thread back.
+        settledAt: requestedAt,
       }).pipe(
         Effect.as(true),
         // A notification can start between the projection read and the guarded dispatch.
         Effect.catchTags({
-          OrchestratorDispatchError: () => Effect.succeed(false),
+          OrchestratorDispatchError: () =>
+            getProjectThreadRecords(input, []).pipe(
+              Effect.flatMap(({ thread }) =>
+                DateTime.isGreaterThan(thread.updatedAt, records.thread.updatedAt)
+                  ? trySettle
+                  : Effect.succeed(false),
+              ),
+            ),
           OrchestratorCommandPreviouslyRejectedError: () => Effect.succeed(false),
         }),
       );

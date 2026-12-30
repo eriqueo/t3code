@@ -5681,17 +5681,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
         }
         case "thread.unsettle": {
+          const override = command.keepActive === false ? null : "active";
           const alreadyPinnedActive = thread.settledOverride === "active";
           return {
             ...thread,
-            settledOverride: "active",
+            settledOverride: override,
             settledAt: null,
             unsettledAt: alreadyPinnedActive
               ? (thread.unsettledAt ?? null)
               : restoredUnsettledAt === undefined
                 ? now
                 : restoredUnsettledAt,
-            updatedAt: alreadyPinnedActive ? thread.updatedAt : now,
+            updatedAt: thread.settledOverride === override ? thread.updatedAt : now,
           };
         }
         case "thread.snooze": {

@@ -55,14 +55,41 @@ export const applyThreadLifecycle = Effect.fn("applyThreadLifecycle")(function* 
   const isLater = (at: DateTime.Utc | null | undefined) =>
     at != null && DateTime.toEpochMillis(at) > since;
 
+  const trackerSnoozed =
+    shell.snoozedUntil != null && DateTime.formatIso(shell.snoozedUntil) === TRACKER_SNOOZED_UNTIL;
+
+  if (change.action === "release") {
+    if (settled) return APPLIED;
+    if (trackerSnoozed) {
+      yield* threads.dispatch({
+        type: "thread.unsnooze",
+        reason: "user",
+        commandId: CommandId.make(`${commandId}:wake`),
+        threadId,
+        snapshotAt: shell.updatedAt,
+      });
+    }
+    // The mark an earlier link left would keep an idle chat in Active for good.
+    if (shell.settledOverride === "active" && !isLater(shell.unsettledAt)) {
+      yield* threads.dispatch({
+        type: "thread.unsettle",
+        reason: "user",
+        commandId: CommandId.make(`${commandId}:unmark`),
+        threadId,
+        keepActive: false,
+        ...(trackerSnoozed ? {} : { snapshotAt: shell.updatedAt }),
+      });
+    }
+    return APPLIED;
+  }
+
   if (change.action === "reopen" || change.action === "unsettle") {
     // Tracker and automatic settlement date theirs from the work, so a later one is the user's.
     if (settled && isLater(shell.settledAt)) return skipped("superseded");
     const wakes =
       change.action === "reopen" &&
       shell.snoozedUntil != null &&
-      (!isLater(shell.snoozedAt) ||
-        DateTime.formatIso(shell.snoozedUntil) === TRACKER_SNOOZED_UNTIL);
+      (!isLater(shell.snoozedAt) || trackerSnoozed);
     // Marks a thread that is not settled too: a settlement decided before this work was open, by
     // the idle sweep or an agent whose turn is ending, then refuses.
     if (shell.settledOverride !== "active") {
@@ -108,6 +135,7 @@ export const applyThreadLifecycle = Effect.fn("applyThreadLifecycle")(function* 
     // A message, Tracker's own wake included, also sets `unsettledAt` but leaves no override.
     (shell.settledOverride === "active" && isLater(shell.unsettledAt)) ||
     isLater(thread.lastSnoozeWakeAt) ||
+    (isLater(shell.snoozedAt) && !trackerSnoozed) ||
     // Tracker's own wakes are stored as the user's messages.
     messages.some(
       (message) =>

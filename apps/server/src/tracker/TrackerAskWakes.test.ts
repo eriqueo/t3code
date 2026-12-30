@@ -8,6 +8,7 @@ import {
   ProviderInstanceId,
   ThreadId,
   type TrackerAskAnsweredWake,
+  type TrackerThreadLifecycle as TrackerThreadLifecycleChange,
   type TrackerV2Ask,
   type TrackerV2WorkDetail,
 } from "@t3tools/contracts";
@@ -291,7 +292,7 @@ it.effect("refuses callers that are not local and reports threads it cannot wake
 );
 
 const change = Effect.fn("change")(function* (
-  action: "settle" | "snooze" | "reopen" | "unsettle",
+  action: TrackerThreadLifecycleChange["action"],
   options: {
     readonly since?: string;
     readonly unsettle?: boolean;
@@ -489,6 +490,42 @@ it.effect("a thread the user put away after the work reopened stays away", () =>
     yield* snoozeUntil(TrackerThreadLifecycle.TRACKER_SNOOZED_UNTIL);
     assert.deepStrictEqual(yield* change("reopen", { since: reopened }), applied);
     assert.isNull((yield* thread).snoozedUntil);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a later snooze outlives a settlement, and a thread without work is released", () =>
+  Effect.gen(function* () {
+    yield* createThread;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const thread = orchestrator.getThreadProjection(threadId).pipe(Effect.map((p) => p.thread));
+    const since = DateTime.formatIso(yield* DateTime.now);
+    yield* TestClock.adjust("1 minute");
+    const monday = "2030-01-07T09:00:00.000Z";
+    yield* orchestrator.dispatch({
+      type: "thread.snooze",
+      commandId: CommandId.make("until-monday"),
+      threadId,
+      snoozedUntil: monday,
+    });
+    assert.deepStrictEqual(yield* change("settle", { since }), notApplied("superseded"));
+    // Releasing the thread ends only what Tracker did to it.
+    yield* change("unsettle");
+    assert.strictEqual((yield* thread).settledOverride, "active");
+    yield* TestClock.adjust("1 second");
+    assert.deepStrictEqual(yield* change("release"), applied);
+    assert.isNull((yield* thread).settledOverride);
+    assert.strictEqual(DateTime.formatIso((yield* thread).snoozedUntil!), monday);
+
+    yield* TestClock.adjust("1 second");
+    yield* change("reopen");
+    assert.isNull((yield* thread).snoozedUntil);
+    yield* TestClock.adjust("1 second");
+    yield* change("snooze");
+    assert.isNotNull((yield* thread).snoozedUntil);
+    yield* TestClock.adjust("1 second");
+    assert.deepStrictEqual(yield* change("release"), applied);
+    assert.isNull((yield* thread).snoozedUntil);
+    assert.isNull((yield* thread).settledOverride);
   }).pipe(Effect.provide(layer)),
 );
 
