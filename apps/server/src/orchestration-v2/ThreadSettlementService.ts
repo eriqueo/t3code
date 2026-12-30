@@ -38,6 +38,7 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import { localHostName } from "../tracker/trackerCaller.ts";
 import * as TrackerV2Hub from "../tracker/TrackerV2Hub.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -300,11 +301,12 @@ function autoSettlementSettingsKey(settings: import("@t3tools/contracts").Server
   ]);
 }
 
-/** Threads with open work, or of a standing orchestrator. Any one of several links holds a thread. */
+/** This machine's threads with open work, or of a standing orchestrator. Any one of several links holds a thread. */
 const threadsHeldByTracker = (items: readonly TrackerV2WorkSummary[]): ReadonlySet<string> =>
   new Set(
     items.flatMap((work) =>
       work.session?.surface === "t3" &&
+      work.session.host === localHostName() &&
       (work.id.endsWith("-orchestrator") || (work.status !== "done" && work.status !== "parked"))
         ? [work.session.id]
         : [],

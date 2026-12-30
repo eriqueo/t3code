@@ -50,6 +50,7 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerActivation from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import { localHostName } from "../tracker/trackerCaller.ts";
 import * as TrackerV2Hub from "../tracker/TrackerV2Hub.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -914,11 +915,16 @@ describe("ThreadSettlementServiceV2 worker", () => {
   it.effect("leaves idle threads with open Tracker work, and orchestrators, to Tracker", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse(NOW));
-      const work = (id: string, status: TrackerV2WorkSummary["status"], threadId: string) =>
+      const work = (
+        id: string,
+        status: TrackerV2WorkSummary["status"],
+        threadId: string,
+        host = localHostName(),
+      ) =>
         ({
           id,
           status,
-          session: { surface: "t3", host: "hwc-work", id: threadId },
+          session: { surface: "t3", host, id: threadId },
         }) as TrackerV2WorkSummary;
       let trackerWork: ReadonlyArray<TrackerV2WorkSummary> | "unreachable" = "unreachable";
       const fixture = yield* makeHarness({
@@ -944,6 +950,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
         expect(yield* Ref.get(fixture.commands)).toEqual([]);
         trackerWork = [
           work("shipped", "done", "finished"),
+          work("elsewhere", "active", "finished", "another-machine"),
           work("shipped-too", "done", "active"),
           work("building", "active", "active"),
           work("waits", "waiting", "waiting"),

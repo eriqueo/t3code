@@ -452,6 +452,76 @@ it.effect("what the user did after the change wins", () =>
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("a thread the user put away after the work reopened stays away", () =>
+  Effect.gen(function* () {
+    yield* createThread;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const thread = orchestrator.getThreadProjection(threadId).pipe(Effect.map((p) => p.thread));
+    // The machine was away: the change reaches it after the user acted.
+    const since = DateTime.formatIso(yield* DateTime.now);
+    yield* TestClock.adjust("1 minute");
+    yield* orchestrator.dispatch({
+      type: "thread.settle",
+      commandId: CommandId.make("by-hand"),
+      threadId,
+    });
+    for (const action of ["reopen", "unsettle"] as const) {
+      assert.deepStrictEqual(yield* change(action, { since }), notApplied("superseded"));
+    }
+    assert.deepStrictEqual(yield* change("snooze", { since, unsettle: true }), applied);
+    assert.strictEqual((yield* thread).settledOverride, "settled");
+
+    yield* TestClock.adjust("1 minute");
+    assert.deepStrictEqual(yield* change("reopen"), applied);
+    const snoozeUntil = (snoozedUntil: string) =>
+      orchestrator.dispatch({
+        type: "thread.snooze",
+        commandId: CommandId.make(`until:${snoozedUntil}`),
+        threadId,
+        snoozedUntil,
+      });
+    const reopened = DateTime.formatIso(yield* DateTime.now);
+    yield* TestClock.adjust("1 minute");
+    yield* snoozeUntil("2030-01-07T09:00:00.000Z");
+    assert.deepStrictEqual(yield* change("reopen", { since: reopened }), applied);
+    assert.isNotNull((yield* thread).snoozedUntil);
+    // Tracker's own snooze can land just after the reopening it lost to.
+    yield* snoozeUntil(TrackerThreadLifecycle.TRACKER_SNOOZED_UNTIL);
+    assert.deepStrictEqual(yield* change("reopen", { since: reopened }), applied);
+    assert.isNull((yield* thread).snoozedUntil);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a settlement decided before work was linked refuses", () =>
+  Effect.gen(function* () {
+    yield* createThread;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const thread = orchestrator.getThreadProjection(threadId).pipe(Effect.map((p) => p.thread));
+    const read = yield* thread;
+    yield* TestClock.adjust("1 second");
+    assert.deepStrictEqual(yield* change("unsettle"), applied);
+    const linked = yield* thread;
+    assert.strictEqual(linked.settledOverride, "active");
+    // Its place in Active stays.
+    assert.deepStrictEqual(linked.unsettledAt ?? null, read.unsettledAt ?? null);
+    const refused = yield* orchestrator
+      .dispatch({
+        type: "thread.auto-settle",
+        commandId: CommandId.make("idle-sweep"),
+        threadId,
+        snapshotAt: read.updatedAt,
+      })
+      .pipe(Effect.flip);
+    assert.strictEqual(refused._tag, "OrchestratorDispatchError");
+    // Once that work is done, Tracker still settles the thread, dated from the work.
+    yield* TestClock.adjust("1 second");
+    const since = yield* DateTime.now;
+    yield* TestClock.adjust("1 hour");
+    assert.deepStrictEqual(yield* change("settle", { since: DateTime.formatIso(since) }), applied);
+    assert.deepStrictEqual((yield* thread).settledAt, since);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("a pin or an auto-settle choice made while a change is applied wins", () =>
   Effect.gen(function* () {
     yield* createThread;

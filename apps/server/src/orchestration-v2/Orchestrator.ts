@@ -5125,7 +5125,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if (
-      (command.type === "thread.settle" || command.type === "thread.snooze") &&
+      (command.type === "thread.settle" ||
+        command.type === "thread.unsettle" ||
+        command.type === "thread.snooze" ||
+        command.type === "thread.unsnooze") &&
       command.snapshotAt !== undefined &&
       DateTime.toEpochMillis(thread.updatedAt) > DateTime.toEpochMillis(command.snapshotAt)
     ) {

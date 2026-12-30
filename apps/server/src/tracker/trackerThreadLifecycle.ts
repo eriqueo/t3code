@@ -51,37 +51,56 @@ export const applyThreadLifecycle = Effect.fn("applyThreadLifecycle")(function* 
   const settled = shell.settledOverride === "settled";
   const commandId = `tracker-lifecycle:${change.action}:${yield* random.uuidV4()}`;
 
-  const unsettle = () =>
-    threads.dispatch({
-      type: "thread.unsettle",
-      reason: "user",
-      commandId: CommandId.make(`${commandId}:unsettle`),
-      threadId,
-    });
+  const since = DateTime.toEpochMillis(change.since);
+  const isLater = (at: DateTime.Utc | null | undefined) =>
+    at != null && DateTime.toEpochMillis(at) > since;
 
   if (change.action === "reopen" || change.action === "unsettle") {
-    if (settled) yield* unsettle();
-    if (change.action === "reopen" && shell.snoozedUntil != null) {
+    // Tracker and automatic settlement date theirs from the work, so a later one is the user's.
+    if (settled && isLater(shell.settledAt)) return skipped("superseded");
+    const wakes =
+      change.action === "reopen" &&
+      shell.snoozedUntil != null &&
+      (!isLater(shell.snoozedAt) ||
+        DateTime.formatIso(shell.snoozedUntil) === TRACKER_SNOOZED_UNTIL);
+    // Marks a thread that is not settled too: a settlement decided before this work was open, by
+    // the idle sweep or an agent whose turn is ending, then refuses.
+    if (shell.settledOverride !== "active") {
+      yield* threads.dispatch({
+        type: "thread.unsettle",
+        reason: "user",
+        commandId: CommandId.make(`${commandId}:unsettle`),
+        threadId,
+        snapshotAt: shell.updatedAt,
+        // Keeps its place in Active.
+        ...(settled
+          ? {}
+          : {
+              restoreUnsettledAt:
+                shell.unsettledAt == null ? null : DateTime.formatIso(shell.unsettledAt),
+            }),
+      });
+    }
+    if (wakes) {
       yield* threads.dispatch({
         type: "thread.unsnooze",
         reason: "user",
         commandId: CommandId.make(`${commandId}:wake`),
         threadId,
+        ...(shell.settledOverride === "active" ? { snapshotAt: shell.updatedAt } : {}),
       });
     }
     return APPLIED;
   }
 
-  // Waiting work left in Settled would lose its worktree to cleanup.
-  const endsSettlement = settled && change.action === "snooze" && change.unsettle === true;
+  // Waiting work left in Settled would lose its worktree to cleanup. The user's own stays.
+  const endsSettlement =
+    settled && change.action === "snooze" && change.unsettle === true && !isLater(shell.settledAt);
   if (settled && !endsSettlement) return APPLIED;
   if (shell.pinnedAt != null || shell.autoSettleDisabledAt != null) return skipped("kept_by_user");
   // The turn that closed the work is often still writing its last message.
   if (shell.activeRunId !== null) return skipped("busy");
 
-  const since = DateTime.toEpochMillis(change.since);
-  const isLater = (at: DateTime.Utc | null | undefined) =>
-    at != null && DateTime.toEpochMillis(at) > since;
   const { thread, messages } = yield* threads.getThreadRecords(threadId, ["messages"], {
     messageRoles: ["user"],
   });
@@ -125,7 +144,14 @@ export const applyThreadLifecycle = Effect.fn("applyThreadLifecycle")(function* 
       });
     }
     // Last, so a try that stops halfway leaves the thread settled for the next one.
-    if (endsSettlement) yield* unsettle();
+    if (endsSettlement) {
+      yield* threads.dispatch({
+        type: "thread.unsettle",
+        reason: "user",
+        commandId: CommandId.make(`${commandId}:unsettle`),
+        threadId,
+      });
+    }
     return APPLIED;
   }
 
@@ -136,6 +162,11 @@ export const applyThreadLifecycle = Effect.fn("applyThreadLifecycle")(function* 
     threadId,
     // Both refuse if the user pins it, writes in it or changes it after the reads above.
     snapshotAt: shell.updatedAt,
+    // Not now: a later settlement would look like the user's when the work reopens.
+    settledAt:
+      shell.latestRunCompletedAt != null && isLater(shell.latestRunCompletedAt)
+        ? shell.latestRunCompletedAt
+        : change.since,
     ...(shell.latestRunId === null ? {} : { expectedLatestRunId: shell.latestRunId }),
   });
   return APPLIED;
