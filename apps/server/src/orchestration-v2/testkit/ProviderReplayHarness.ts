@@ -404,6 +404,7 @@ export function layerWithRegistry<Error>(
         layerMcpProviderSessions,
         Layer.succeed(LinkedWorkTitles, {
           replace: () => undefined,
+          isHeld: () => false,
           titleFor: (threadId) => options.linkedWorkTitles?.[threadId],
         }),
         McpSessionRegistryTestkit.layer,

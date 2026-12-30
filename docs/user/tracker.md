@@ -64,6 +64,20 @@ Your answer to a question goes to the linked conversation right away and starts 
 idle. Archived conversations are not woken. A hub that takes answers elsewhere, such as from a phone,
 can pass them on by posting to `/api/tracker/wake` on the T3 Code server of the same machine.
 
+The work's status also moves the conversation in the sidebar:
+
+| Work becomes         | The linked conversation                                                                  |
+| -------------------- | ---------------------------------------------------------------------------------------- |
+| **Done**, **Parked** | Settles after its current turn ends.                                                     |
+| **Waiting**          | Snoozes with no end time. Its pull request watches keep running, and an answer wakes it. |
+| Anything else        | Comes back if it was settled or snoozed.                                                 |
+
+It stays where it is while other open work is linked to it, when it belongs to a standing
+orchestrator, or when you pinned it or set **Auto-settle behavior** to **Never**. If you write in it,
+un-settle it or wake it after the status changed, that wins. Inactivity
+and merged pull requests do not settle a conversation that open work is linked to. After a restart, T3
+Code settles nothing for those reasons until it has reached the hub.
+
 ## While the hub is out of reach
 
 Conversations then get the older panel, described here.

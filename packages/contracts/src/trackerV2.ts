@@ -384,6 +384,18 @@ export const TrackerWorkInboxWake = Schema.Struct({
 export const TrackerV2Wake = Schema.Union([TrackerAskAnsweredWake, TrackerWorkInboxWake]);
 export type TrackerV2Wake = typeof TrackerV2Wake.Type;
 
+/**
+ * What the hub posts to `/api/tracker/thread-lifecycle` when linked work changes status. `since` is
+ * when it changed: whatever the user did to the thread after that wins.
+ */
+export const TrackerThreadLifecycle = Schema.Struct({
+  schemaVersion,
+  action: Schema.Literals(["settle", "snooze", "reopen"]),
+  since: Schema.DateTimeUtcFromString,
+  session: TrackerV2SessionRef,
+});
+export type TrackerThreadLifecycle = typeof TrackerThreadLifecycle.Type;
+
 /** A session may have several links. Prefer live work, then the most recently updated item. */
 export function trackerWorkByThread(items: readonly TrackerV2WorkSummary[]) {
   const inactive = (work: TrackerV2WorkSummary) =>

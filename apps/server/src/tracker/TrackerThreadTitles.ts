@@ -1,4 +1,9 @@
-import { CommandId, ThreadId, trackerWorkByThread } from "@t3tools/contracts";
+import {
+  CommandId,
+  ThreadId,
+  trackerWorkByThread,
+  type TrackerV2WorkSummary,
+} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -12,22 +17,44 @@ import { forkParked } from "../serverActivation.ts";
 import { TrackerV2Hub } from "./TrackerV2Hub.ts";
 
 /**
- * The last thread-to-work-title map the hub gave this host. Title generation reads it so a
- * linked thread keeps its work's title; the default knows no links.
+ * What the hub last said about the threads linked to work. Title generation reads it so a linked
+ * thread keeps its work's title, and automatic settlement so it leaves open work to Tracker. The
+ * default knows no links.
  */
 export class LinkedWorkTitles extends Context.Reference<{
   readonly titleFor: (threadId: string) => string | undefined;
-  readonly replace: (titles: ReadonlyMap<string, string>) => void;
+  /** The thread has open work or is a standing orchestrator. Every thread, until the hub answers. */
+  readonly isHeld: (threadId: string) => boolean;
+  readonly replace: (titles: ReadonlyMap<string, string>, held: ReadonlySet<string>) => void;
 }>("t3/tracker/LinkedWorkTitles", {
-  defaultValue: () => ({ titleFor: () => undefined, replace: () => undefined }),
+  defaultValue: () => ({
+    titleFor: () => undefined,
+    isHeld: () => false,
+    replace: () => undefined,
+  }),
 }) {}
+
+/** The threads Tracker settles or snoozes itself. A session may have several links; any one holds it. */
+export function threadsHeldByTracker(items: readonly TrackerV2WorkSummary[]): ReadonlySet<string> {
+  return new Set(
+    items.flatMap((work) =>
+      work.session?.surface === "t3" &&
+      (work.id.endsWith("-orchestrator") || (work.status !== "done" && work.status !== "parked"))
+        ? [work.session.id]
+        : [],
+    ),
+  );
+}
 
 export const layerLinkedWorkTitles = Layer.sync(LinkedWorkTitles, () => {
   let current: ReadonlyMap<string, string> = new Map();
+  let currentHeld: ReadonlySet<string> | undefined;
   return {
     titleFor: (threadId) => current.get(threadId),
-    replace: (titles) => {
+    isHeld: (threadId) => currentHeld?.has(threadId) ?? true,
+    replace: (titles, held) => {
       current = titles;
+      currentHeld = held;
     },
   };
 });
@@ -61,7 +88,7 @@ const make = Effect.gen(function* () {
     for (const [id, work] of trackerWorkByThread(items)) {
       if (work.title.trim()) titles.set(id, work.title.trim());
     }
-    linked.replace(titles);
+    linked.replace(titles, threadsHeldByTracker(items));
     if (titles.size === 0) return;
     const current = yield* threads.getThreadTitles(
       [...titles.keys()].map((id) => ThreadId.make(id)),

@@ -37,6 +37,7 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import { LinkedWorkTitles } from "../tracker/TrackerThreadTitles.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
@@ -307,6 +308,7 @@ export const make = Effect.gen(function* () {
   const pullRequests = yield* PullRequestService.PullRequestService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const random = yield* SecureRandom.SecureRandom;
+  const linkedWork = yield* LinkedWorkTitles;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   // A shell merge or close sends no event, and the branch lookup caches an open pull request for
@@ -353,7 +355,9 @@ export const make = Effect.gen(function* () {
     // Merge events resweep all candidates because unlinked threads settle through branch lookup.
     const candidates = threads.filter(
       (thread) =>
-        (automaticSettlementEnabled || isDelegatedAppThread(thread)) &&
+        // Tracker settles or snoozes the threads of its own open work.
+        (isDelegatedAppThread(thread) ||
+          (automaticSettlementEnabled && !linkedWork.isHeld(thread.id))) &&
         isAutoSettlementCandidate(thread, nowMs),
     );
 

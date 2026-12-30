@@ -2,12 +2,14 @@ import {
   CommandId,
   MessageId,
   ThreadId,
+  type TrackerThreadLifecycle,
   type TrackerV2Wake,
   type TrackerV2AskAnswerInput,
   type TrackerV2AskResult,
   type TrackerV2Error,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -16,6 +18,7 @@ import * as Schema from "effect/Schema";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { ASK_ANSWER_WAKE_PREFIX, WORK_INBOX_WAKE_PREFIX } from "./AutomaticStartAdmission.ts";
 import { settlePermissionCard } from "./permissionCards.ts";
+import { applyThreadLifecycle, type LifecycleResult } from "./trackerThreadLifecycle.ts";
 import * as TrackerV2Hub from "./TrackerV2Hub.ts";
 
 type WakeResult =
@@ -27,10 +30,10 @@ type WakeResult =
 
 export class TrackerAskWakeError extends Schema.TaggedError<TrackerAskWakeError>()(
   "TrackerAskWakeError",
-  { threadId: ThreadId, cause: Schema.Defect() },
+  { threadId: Schema.String, cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return `Could not wake thread ${this.threadId} from Tracker.`;
+    return `Could not update thread ${this.threadId} from Tracker.`;
   }
 }
 
@@ -40,6 +43,10 @@ export class TrackerAskWakes extends Context.Service<
   {
     /** Safe to repeat: each delivery of an event shares a command id, so its thread hears it once. */
     readonly deliver: (wake: TrackerV2Wake) => Effect.Effect<WakeResult, TrackerAskWakeError>;
+    /** Settles, snoozes or reopens a thread as its work changes status. Safe to repeat. */
+    readonly applyLifecycle: (
+      change: TrackerThreadLifecycle,
+    ) => Effect.Effect<LifecycleResult, TrackerAskWakeError>;
     /** The hub queues the wake atomically with the answer, including while paused. */
     readonly answerAsk: (
       input: TrackerV2AskAnswerInput,
@@ -64,6 +71,7 @@ const wakeText = (wake: TrackerV2Wake): string => {
 const make = Effect.gen(function* () {
   const hub = yield* TrackerV2Hub.TrackerV2Hub;
   const threads = yield* ThreadManagementService.ThreadManagementService;
+  const random = yield* SecureRandom.SecureRandom;
 
   const deliver = Effect.fn("TrackerAskWakes.deliver")(function* (
     wake: TrackerV2Wake,
@@ -116,7 +124,21 @@ const make = Effect.gen(function* () {
       );
   });
 
-  return TrackerAskWakes.of({ deliver, answerAsk: hub.askAnswer });
+  const applyLifecycle = (change: TrackerThreadLifecycle) =>
+    applyThreadLifecycle(threads, random, change).pipe(
+      Effect.catchTags({
+        // The thread works, or moved since it was read. The hub asks again.
+        OrchestratorDispatchError: (error) =>
+          Effect.logDebug("tracker.thread-lifecycle.refused", { cause: error.cause }).pipe(
+            Effect.as<LifecycleResult>({ applied: false, reason: "busy" }),
+          ),
+        OrchestratorThreadNotFoundError: () =>
+          Effect.succeed<LifecycleResult>({ applied: false, reason: "thread_not_found" }),
+      }),
+      Effect.mapError((cause) => new TrackerAskWakeError({ threadId: change.session.id, cause })),
+    );
+
+  return TrackerAskWakes.of({ deliver, applyLifecycle, answerAsk: hub.askAnswer });
 });
 
 export const layer = Layer.effect(TrackerAskWakes, make);

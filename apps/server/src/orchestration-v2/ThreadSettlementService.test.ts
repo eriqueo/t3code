@@ -21,6 +21,7 @@ import {
   type PullRequestSummary,
   type ServerSettings as ContractServerSettings,
   type ServerSettingsPatch,
+  type TrackerV2WorkSummary,
 } from "@t3tools/contracts";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -48,6 +49,7 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerActivation from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import * as TrackerThreadTitles from "../tracker/TrackerThreadTitles.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -895,6 +897,57 @@ describe("ThreadSettlementServiceV2 worker", () => {
         yield* startHarness(service, fixture.activation, fixture.snapshotReads);
         expect((yield* Ref.get(fixture.commands)).map((command) => command.threadId)).toEqual([]);
       }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+  it.effect("leaves idle threads with open Tracker work, and orchestrators, to Tracker", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW));
+      const threads = ["untracked", "finished", "active", "waiting", "orchestrator"].map((id) =>
+        makeThread(id),
+      );
+      const work = (id: string, status: TrackerV2WorkSummary["status"], threadId: string) =>
+        ({
+          id,
+          status,
+          session: { surface: "t3", host: "hwc-work", id: threadId },
+        }) as TrackerV2WorkSummary;
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot(threads),
+        settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: 3 },
+      });
+      const linked = yield* TrackerThreadTitles.LinkedWorkTitles.pipe(
+        Effect.provide(TrackerThreadTitles.layerLinkedWorkTitles),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+        // Nothing settles until the hub has said which threads have open work.
+        expect(yield* Ref.get(fixture.commands)).toEqual([]);
+        linked.replace(
+          new Map(),
+          TrackerThreadTitles.threadsHeldByTracker([
+            work("shipped", "done", "finished"),
+            work("shipped-too", "done", "active"),
+            work("building", "active", "active"),
+            work("waits", "waiting", "waiting"),
+            work("infra-orchestrator", "parked", "orchestrator"),
+          ]),
+        );
+        yield* TestClock.adjust("1 minute");
+        yield* Queue.take(fixture.snapshotReads);
+        yield* service.drain;
+        expect((yield* Ref.get(fixture.commands)).map((command) => command.threadId)).toEqual([
+          "untracked",
+          "finished",
+        ]);
+      }).pipe(
+        Effect.provide(
+          fixture.layer.pipe(
+            Layer.provide(Layer.succeed(TrackerThreadTitles.LinkedWorkTitles, linked)),
+          ),
+        ),
+      );
     }),
   );
 

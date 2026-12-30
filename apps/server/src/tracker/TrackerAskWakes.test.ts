@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { assert, it } from "@effect/vitest";
 import {
@@ -12,17 +13,22 @@ import {
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpClient, HttpClientRequest, HttpClientResponse, HttpRouter } from "effect/http";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import { TestClock } from "effect/testing";
 
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import { requiresStartAdmission } from "./AutomaticStartAdmission.ts";
 import * as TrackerAskWakes from "./TrackerAskWakes.ts";
 import * as TrackerV2Hub from "./TrackerV2Hub.ts";
+import * as TrackerThreadLifecycle from "./trackerThreadLifecycle.ts";
 import * as TrackerWakeHttp from "./trackerWakeHttp.ts";
 import { localHostName } from "./trackerCaller.ts";
 
@@ -133,6 +139,7 @@ const layer = HttpRouter.serve(TrackerWakeHttp.layer, {
     ),
   ),
   Layer.provideMerge(NodeHttpServer.layerTest),
+  Layer.provideMerge(NodeCrypto.layer),
 );
 
 const createThread = Effect.gen(function* () {
@@ -153,10 +160,14 @@ const createThread = Effect.gen(function* () {
   });
 });
 
-const post = Effect.fn("post")(function* (body: unknown, headers: Record<string, string> = {}) {
+const post = Effect.fn("post")(function* (
+  body: unknown,
+  headers: Record<string, string> = {},
+  path: "wake" | "thread-lifecycle" = "wake",
+) {
   const client = yield* HttpClient.HttpClient;
   const response = yield* client.execute(
-    HttpClientRequest.post("/api/tracker/wake", { headers }).pipe(
+    HttpClientRequest.post(`/api/tracker/${path}`, { headers }).pipe(
       HttpClientRequest.bodyJsonUnsafe(body),
     ),
   );
@@ -276,5 +287,177 @@ it.effect("refuses callers that are not local and reports threads it cannot wake
       threadId,
     });
     assert.deepStrictEqual(yield* post(wake), skipped("thread_not_found"));
+  }).pipe(Effect.provide(layer)),
+);
+
+const change = Effect.fn("change")(function* (
+  action: "settle" | "snooze" | "reopen",
+  options: { readonly since?: string; readonly headers?: Record<string, string> } = {},
+) {
+  const since = options.since ?? DateTime.formatIso(yield* DateTime.now);
+  return yield* post(
+    { schemaVersion: 2, action, since, session },
+    options.headers,
+    "thread-lifecycle",
+  );
+});
+const applied = { status: 200, body: { ok: true, applied: true } };
+const notApplied = (reason: string) => ({
+  status: 200,
+  body: { ok: true, applied: false, reason },
+});
+
+it.effect("a status change puts a thread away, and a wake or a reopening brings it back", () =>
+  Effect.gen(function* () {
+    yield* createThread;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const thread = orchestrator.getThreadProjection(threadId).pipe(Effect.map((p) => p.thread));
+
+    assert.deepStrictEqual(yield* change("settle"), applied);
+    assert.strictEqual((yield* thread).settledOverride, "settled");
+    assert.deepStrictEqual(yield* change("settle"), applied);
+    assert.deepStrictEqual(yield* change("reopen"), applied);
+    assert.strictEqual((yield* thread).settledOverride, "active");
+
+    yield* TestClock.adjust("1 second");
+    assert.deepStrictEqual(yield* change("snooze"), applied);
+    const snoozed = yield* thread;
+    assert.strictEqual(
+      DateTime.formatIso(snoozed.snoozedUntil!),
+      TrackerThreadLifecycle.TRACKER_SNOOZED_UNTIL,
+    );
+    assert.notStrictEqual(snoozed.settledOverride, "settled");
+    assert.deepStrictEqual(yield* change("reopen"), applied);
+    assert.isNull((yield* thread).snoozedUntil);
+
+    yield* TestClock.adjust("1 second");
+    for (const action of ["settle", "snooze"] as const) {
+      assert.deepStrictEqual(yield* change(action), applied);
+    }
+    // The second change found the thread settled and left it there.
+    assert.isNull((yield* thread).snoozedUntil);
+    yield* post(wake);
+    assert.isNull((yield* thread).settledOverride);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a Tracker wake ends the snooze of waiting work", () =>
+  Effect.gen(function* () {
+    yield* createThread;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    assert.deepStrictEqual(yield* change("snooze"), applied);
+    yield* post(wake);
+    const { thread, runs } = yield* orchestrator.getThreadProjection(threadId);
+    assert.isNull(thread.snoozedUntil);
+    assert.lengthOf(runs, 1);
+    // The run the wake started has not ended, and Tracker's own wake is not the user's word.
+    for (const action of ["settle", "snooze"] as const) {
+      assert.deepStrictEqual(
+        yield* change(action, { since: "2020-01-01T00:00:00.000Z" }),
+        notApplied("busy"),
+      );
+    }
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("closed work goes away again once the turn a wake started has ended", () =>
+  Effect.gen(function* () {
+    yield* createThread;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const random = yield* SecureRandom.SecureRandom;
+    const since = yield* DateTime.now;
+    assert.deepStrictEqual(yield* change("settle"), applied);
+    yield* TestClock.adjust("1 minute");
+    yield* post(wake);
+
+    const sent: Array<string> = [];
+    const result = yield* TrackerThreadLifecycle.applyThreadLifecycle(
+      {
+        ...threads,
+        // No turn runs in these tests, so end it here.
+        getThreadShell: (id) =>
+          threads
+            .getThreadShell(id)
+            .pipe(
+              Effect.map((shell) =>
+                shell === null ? null : { ...shell, activeRunId: null, status: "completed" },
+              ),
+            ),
+        dispatch: (command) => {
+          sent.push(command.type);
+          return Effect.succeed({ sequence: 1, storedEvents: [] });
+        },
+      },
+      random,
+      { schemaVersion: 2, action: "settle", since, session },
+    );
+    assert.deepStrictEqual(result, { applied: true });
+    assert.deepStrictEqual(sent, ["thread.settle"]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("what the user did after the change wins", () =>
+  Effect.gen(function* () {
+    yield* createThread;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const since = DateTime.formatIso(yield* DateTime.now);
+    yield* TestClock.adjust("1 minute");
+    yield* change("settle", { since });
+    yield* change("reopen");
+    for (const action of ["settle", "snooze"] as const) {
+      assert.deepStrictEqual(yield* change(action, { since }), notApplied("superseded"));
+    }
+
+    yield* TestClock.adjust("1 minute");
+    const monday = "2030-01-07T09:00:00.000Z";
+    yield* orchestrator.dispatch({
+      type: "thread.snooze",
+      commandId: CommandId.make("until-monday"),
+      threadId,
+      snoozedUntil: monday,
+    });
+    assert.deepStrictEqual(yield* change("snooze"), applied);
+    const { thread } = yield* orchestrator.getThreadProjection(threadId);
+    assert.strictEqual(DateTime.formatIso(thread.snoozedUntil!), monday);
+
+    yield* orchestrator.dispatch({
+      type: "thread.pin",
+      commandId: CommandId.make("pin"),
+      threadId,
+    });
+    assert.deepStrictEqual(yield* change("settle"), notApplied("kept_by_user"));
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a lifecycle change needs the hub's own request and a thread on this machine", () =>
+  Effect.gen(function* () {
+    yield* createThread;
+    for (const headers of [
+      { "x-forwarded-for": "100.101.102.103" },
+      { "cf-ray": "8f1-SJC" },
+      { origin: "https://evil.example" },
+    ]) {
+      assert.strictEqual((yield* change("settle", { headers })).status, 403);
+    }
+    const body = { schemaVersion: 2, action: "settle", since: "2026-12-30T00:00:00.000Z", session };
+    const send = (fields: object) => post({ ...body, ...fields }, {}, "thread-lifecycle");
+    assert.strictEqual((yield* send({ action: "archive" })).status, 400);
+    assert.strictEqual((yield* send({ since: "yesterday" })).status, 400);
+    assert.strictEqual((yield* send({ session: { ...session, host: "wrong-host" } })).status, 403);
+    assert.deepStrictEqual(
+      yield* send({ session: { ...session, id: "elsewhere" } }),
+      notApplied("thread_not_found"),
+    );
+    assert.deepStrictEqual(
+      yield* send({ session: { ...session, surface: "cli" } }),
+      notApplied("not_a_t3_session"),
+    );
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    yield* orchestrator.dispatch({
+      type: "thread.archive",
+      commandId: CommandId.make("archive"),
+      threadId,
+    });
+    assert.deepStrictEqual(yield* send({}), notApplied("thread_archived"));
   }).pipe(Effect.provide(layer)),
 );
