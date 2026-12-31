@@ -3918,10 +3918,11 @@ it.effect("a launch accepted before its project was archived replays where its t
 });
 
 it.effect("a worktree through the owner is refused when its base is not a branch", () => {
+  let hasBranch = false;
   const harness = makeHarness({
     projects: [archivedProject, infra],
     // A commit id resolves; no branch has its name.
-    git: { hasCommit: ({ refName }) => Effect.succeed(!refName.startsWith("refs/")) },
+    git: { hasCommit: ({ refName }) => Effect.succeed(hasBranch || !refName.startsWith("refs/")) },
   });
   return Effect.gen(function* () {
     const launches = yield* ThreadLaunch.ThreadLaunchService;
@@ -3932,6 +3933,11 @@ it.effect("a worktree through the owner is refused when its base is not a branch
       });
     const refused = yield* resolve("0123abc").pipe(Effect.flip);
     assert.include(refused.message, '"0123abc" is not a branch in /repo');
+    hasBranch = true;
+    assert.deepInclude((yield* resolve("origin/main")).workspaceStrategy, {
+      baseRef: "origin/main",
+      startFromOrigin: true,
+    });
     // No base chosen: the default branch, as for every repository a project tracks.
     assert.equal((yield* resolve("HEAD")).projectId, infra.id);
   }).pipe(Effect.provide(harness.layer), Effect.scoped);

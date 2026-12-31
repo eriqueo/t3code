@@ -554,6 +554,8 @@ const make = Effect.gen(function* () {
         projectId: target,
         workspaceStrategy: {
           ...workspaceStrategy,
+          // By name alone `origin/main` would start from the local `main`, which can differ.
+          ...(/^(refs\/remotes\/)?origin\//.test(baseRef) ? { startFromOrigin: true } : {}),
           repositories: [{ path: owner.trackedPath }, ...others],
         },
       };
@@ -1638,8 +1640,9 @@ const make = Effect.gen(function* () {
     function* (asked) {
       // A thread that is reused is already in its project.
       let request = asked;
+      let landedProjectId: ProjectId | undefined;
       if (asked.reuseExistingThread !== true) {
-        const landedProjectId = yield* landedProject(asked);
+        landedProjectId = yield* landedProject(asked);
         const target = yield* resolveLaunchTarget({
           projectId: asked.projectId,
           workspaceStrategy: asked.workspaceStrategy,
@@ -1680,6 +1683,7 @@ const make = Effect.gen(function* () {
       if (
         project.archivedAt != null &&
         input.reuseExistingThread !== true &&
+        landedProjectId === undefined &&
         (yield* managedFolders.isScratchProject(project.id))
       )
         yield* projects

@@ -105,7 +105,12 @@ export function useOpenLocalWorkspace() {
         );
         return old === undefined || old.id === projectRef.projectId
           ? openThread(projectRef)
-          : openThread(projectRef, { worktreePath: old.workspaceRoot, envMode: "worktree" });
+          : openThread(projectRef, {
+              // A reused draft would keep the branch of the checkout it had before.
+              branch: null,
+              worktreePath: old.workspaceRoot,
+              envMode: "worktree",
+            });
       },
     });
 
