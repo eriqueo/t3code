@@ -46,6 +46,7 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
@@ -85,8 +86,23 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 const decodeTarget = Schema.decodeUnknownEffect(OrchestratorMcpTarget);
 const encodeScheduledTasks = Schema.encodeEffect(OrchestratorMcpListScheduledTasksResult);
 
+const archivedProjectId = ProjectId.make("project:archived");
+const ownerProjectId = ProjectId.make("project:owner");
+
 const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
-  Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
+  Layer.provide(
+    Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+      resolveLaunchTarget: (target) =>
+        Effect.succeed(
+          target.projectId === archivedProjectId
+            ? {
+                projectId: ownerProjectId,
+                workspaceStrategy: { type: "existing_worktree", worktreePath: "/srv/archived" },
+              }
+            : target,
+        ),
+    }),
+  ),
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
 );
 
@@ -3161,6 +3177,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         );
         const layerTest = layerOrchestratorService.pipe(
           Layer.provideMerge(layerThreads),
+          Layer.provideMerge(layerDatabase),
           Layer.provide(
             Layer.mergeAll(
               NodeServices.layer,
@@ -3182,6 +3199,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
           const settings = yield* ServerSettings.ServerSettingsService;
+          const sql = yield* SqlClient.SqlClient;
           yield* orchestrator.dispatch({
             type: "thread.create",
             createdBy: "user",
@@ -3251,6 +3269,57 @@ describe("OrchestratorMcpService provider resolution", () => {
             .pipe(Effect.flip);
           assert.equal(rejected.code, "runtime_mode_escalation_denied");
           assert.equal((yield* orchestrator.getThreadProjection(raisedId)).runs.length, 0);
+
+          // The parent's project was archived since: its new threads join the live one, same folder.
+          const archivedParentId = ThreadId.make("thread:archived-parent");
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make("archived-parent:create"),
+            threadId: archivedParentId,
+            projectId: archivedProjectId,
+            title: "Archived parent",
+            modelSelection: selection,
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make("archived-parent:start"),
+            threadId: archivedParentId,
+            messageId: MessageId.make("archived-parent:message"),
+            text: "Create a thread.",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* sql`INSERT INTO projection_projects ${sql.insert({
+            project_id: archivedProjectId,
+            title: "Archived",
+            workspace_root: "/srv/archived",
+            scripts_json: "[]",
+            created_at: "2026-01-01T00:00:00.000Z",
+            updated_at: "2026-01-01T00:00:00.000Z",
+            archived_at: "2026-01-02T00:00:00.000Z",
+          })}`;
+          const routed = yield* service.createThreads(
+            {
+              ...scope,
+              thread: {
+                ...scope.thread!,
+                threadId: archivedParentId,
+                providerInstanceId: selection.instanceId,
+              },
+            },
+            { ...withPrompt, clientRequestId: "archived-parent" },
+          );
+          const landed = yield* orchestrator.getThreadProjection(routed.threads[0]!.threadId);
+          assert.equal(landed.thread.projectId, ownerProjectId);
+          assert.equal(landed.thread.worktreePath, "/srv/archived");
 
           const emojiAtLimit = yield* service.createThreads(scope, {
             threads: [{ ...request.threads[0]!, prompt: `${"a".repeat(76)}😀 and more work.` }],

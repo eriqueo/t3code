@@ -217,7 +217,7 @@ const unusedServices = Layer.mergeAll(
   Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({ list: () => Effect.succeed([]) }),
   Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
   Layer.mock(SecretRequests.SecretRequests)({}),
-  Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
+  Layer.mock(ThreadLaunch.ThreadLaunchService)({ resolveLaunchTarget: Effect.succeed }),
   Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/p" }),
   Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
   Layer.mock(RemoteDelegation.RemoteDelegation)({}),
@@ -233,7 +233,11 @@ const serveBox = (
   boxRepo: string,
   stateDir: string,
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
-  projects: ReadonlyArray<Project> = [projectAt("project:box", boxRepo)],
+  // An archived project of the same repository never makes the destination ambiguous.
+  projects: ReadonlyArray<Project> = [
+    { ...projectAt("project:box-old", boxRepo), archivedAt: "2026-10-02T00:00:00.000Z" },
+    projectAt("project:box", boxRepo),
+  ],
   descriptor = box,
 ) =>
   Effect.gen(function* () {

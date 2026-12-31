@@ -18,6 +18,7 @@ import {
   ProviderDriverKind,
   type RunId,
   type ThreadId,
+  type Project,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -206,19 +207,23 @@ const make = Effect.gen(function* () {
           "This thread's project has no repository to match there. Pass target.projectId; t3_project_list with this environmentId lists them.",
       });
     }
-    const matches: Array<{ readonly id: ProjectId; readonly title: string }> = [];
+    const found: Array<Project> = [];
     let cursor: number | null = 0;
     while (cursor !== null) {
       const listed: Tool.Success<typeof ProjectToolkit.tools.t3_project_list> =
         yield* forwarding.call(scope, ProjectToolkit.tools.t3_project_list, environmentId, {
           cursor,
           limit: 100,
+          includeArchived: true,
         });
-      matches.push(
+      found.push(
         ...listed.projects.filter((project) => project.repositoryIdentity?.canonicalKey === key),
       );
       cursor = listed.nextCursor;
     }
+    // A task sent to an archived project lands in the live one there that tracks its folder.
+    const live = found.filter((project) => project.archivedAt == null);
+    const matches = live.length > 0 ? live : found;
     if (matches.length === 1) return matches[0]!.id;
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",

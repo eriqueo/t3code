@@ -3797,6 +3797,16 @@ const make = Effect.gen(function* () {
         const providers = yield* loadProviders;
         const cwd = yield* parentWorkspaceCwd(parent);
         const key = yield* requestKey(input.clientRequestId);
+        // Threads share the parent's folder even when its project has been archived since.
+        const landing = yield* threadLaunch
+          .resolveLaunchTarget({
+            projectId: parent.thread.projectId,
+            workspaceStrategy:
+              parent.thread.worktreePath === null
+                ? { type: "root" }
+                : { type: "existing_worktree", worktreePath: parent.thread.worktreePath },
+          })
+          .pipe(Effect.mapError((error) => failure("invalid_request", error.message)));
         const created = yield* Effect.forEach(
           input.threads,
           (request, index) =>
@@ -3868,14 +3878,17 @@ const make = Effect.gen(function* () {
                   creationSource: "mcp",
                   commandId,
                   threadId,
-                  projectId: parent.thread.projectId,
+                  projectId: landing.projectId,
                   title,
                   ...(request.title?.trim() ? { titleRenamed: true } : {}),
                   modelSelection: target.modelSelection,
                   runtimeMode,
                   interactionMode,
                   branch: parent.thread.branch,
-                  worktreePath: parent.thread.worktreePath,
+                  worktreePath:
+                    landing.workspaceStrategy.type === "existing_worktree"
+                      ? landing.workspaceStrategy.worktreePath
+                      : null,
                   ...(parent.thread.toolOverrides === undefined
                     ? {}
                     : { toolOverrides: parent.thread.toolOverrides }),

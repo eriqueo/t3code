@@ -59,11 +59,17 @@ const shared = {
 };
 const ProjectListTool = Tool.make("t3_project_list", {
   ...shared,
-  description: "List projects. Pages can shift.",
+  description: "List live projects. Pages can shift.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     cursor: Schema.optional(NonNegativeInt),
     limit: Schema.optional(clampedPositiveInt(100)),
+    includeArchived: Schema.optional(
+      Schema.Boolean.annotate({
+        description:
+          "Archived ones too. A thread started in one lands in the live project that tracks its folder.",
+      }),
+    ),
   }),
   success: Schema.Struct({
     projects: Schema.Array(Project),
@@ -214,6 +220,7 @@ const ThreadImportTool = Tool.make("t3_thread_import", {
   success: OrchestratorMcpThreadImportResult,
   dependencies: [
     ...shared.dependencies,
+    ThreadLaunchService.ThreadLaunchService,
     ThreadImportService.ThreadImportService,
     ProviderRegistry.ProviderRegistry,
     HandoffImport.HandoffImport,

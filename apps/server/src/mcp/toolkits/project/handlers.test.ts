@@ -28,6 +28,7 @@ import * as DocumentText from "../../../provider/DocumentText.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
+import { ArchivedProjectError } from "../../../project/archivedProjectRoute.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
@@ -42,6 +43,9 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as ProjectHandlers from "./handlers.ts";
 import { ProjectToolkit } from "./tools.ts";
+
+const ownerId = ProjectId.make("project:owner");
+const ownerModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-owner" };
 
 const clientLaunchHarness = (input: {
   readonly runtimeModeCeiling: RuntimeMode;
@@ -61,6 +65,8 @@ const clientLaunchHarness = (input: {
   readonly hostedAppUrl?: string;
   /** The orchestrator refuses the new thread's mode, as under a managed ceiling. */
   readonly refusedByCeiling?: true;
+  /** The target project is archived; launches there resolve to this. */
+  readonly archivedTarget?: ThreadLaunch.ThreadLaunchService["Service"]["resolveLaunchTarget"];
   /** A thread making the call, instead of a client. */
   readonly callerThread?: OrchestrationV2ThreadShell;
 }) => {
@@ -147,6 +153,7 @@ const clientLaunchHarness = (input: {
     }),
     Layer.mock(ThreadLaunch.ThreadLaunchService)({
       checkWorktreeBase: input.checkWorktreeBase ?? (() => Effect.void),
+      resolveLaunchTarget: input.archivedTarget ?? Effect.succeed,
       launch: (launch) => {
         input.launched.push(launch);
         if (input.refusedByCeiling) {
@@ -189,8 +196,16 @@ const clientLaunchHarness = (input: {
                 id,
                 workspaceRoot: input.workspaceRoot ?? "/projects/client-target",
                 defaultModelSelection: projectDefaults.model,
+                archivedAt: input.archivedTarget === undefined ? null : "2026-12-14T00:00:00.000Z",
               } as unknown as ProjectRecord)
-            : Option.none(),
+            : id === ownerId
+              ? Option.some({
+                  id,
+                  workspaceRoot: "/projects/owner",
+                  defaultModelSelection: ownerModel,
+                  archivedAt: null,
+                } as unknown as ProjectRecord)
+              : Option.none(),
         ),
       workspaceScanDirectory: Effect.succeed,
     }),
@@ -1108,5 +1123,102 @@ it.effect("a project read reports the automatic pull that Settings applies", () 
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
 
     expect(result.at(-1)?.result).toMatchObject({ id: harness.projectId, autoPull: true });
+  }),
+);
+
+it.effect.each([
+  { name: "one live project tracks its folder", owned: true },
+  { name: "no live project tracks its folder", owned: false },
+])("a launch aimed at an archived project when $name", ({ owned }) =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const { projectId, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched,
+      archivedTarget: (target) =>
+        owned
+          ? Effect.succeed({ ...target, projectId: ownerId })
+          : Effect.fail(
+              new ArchivedProjectError({
+                projectId: target.projectId,
+                projectTitle: ".nixos",
+                workspaceRoot: "/home/.nixos",
+                tracked: false,
+                choices: [{ id: ownerId, title: "Infra" }],
+              }),
+            ),
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const result = yield* toolkit
+      .handle("t3_thread_launch", { projectId, title: "Fix" })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+    if (owned) {
+      // The launch routes the project itself; the owner's settings choose the model.
+      expect(launched).toHaveLength(1);
+      expect(launched[0]).toMatchObject({ projectId, modelSelection: ownerModel });
+    } else {
+      expect(launched).toHaveLength(0);
+      expect(result.at(-1)?.result).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("Live projects: Infra (project:owner)"),
+      });
+    }
+  }),
+);
+
+it.effect("a thread moved into an archived project joins the live one and keeps its folder", () =>
+  Effect.gen(function* () {
+    const archivedRoot = "/projects/client-target";
+    const { projectId, modelSelection, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      linked: true,
+      launched: [],
+      archivedTarget: () =>
+        Effect.succeed({
+          projectId: ownerId,
+          workspaceStrategy: { type: "existing_worktree", worktreePath: archivedRoot },
+        }),
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const imports = Layer.mock(ThreadImportService.ThreadImportService)({
+      importThread: (input) => {
+        expect(input).toMatchObject({ projectId: ownerId, worktreePath: archivedRoot });
+        return Effect.succeed({
+          threadId: ThreadId.make("thread:import:archived"),
+          projectId: input.projectId,
+          created: true,
+          runId: null,
+        });
+      },
+    });
+    const imported = yield* toolkit
+      .handle("t3_thread_import", {
+        source: {
+          environmentId: EnvironmentId.make("elsewhere"),
+          threadId: ThreadId.make("thread-there"),
+          handoffId: "handoff-archived",
+        },
+        projectId,
+        title: "Moved",
+        modelSelection,
+        messages: [],
+      })
+      .pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.provide(
+          Layer.mergeAll(dependencies, imports, Layer.mock(HandoffImport.HandoffImport)({})),
+        ),
+      );
+    expect(imported.at(-1)?.result).toMatchObject({ projectId: ownerId, created: true });
   }),
 );

@@ -213,8 +213,29 @@ const makeBoxThread = Effect.gen(function* () {
   } satisfies BoxThread;
 });
 
-/** The box's projects: more than a page, with this repository's last. */
+const boxRepositoryIdentity: RepositoryIdentity = {
+  canonicalKey: "github.com/acme/app",
+  locator: {
+    source: "git-remote",
+    remoteName: "origin",
+    remoteUrl: "git@github.com:acme/app.git",
+  },
+};
+
+/** The box's projects: more than a page, with this repository's last, after an archived one. */
 const boxProjects: ReadonlyArray<Project> = [
+  {
+    id: ProjectId.make("project:box-archived"),
+    title: "old app",
+    workspaceRoot: "/srv/old-app",
+    repositoryIdentity: boxRepositoryIdentity,
+    defaultModelSelection: null,
+    scripts: [],
+    createdAt: "2026-09-01T00:00:00.000Z",
+    updatedAt: "2026-09-01T00:00:00.000Z",
+    archivedAt: "2026-09-02T00:00:00.000Z",
+    deletedAt: null,
+  },
   ...Array.from({ length: 120 }, (_, index) => ({
     id: ProjectId.make(`project:box-other-${index}`),
     title: `other ${index}`,
@@ -230,14 +251,7 @@ const boxProjects: ReadonlyArray<Project> = [
     id: boxProject,
     title: "app",
     workspaceRoot: "/srv/app",
-    repositoryIdentity: {
-      canonicalKey: "github.com/acme/app",
-      locator: {
-        source: "git-remote",
-        remoteName: "origin",
-        remoteUrl: "git@github.com:acme/app.git",
-      },
-    },
+    repositoryIdentity: boxRepositoryIdentity,
     defaultModelSelection: null,
     scripts: [],
     createdAt: "2026-10-01T00:00:00.000Z",
@@ -626,6 +640,7 @@ const boxToolkitLayer = (thread: BoxThread) => {
     sendToThread: (input) => there(mocked.sendToThread(input), (real) => real.sendToThread(input)),
   });
   const layerBoxLaunches = Layer.mock(ThreadLaunch.ThreadLaunchService)({
+    resolveLaunchTarget: Effect.succeed,
     launch: (input) =>
       Ref.get(thread.runless).pipe(
         Effect.flatMap((runless) =>

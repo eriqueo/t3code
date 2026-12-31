@@ -56,7 +56,9 @@ const refusalOf = (cause: unknown): string | undefined =>
       ? cause.cause
       : undefined
     : isLaunchError(cause)
-      ? refusalOf(cause.cause)
+      ? typeof cause.cause === "string"
+        ? cause.cause
+        : refusalOf(cause.cause)
       : undefined;
 
 const failed = (reason: string) => (cause: unknown) =>

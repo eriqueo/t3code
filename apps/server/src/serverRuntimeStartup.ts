@@ -293,7 +293,10 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
     const existingThread = (yield* threads.listActiveShellIndex()).find(
       (thread) => thread.projectId === project.id && isListedThreadLineage(thread.lineage),
     );
-    if (existingThread === undefined) {
+    if (existingThread === undefined && project.archivedAt != null) {
+      // Its launch would land in another project, once more on every start.
+      bootstrapProjectId = project.id;
+    } else if (existingThread === undefined) {
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const settings = yield* serverSettings.getSettings;
       const launched = yield* threadLaunch

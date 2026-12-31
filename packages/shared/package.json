@@ -245,6 +245,10 @@
       "types": "./src/projectScripts.ts",
       "import": "./src/projectScripts.ts"
     },
+    "./projectFolderOwner": {
+      "types": "./src/projectFolderOwner.ts",
+      "import": "./src/projectFolderOwner.ts"
+    },
     "./projectSettings": {
       "types": "./src/projectSettings.ts",
       "import": "./src/projectSettings.ts"

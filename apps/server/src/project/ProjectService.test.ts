@@ -147,7 +147,7 @@ it.effect("resolves only the requested active project page in creation order", (
       const service = yield* ProjectService.ProjectService;
       const enrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
       const changes = yield* enrichment.subscribeChanges;
-      const rows = Arr.makeBy(6, (index) => ({
+      const rows = Arr.makeBy(7, (index) => ({
         project_id: `page:${index}`,
         title: `Project ${index}`,
         workspace_root: `/work/page-${index}`,
@@ -155,6 +155,7 @@ it.effect("resolves only the requested active project page in creation order", (
         created_at: "2026-10-01T00:00:00.000Z",
         updated_at: "2026-10-01T00:00:00.000Z",
         deleted_at: index === 1 ? "2026-10-02T00:00:00.000Z" : null,
+        archived_at: index === 6 ? "2026-10-02T00:00:00.000Z" : null,
         auto_pull: 0,
       }));
       yield* sql`INSERT INTO projection_projects ${sql.insert(rows)}`;
@@ -190,6 +191,11 @@ it.effect("resolves only the requested active project page in creation order", (
         ["page:5"],
       );
       assert.isNull(last.nextCursor);
+      const withArchived = yield* service.listPage({ cursor: 4, limit: 2, includeArchived: true });
+      assert.deepEqual(
+        withArchived.projects.map((project) => project.id),
+        ["page:5", "page:6"],
+      );
       assert.isFalse((yield* Ref.get(inspected)).has("/work/page-1"));
       assert.deepEqual(yield* service.listPage({ cursor: 99, limit: 2 }), {
         projects: [],

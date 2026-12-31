@@ -99,7 +99,8 @@ export const make = Effect.gen(function* () {
         environment,
         "t3_project_list",
         ProjectToolkit.tools.t3_project_list.successSchema,
-        { cursor, limit: 100 },
+        // The folder may be an archived project's, which still holds it.
+        { cursor, limit: 100, includeArchived: true },
       );
       const found = page.projects.find(
         (project) => normalizeProjectPathForComparison(project.workspaceRoot) === target,

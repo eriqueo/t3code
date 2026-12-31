@@ -15,6 +15,7 @@ import {
   buildProjectCreateCommand,
   canCreateProjectInEnvironment,
   findExistingAddProject,
+  projectToOpenAgain,
   getAddProjectInitialQuery,
   getCloneDestinationBrowsePath,
   getCloneDestinationPath,
@@ -854,20 +855,21 @@ function useOpenExistingProject(environment: EnvironmentOption | null) {
     clone?: { readonly remoteUrl: string; readonly prompt: string | null },
   ): Promise<boolean> => {
     if (!environment) return false;
-    const existing = findExistingAddProject({
+    const atPath = findExistingAddProject({
       projects,
       environmentId: environment.environmentId,
       path,
     });
-    if (!existing) return false;
+    if (!atPath) return false;
     // A folder holding another repository is not this clone; let the clone report it occupied.
     if (
       clone &&
-      existing.repositoryIdentity?.canonicalKey !==
+      atPath.repositoryIdentity?.canonicalKey !==
         sourceControlClients.repositoryKeyFromRemote(clone.remoteUrl)
     ) {
       return false;
     }
+    const existing = projectToOpenAgain(projects, atPath);
     const prompt = clone?.prompt;
     // Adding an archived project's folder again brings the project back.
     const unarchived =

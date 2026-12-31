@@ -144,7 +144,20 @@ const claudeAdapter = {
   openSession: () => Effect.die("provider execution is disabled in launch tests"),
 } as ProviderAdapter.ProviderAdapterV2["Service"];
 
+type HarnessProject = Omit<
+  typeof project,
+  "id" | "title" | "workspaceRoot" | "archivedAt" | "trackedFolders"
+> & {
+  readonly id: ProjectId;
+  readonly title: string;
+  readonly workspaceRoot: string;
+  readonly archivedAt: string | null;
+  readonly trackedFolders: ReadonlyArray<{ readonly path: string; readonly name: string }>;
+};
+
 interface HarnessOptions {
+  /** Every project there is, in place of the two default ones. */
+  readonly projects?: ReadonlyArray<HarnessProject>;
   readonly otherWorkspaceRoot?: string;
   readonly databaseLayer?: NonNullable<
     Parameters<typeof ProviderReplayHarness.layerWithRegistry>[2]
@@ -233,20 +246,23 @@ function makeHarness(options: HarnessOptions = {}) {
       listPage: () => Effect.die("unused"),
       getById: (id) =>
         Effect.succeed(
-          id === projectId
-            ? Option.some(project)
-            : id === otherProjectId
-              ? Option.some({
-                  ...otherProject,
-                  workspaceRoot: options.otherWorkspaceRoot ?? otherProject.workspaceRoot,
-                })
-              : Option.none(),
+          options.projects !== undefined
+            ? Option.fromUndefinedOr(options.projects.find((candidate) => candidate.id === id))
+            : id === projectId
+              ? Option.some(project)
+              : id === otherProjectId
+                ? Option.some({
+                    ...otherProject,
+                    workspaceRoot: options.otherWorkspaceRoot ?? otherProject.workspaceRoot,
+                  })
+                : Option.none(),
         ),
       getByWorkspaceRoot: () => Effect.succeedSome(project),
       workspaceScanDirectory: () => Effect.die("unused"),
       snapshot: Effect.die("unused"),
       getShell: () => Effect.die("unused"),
-      listShells: () => Effect.die("unused"),
+      listShells: () =>
+        options.projects === undefined ? Effect.die("unused") : Effect.succeed(options.projects),
       topologyRevision: Effect.succeed(0),
     }),
     Layer.mock(GitWorkflow.GitWorkflowService)({
@@ -2667,6 +2683,7 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
               }),
             ),
           ),
+        resolveLaunchTarget: launches.resolveLaunchTarget,
         checkWorktreeBase: launches.checkWorktreeBase,
         isNonGitProject: launches.isNonGitProject,
         childWorktreeRepositories: launches.childWorktreeRepositories,
@@ -3785,3 +3802,104 @@ it.effect.each([{ requested: "werkstatt/baseline", blocking: "werkstatt" }])(
       }).pipe(Effect.provide(harness.layer));
     }),
 );
+
+const infra: HarnessProject = {
+  ...project,
+  id: ProjectId.make("project:infra"),
+  title: "Infra",
+  workspaceRoot: "/projects/domain-infra",
+  trackedFolders: [
+    { path: "/repo", name: "repo" },
+    { path: "/apps/tracker", name: "tracker" },
+  ],
+};
+const archivedProject: HarnessProject = { ...project, archivedAt: "2026-12-14T00:00:00.000Z" };
+
+it.effect.each([
+  {
+    name: "a folder launch works in the archived project's folder",
+    workspace: { type: "root" as const },
+    lands: { type: "existing_worktree", worktreePath: "/repo", branch: "main" },
+  },
+  {
+    name: "a worktree launch checks out the archived project's repository",
+    workspace: {
+      type: "worktree" as const,
+      baseRef: "main",
+      repositories: [{ path: "/apps/tracker" }],
+    },
+    lands: {
+      type: "worktree",
+      baseRef: "main",
+      repositories: [{ path: "/repo" }, { path: "/apps/tracker" }],
+    },
+  },
+  {
+    name: "a launch in an existing worktree keeps it",
+    workspace: { type: "existing_worktree" as const, worktreePath: "/repo-worktrees/feature" },
+    lands: { type: "existing_worktree", worktreePath: "/repo-worktrees/feature" },
+  },
+])("a launch aimed at an archived project lands in its owner: $name", ({ workspace, lands }) => {
+  const harness = makeHarness({
+    projects: [archivedProject, infra, { ...otherProject, archivedAt: null }],
+    git: { currentBranch: () => Effect.succeed("main") },
+  });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const input = launchInput({ command: "routed", thread: "routed", message: "Go", workspace });
+    assert.deepEqual(yield* launches.resolveLaunchTarget(input), {
+      projectId: infra.id,
+      workspaceStrategy: lands as ThreadLaunch.ThreadLaunchWorkspaceStrategy,
+    });
+    const launched = yield* launches.launch(input);
+    assert.equal(launched.projection.thread.projectId, infra.id);
+    if (lands.type === "existing_worktree")
+      assert.equal(launched.projection.thread.worktreePath, lands.worktreePath ?? null);
+    // A retry finds the same thread, even once the owner no longer tracks the folder.
+    const retried = yield* launches.launch(input);
+    assert.equal(retried.threadId, launched.threadId);
+    assert.isTrue(retried.resumed);
+  }).pipe(Effect.provide(harness.layer), Effect.scoped);
+});
+
+it.effect.each([
+  {
+    name: "no live project tracks the folder",
+    projects: [archivedProject, { ...infra, trackedFolders: [] }],
+    message: `Project "Project" (/repo) is archived, and no live project tracks its folder. Live projects: Infra (project:infra).`,
+  },
+  {
+    name: "several live projects track the folder",
+    projects: [
+      archivedProject,
+      infra,
+      { ...infra, id: ProjectId.make("project:home"), title: "Home" },
+    ],
+    message: `Project "Project" (/repo) is archived, and several live projects track its folder. Pick one: Infra (project:infra), Home (project:home).`,
+  },
+])("a launch aimed at an archived project is refused when $name", ({ projects, message }) => {
+  const harness = makeHarness({ projects });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const input = launchInput({ command: "refused", thread: "refused", message: "Go" });
+    const error = yield* launches.launch(input).pipe(Effect.flip);
+    assert.equal(error._tag, "ThreadLaunchError");
+    assert.equal(error._tag === "ThreadLaunchError" ? error.cause : null, message);
+    assert.isNull(yield* threads.getThreadShell(input.threadId));
+  }).pipe(Effect.provide(harness.layer), Effect.scoped);
+});
+
+it.effect("a launch accepted before its project was archived replays where its thread is", () => {
+  const projects: Array<HarnessProject> = [{ ...archivedProject, archivedAt: null }, infra];
+  const harness = makeHarness({ projects });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const input = launchInput({ command: "earlier", thread: "earlier", message: "Go" });
+    yield* launches.launch(input);
+    projects[0] = archivedProject;
+    const replayed = yield* launches.launch(input);
+    assert.equal(replayed.projection.thread.projectId, projectId);
+    assert.isTrue(replayed.resumed);
+  }).pipe(Effect.provide(harness.layer), Effect.scoped);
+});

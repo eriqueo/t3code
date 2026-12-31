@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/projects";
 import { useAtomValue } from "@effect/atom-react";
 import type { DesktopAppActivationRequest } from "@t3tools/contracts";
+import { projectToReopen } from "@t3tools/shared/projectFolderOwner";
 import { msg } from "gt-react";
 
 import { handleDesktopAppActivationRequest } from "../desktopAppActivation";
@@ -21,10 +22,9 @@ import { reportProjectFailure } from "./useProjectGroupUpdate";
 import { useNewThreadHandler } from "./useHandleNewThread";
 
 /**
- * Opens a folder on this computer as a project in this computer's environment: an
- * existing project opens (and unarchives), a new one is added. Used by `t3 <dir>`
- * activations and folders dropped on the sidebar. `ready` is false until that
- * environment's projects have loaded, so a known folder is not added twice.
+ * Opens a folder on this computer as a project here, adding it if it is new. An archived
+ * project unarchives, unless a live one tracks its folder: then that one opens. `ready` is
+ * false until the projects have loaded, so a known folder is not added twice.
  */
 export function useOpenLocalWorkspace() {
   const localEnvironment = useEnvironment(useAtomValue(localEnvironmentIdAtom));
@@ -53,11 +53,13 @@ export function useOpenLocalWorkspace() {
           platform: localEnvironment.serverConfig.environment.platform.os,
         };
       },
-      findProject: (environmentId, workspaceRoot) =>
-        findProjectByPath(
-          readProjects().filter((project) => project.environmentId === environmentId),
-          workspaceRoot,
-        ) ?? null,
+      findProject: (environmentId, workspaceRoot) => {
+        const projects = readProjects().filter(
+          (project) => project.environmentId === environmentId,
+        );
+        const existing = findProjectByPath(projects, workspaceRoot);
+        return existing === undefined ? null : projectToReopen(projects, existing);
+      },
       createProject: async (environmentId, workspaceRoot) => {
         const projectId = newProjectId();
         const result = await createProject({

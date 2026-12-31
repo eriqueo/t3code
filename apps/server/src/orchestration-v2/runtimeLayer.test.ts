@@ -2723,6 +2723,43 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
 });
 
 it.layer(layerLegacyImportTest)("OrchestrationV2 legacy import", (it) => {
+  it.effect("refuses to create a thread in an archived project", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projectId = ProjectId.make("runtime-layer-archived-project");
+      yield* sql`INSERT INTO projection_projects ${sql.insert({
+        project_id: projectId,
+        title: "Old home",
+        workspace_root: "/tmp/runtime-layer-archived-project",
+        scripts_json: "[]",
+        created_at: "2026-01-01T00:00:00.000Z",
+        updated_at: "2026-01-01T00:00:00.000Z",
+        archived_at: "2026-01-02T00:00:00.000Z",
+      })}`;
+      const refused = yield* orchestrator
+        .dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("runtime-layer-archived-create"),
+          threadId: ThreadId.make("runtime-layer-archived-thread"),
+          projectId,
+          title: "Never here",
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("codex"),
+            model: "gpt-5.4",
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        })
+        .pipe(Effect.flip);
+      assert.include(String((refused as { cause?: unknown }).cause), '"Old home" is archived');
+    }),
+  );
+
   it.effect("hydrates imported transcripts before commands and propagates hydration failures", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

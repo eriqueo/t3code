@@ -185,6 +185,7 @@ import {
   resolveProjectPathForDispatch,
 } from "@t3tools/client-runtime/state/projects";
 import { resolvePastedPath } from "@t3tools/shared/path";
+import { projectToReopen } from "@t3tools/shared/projectFolderOwner";
 import {
   dispatchCommandPalette,
   getCommandPaletteReturnFocus,
@@ -2389,11 +2390,12 @@ function OpenCommandPaletteDialog(props: {
     const cwd = resolveProjectPathForDispatch(rawCwd, input.currentProjectCwd, input.platform);
     if (cwd.length === 0) return;
 
-    const existing = findProjectByPath(
-      projects.filter((project) => project.environmentId === input.environmentId),
-      cwd,
+    const environmentProjects = projects.filter(
+      (project) => project.environmentId === input.environmentId,
     );
-    if (existing) {
+    const atPath = findProjectByPath(environmentProjects, cwd);
+    if (atPath) {
+      const existing = projectToReopen(environmentProjects, atPath);
       // Adding an archived project's folder again brings the project back.
       if (existing.archivedAt != null) {
         void updateProject({

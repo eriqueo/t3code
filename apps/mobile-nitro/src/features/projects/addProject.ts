@@ -3,6 +3,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   canCreateProjectInEnvironment,
   findExistingAddProject,
+  projectToOpenAgain,
   type OfferedSourceControlProviders,
 } from "@t3tools/client-runtime/operations/projects";
 import { appSignInTargetForRemote } from "@t3tools/client-runtime/source-control-clients";
@@ -162,19 +163,17 @@ export async function openExistingProject(
   path: string,
   cloneRemoteUrl?: string,
 ): Promise<boolean> {
-  const existing = findExistingAddProject({
-    projects: appAtomRegistry.get(environmentProjects.projectsAtom),
-    environmentId,
-    path,
-  });
-  if (existing === null) return false;
+  const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
+  const atPath = findExistingAddProject({ projects, environmentId, path });
+  if (atPath === null) return false;
   if (
     cloneRemoteUrl !== undefined &&
-    existing.repositoryIdentity?.canonicalKey !==
+    atPath.repositoryIdentity?.canonicalKey !==
       sourceControlClients.repositoryKeyFromRemote(cloneRemoteUrl)
   ) {
     return false;
   }
+  const existing = projectToOpenAgain(projects, atPath);
   const unarchived =
     existing.archivedAt == null ||
     (

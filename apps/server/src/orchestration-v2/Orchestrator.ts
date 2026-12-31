@@ -4548,6 +4548,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
 
+    // Launches route around an archived project first; this refuses whatever did not.
+    const project = Option.getOrUndefined(
+      yield* projects.get(command.projectId).pipe(mapDispatchError(command)),
+    );
+    if (project !== undefined && project.archivedAt !== null) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Project "${project.title}" is archived. Start the thread in a live project.`,
+      });
+    }
+
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
     // Clients hide groups while the setting is off. A thread one still asks to group starts ungrouped.
@@ -12410,11 +12422,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       if (parentProjection.thread.projectId !== targetProjection.thread.projectId) {
-        return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: `Target thread ${command.targetThreadId} belongs to another project.`,
-        });
+        // A thread left in an archived project creates its threads in the live one that took over.
+        const parentProject = Option.getOrUndefined(
+          yield* projects.get(parentProjection.thread.projectId).pipe(mapDispatchError(command)),
+        );
+        if (parentProject === undefined || parentProject.archivedAt === null)
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Target thread ${command.targetThreadId} belongs to another project.`,
+          });
       }
       if (
         command.targetRunId !== null &&

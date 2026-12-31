@@ -56,6 +56,10 @@ import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { parseGitCloneProgressLine } from "../project/gitCloneProgress.ts";
+import {
+  type ArchivedProjectError,
+  archivedProjectOwner,
+} from "../project/archivedProjectRoute.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
@@ -270,6 +274,19 @@ export class ThreadLaunchService extends Context.Service<
       ThreadLaunchResult,
       ThreadLaunchError | ThreadManagement.ThreadManagementProviderInstanceDisabledError
     >;
+    /**
+     * Where a launch aimed at a project lands. An archived project takes no new thread: the one
+     * live project that tracks its folder does, and the thread still works in that folder.
+     */
+    readonly resolveLaunchTarget: (
+      input: Pick<ThreadLaunchInput, "projectId" | "workspaceStrategy"> & {
+        /** A launch already accepted stays in the project its thread is in. */
+        readonly commandId?: CommandId;
+      },
+    ) => Effect.Effect<
+      Pick<ThreadLaunchInput, "projectId" | "workspaceStrategy">,
+      ArchivedProjectError
+    >;
     /** Check a new worktree's base ref and branch name before creation for early errors; launch otherwise accepts and reports these failures inside the thread. */
     readonly checkWorktreeBase: (
       input: Pick<ThreadLaunchInput, "projectId" | "workspaceStrategy"> & {
@@ -468,6 +485,69 @@ const make = Effect.gen(function* () {
         threadId,
       )("Only an empty active thread in the target project can change workspace during launch.");
     }
+  });
+
+  const resolveLaunchTarget: ThreadLaunchService["Service"]["resolveLaunchTarget"] = Effect.fn(
+    "ThreadLaunchService.resolveLaunchTarget",
+  )(function* ({ projectId, workspaceStrategy, commandId }) {
+    const asked = { projectId, workspaceStrategy };
+    // The launch reads the project again and reports a failed read itself.
+    const archived = Option.getOrUndefined(
+      yield* projects.getById(projectId).pipe(Effect.orElseSucceed(() => Option.none())),
+    );
+    if (archived?.archivedAt == null || (yield* managedFolders.isScratchProject(projectId)))
+      return asked;
+    const receipt =
+      commandId === undefined
+        ? undefined
+        : Option.getOrUndefined(
+            yield* receipts
+              .getByCommandId(commandId)
+              .pipe(Effect.orElseSucceed(() => Option.none())),
+          );
+    const launched =
+      receipt?.status === "accepted"
+        ? yield* threads.getThreadShell(receipt.threadId).pipe(Effect.orElseSucceed(() => null))
+        : null;
+    if (launched?.projectId === projectId) return asked;
+    const shells = yield* projects.listShells().pipe(Effect.orElseSucceed(() => []));
+    const owner = yield* archivedProjectOwner(
+      archived,
+      launched === null ? shells : shells.filter((shell) => shell.id === launched.projectId),
+    ).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.catchIf(
+        () => launched !== null,
+        () => Effect.succeed(null),
+      ),
+    );
+    if (owner === null) return { projectId: launched?.projectId ?? projectId, workspaceStrategy };
+    const target = owner.project.id;
+    if (workspaceStrategy.type === "existing_worktree")
+      return { projectId: target, workspaceStrategy };
+    if (workspaceStrategy.type === "worktree") {
+      const others = (workspaceStrategy.repositories ?? []).filter(
+        (repository) => repository.path !== owner.trackedPath,
+      );
+      return {
+        projectId: target,
+        workspaceStrategy: {
+          ...workspaceStrategy,
+          repositories: [{ path: owner.trackedPath }, ...others],
+        },
+      };
+    }
+    // The owner's own folder is another one, so the thread is bound to the archived project's.
+    const branch = yield* launchBranch(workspaceStrategy, archived.workspaceRoot);
+    return {
+      projectId: target,
+      workspaceStrategy: {
+        type: "existing_worktree",
+        worktreePath: archived.workspaceRoot,
+        // Recording a temporary name would have the launch rename the branch of a shared checkout.
+        ...(branch === null || isTemporaryWorktreeBranch(branch) ? {} : { branch }),
+      },
+    };
   });
 
   const checkWorktreeBase: ThreadLaunchService["Service"]["checkWorktreeBase"] = Effect.fn(
@@ -1522,7 +1602,17 @@ const make = Effect.gen(function* () {
   });
 
   const launch: ThreadLaunchService["Service"]["launch"] = Effect.fn("ThreadLaunchService.launch")(
-    function* (request) {
+    function* (asked) {
+      // A thread that is reused is already in its project.
+      const request: ThreadLaunchInput =
+        asked.reuseExistingThread === true
+          ? asked
+          : {
+              ...asked,
+              ...(yield* resolveLaunchTarget(asked).pipe(
+                Effect.mapError((error) => mapError(asked, "resolve-project")(error.message)),
+              )),
+            };
       // Scratch has no Git repository. Normalize before folder allocation so
       // durable preparation and retries use the thread's own Scratch folder.
       const input: ThreadLaunchInput =
@@ -1998,6 +2088,7 @@ const make = Effect.gen(function* () {
 
   return ThreadLaunchService.of({
     launch,
+    resolveLaunchTarget,
     checkWorktreeBase,
     isNonGitProject,
     childWorktreeRepositories,

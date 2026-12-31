@@ -401,13 +401,9 @@ const launchesThread = McpToolAccess.startsThreads(
       const launchedModel =
         launched === null || launched.deletedAt !== null ? undefined : launched.modelSelection;
       const replaying = launchedModel !== undefined;
-      if (launched !== null && replaying && launched.projectId !== projectId)
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message: "A launch retry must use the original project.",
-        });
+      const inOriginalProject = launched === null || launched.projectId === projectId;
       const project =
-        replaying && input.workspaceStrategy?.type !== "existing_worktree"
+        replaying && inOriginalProject && input.workspaceStrategy?.type !== "existing_worktree"
           ? undefined
           : yield* Project.ProjectService.pipe(
               Effect.flatMap((projects) => projects.getById(projectId)),
@@ -425,6 +421,13 @@ const launchesThread = McpToolAccess.startsThreads(
                 }),
               ),
             );
+      // A launch aimed at an archived project lands in the live one that tracks its folder, so
+      // only a retry of such a launch names another project than its thread's.
+      if (replaying && !inOriginalProject && project?.archivedAt == null)
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "A launch retry must use the original project.",
+        });
       const workspaceStrategy =
         project !== undefined && input.workspaceStrategy?.type === "existing_worktree"
           ? {
@@ -435,6 +438,33 @@ const launchesThread = McpToolAccess.startsThreads(
               ),
             }
           : input.workspaceStrategy;
+      // `project` stays the one named: its folder is where the thread works. Its settings come
+      // from the project the thread lands in.
+      const landing =
+        replaying || project?.archivedAt == null
+          ? project
+          : yield* ThreadLaunch.ThreadLaunchService.pipe(
+              Effect.flatMap((launches) =>
+                launches.resolveLaunchTarget({
+                  projectId,
+                  workspaceStrategy: workspaceStrategy ?? { type: "root" },
+                }),
+              ),
+              Effect.mapError(
+                (error) =>
+                  new OrchestratorMcpFailure({
+                    code: "invalid_request",
+                    message: `${error.message} No thread was created. Pass the projectId of a live project.`,
+                  }),
+              ),
+              Effect.flatMap((target) =>
+                Project.ProjectService.pipe(
+                  Effect.flatMap((projects) => projects.getById(target.projectId)),
+                  Effect.mapError(unavailable),
+                  Effect.map(Option.getOrElse(() => project)),
+                ),
+              ),
+            );
       let validatedModelSelection = input.modelSelection;
       if (!replaying && input.modelSelection !== undefined) {
         const requestedSelection = input.modelSelection;
@@ -498,13 +528,13 @@ const launchesThread = McpToolAccess.startsThreads(
             );
       }
       const projectSettings =
-        replaying || project === undefined
+        replaying || landing === undefined
           ? undefined
           : yield* ServerSettings.ServerSettingsService.pipe(
               Effect.flatMap((settings) => settings.getSettings),
               Effect.mapError(unavailable),
               Effect.map(
-                (settings) => resolveProjectSettings(settings, projectId, project).settings,
+                (settings) => resolveProjectSettings(settings, landing.id, landing).settings,
               ),
             );
       // An outside caller that names no workspace follows the new-threads-in-a-worktree
@@ -559,7 +589,7 @@ const launchesThread = McpToolAccess.startsThreads(
                 Effect.flatMap((registry) => registry.getProviders),
               ),
               settings: projectDefaults,
-              projectId,
+              projectId: landing?.id ?? projectId,
               now: DateTime.toEpochMillis(yield* DateTime.now),
             }).selection
           : null) ??
@@ -740,6 +770,21 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             code: "invalid_request",
             message: "The project was not found.",
           });
+        const landing = yield* ThreadLaunch.ThreadLaunchService.pipe(
+          Effect.flatMap((launches) =>
+            launches.resolveLaunchTarget({
+              projectId: input.projectId,
+              workspaceStrategy: { type: "root" },
+            }),
+          ),
+          Effect.mapError(
+            (error) =>
+              new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: `${error.message} The thread was not moved.`,
+              }),
+          ),
+        );
         if (input.subagentBranches?.length && input.bundle === undefined)
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
@@ -754,6 +799,12 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           input.worktreePath === undefined
             ? undefined
             : yield* projectWorktreePath(project.workspaceRoot, input.worktreePath);
+        // Without a checkout of its own the thread works in the folder it was sent to.
+        const boundPath =
+          worktreePath ??
+          (landing.workspaceStrategy.type === "existing_worktree"
+            ? landing.workspaceStrategy.worktreePath
+            : undefined);
         const cwd = worktreePath ?? project.workspaceRoot;
         const registry = yield* ProviderRegistry.ProviderRegistry;
         const { instanceId, options } = input.modelSelection;
@@ -799,8 +850,9 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         return yield* imports
           .importThread({
             ...moved,
+            projectId: landing.projectId,
             ...(scope.threadGroups === true && group !== undefined ? { group } : {}),
-            ...(worktreePath === undefined ? {} : { worktreePath }),
+            ...(boundPath === undefined ? {} : { worktreePath: boundPath }),
             runtimeMode: offeredMode,
             interactionMode,
             linkOrigin,
@@ -829,7 +881,11 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       const projects = yield* access;
       // Identities are resolved: linked environments find this side's project by repository.
       const page = yield* projects
-        .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
+        .listPage({
+          cursor: input.cursor ?? 0,
+          limit: input.limit ?? 20,
+          includeArchived: input.includeArchived === true,
+        })
         .pipe(Effect.mapError(unavailable));
       return { ...page, projects: page.projects.map(yield* withSavedProjectSettings) };
     }),

@@ -23,6 +23,7 @@ import {
   isHostPath,
   newProjectFolderName,
 } from "@t3tools/shared/path";
+import { projectToReopen } from "@t3tools/shared/projectFolderOwner";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
@@ -456,6 +457,17 @@ export function resolveAddProjectPath(
   return path.length === 0
     ? { ok: false, error: resolve(msg("Enter a project path.")) }
     : { ok: true, path };
+}
+
+/** The project that opens for a folder already added: see {@link projectToReopen}. */
+export function projectToOpenAgain(
+  projects: ReadonlyArray<EnvironmentProject>,
+  existing: EnvironmentProject,
+): EnvironmentProject {
+  return projectToReopen(
+    projects.filter((project) => project.environmentId === existing.environmentId),
+    existing,
+  );
 }
 
 export function findExistingAddProject(input: {

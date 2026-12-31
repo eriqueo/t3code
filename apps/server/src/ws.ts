@@ -3083,7 +3083,9 @@ export const layerWsRpc = (
                       new OrchestrationV2ThreadLaunchError({
                         commandId: input.commandId,
                         projectId: input.projectId,
-                        message: "Failed to launch thread",
+                        // A string cause is the launch's own short reason.
+                        message:
+                          typeof cause.cause === "string" ? cause.cause : "Failed to launch thread",
                         cause,
                         ...(isOrchestratorThreadAlreadyExistsError(cause.cause)
                           ? { threadIdTaken: true as const }

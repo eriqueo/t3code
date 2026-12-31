@@ -387,6 +387,32 @@ it.effect.each([{ label: "keeps its title", args: [], expectedTitle: undefined, 
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
 );
 
+it.effect("adding an archived project's folder that a live project tracks changes nothing", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const { baseDir, workspaceRoot, project } = yield* makeProjectLookupFixture();
+    const ownerRoot = NodePath.join(baseDir, "..", "owner");
+    yield* fs.makeDirectory(ownerRoot);
+    yield* runCli(["project", "add", ownerRoot, "--track", workspaceRoot, "--base-dir", baseDir]);
+    yield* withProjectService(baseDir, (projects) =>
+      projects.update({
+        commandId: CommandId.make("project-cli-archive-owned"),
+        projectId: project.id,
+        archived: true,
+      }),
+    );
+    const before = (yield* readProjects(baseDir)).projects;
+    const owner = before.find((entry) => entry.id !== project.id);
+
+    const error = yield* runCli(["project", "add", workspaceRoot, "--base-dir", baseDir]).pipe(
+      Effect.flip,
+    );
+
+    assert.include(String(error), `is already part of project owner (${owner?.id})`);
+    assert.deepEqual((yield* readProjects(baseDir)).projects, before);
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
+);
+
 const makeThreadPersistenceLayer = Effect.fn("ProjectCliTest.makeThreadPersistenceLayer")(
   function* (baseDir: string) {
     const config = yield* makeConfig(baseDir);
