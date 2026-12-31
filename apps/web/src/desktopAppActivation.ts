@@ -33,6 +33,7 @@ export interface DesktopAppActivationDependencies {
   readonly waitForProject: (projectRef: ScopedProjectRef) => Promise<void>;
   readonly openThread: (
     projectRef: ScopedProjectRef,
+    workspaceRoot: string,
   ) => Promise<{ readonly threadId: ThreadId } | null>;
 }
 
@@ -91,10 +92,10 @@ export async function handleDesktopAppActivationRequest(
   }
 
   try {
-    const opened = await dependencies.openThread({
-      environmentId: target.environmentId,
-      projectId,
-    });
+    const opened = await dependencies.openThread(
+      { environmentId: target.environmentId, projectId },
+      request.workspaceRoot,
+    );
     if (opened === null) {
       return failure(
         request.requestId,

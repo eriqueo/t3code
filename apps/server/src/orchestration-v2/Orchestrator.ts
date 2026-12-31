@@ -111,6 +111,7 @@ import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
 import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullRequestWatch.ts";
 import { outputRequestProblem } from "./runOutput.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
+import { archivedProjectOwner } from "../project/archivedProjectRoute.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
@@ -4528,6 +4529,45 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       nativeThreadId: ref.nativeId,
     });
 
+  // Launches route around an archived project first; this refuses whatever did not.
+  const refuseArchivedProject = Effect.fn("orchestrationV2.dispatch.refuseArchivedProject")(
+    function* (command: OrchestrationV2ServerCommand, projectId: ProjectId) {
+      const project = Option.getOrUndefined(
+        yield* projects.get(projectId).pipe(mapDispatchError(command)),
+      );
+      if (project !== undefined && project.archivedAt !== null)
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Project "${project.title}" is archived. Start the thread in a live project.`,
+        });
+    },
+  );
+
+  /**
+   * Where a fork of a thread left in an archived project goes: the live project that tracks the
+   * folder, working where its source does. With no such project it stays beside its source.
+   */
+  const forkHome = Effect.fn("orchestrationV2.dispatch.forkHome")(function* (
+    command: OrchestrationV2ServerCommand,
+    source: OrchestrationV2AppThread,
+  ) {
+    const home = { projectId: source.projectId, worktreePath: source.worktreePath };
+    const project = Option.getOrUndefined(
+      yield* projects.getShell(source.projectId).pipe(mapDispatchError(command)),
+    );
+    if (project?.archivedAt == null) return home;
+    const shells = yield* projects.listShells().pipe(mapDispatchError(command));
+    return yield* archivedProjectOwner(project, shells).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.map((owner) => ({
+        projectId: owner.project.id,
+        worktreePath: source.worktreePath ?? project.workspaceRoot,
+      })),
+      Effect.orElseSucceed(() => home),
+    );
+  });
+
   const dispatchThreadCreate = Effect.fn("orchestrationV2.dispatch.threadCreate")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "thread.create" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -4548,17 +4588,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
 
-    // Launches route around an archived project first; this refuses whatever did not.
-    const project = Option.getOrUndefined(
-      yield* projects.get(command.projectId).pipe(mapDispatchError(command)),
-    );
-    if (project !== undefined && project.archivedAt !== null) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: `Project "${project.title}" is archived. Start the thread in a live project.`,
-      });
-    }
+    yield* refuseArchivedProject(command, command.projectId);
 
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
@@ -6963,7 +6993,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const madeGroup =
       groupsFork && sourceGroup === undefined ? newGroupFor(sourceProjection.thread) : undefined;
     const group = groupsFork ? (sourceGroup ?? madeGroup) : undefined;
-    const { targetThread, transfer } = yield* threadForkService
+    const { targetThread: planned, transfer } = yield* threadForkService
       .plan({
         sourceProjection,
         sourceRun,
@@ -6986,6 +7016,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         createdAt: now,
       })
       .pipe(mapDispatchError(command));
+    // A side chat belongs to its source's view and stays with it.
+    const targetThread =
+      command.sideChat === true
+        ? planned
+        : { ...planned, ...(yield* forkHome(command, sourceProjection.thread)) };
 
     yield* emitEvent({
       type: "thread.created",
@@ -11164,6 +11199,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `A delegated task in project ${command.projectId} needs a worktree workspace.`,
         });
       }
+      if (
+        command.projectId !== undefined &&
+        command.projectId !== parentProjection.thread.projectId
+      )
+        yield* refuseArchivedProject(command, command.projectId);
 
       const targetAdapter = yield* providerAdapters.get(command.modelSelection.instanceId).pipe(
         Effect.mapError(
@@ -12426,7 +12466,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const parentProject = Option.getOrUndefined(
           yield* projects.get(parentProjection.thread.projectId).pipe(mapDispatchError(command)),
         );
-        if (parentProject === undefined || parentProject.archivedAt === null)
+        const sharesFolder =
+          parentProject !== undefined &&
+          targetProjection.thread.worktreePath ===
+            (parentProjection.thread.worktreePath ?? parentProject.workspaceRoot);
+        if (!sharesFolder || parentProject.archivedAt === null)
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,

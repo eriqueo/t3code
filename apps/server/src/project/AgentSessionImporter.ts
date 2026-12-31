@@ -20,6 +20,7 @@ import {
   type OrchestrationV2ProviderThread,
 } from "@t3tools/contracts";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
+import { projectToReopen } from "@t3tools/shared/projectFolderOwner";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -174,6 +175,22 @@ const make = Effect.gen(function* () {
     ) {
       return yield* new AgentSessionImportProjectChangedError({ projectId: input.projectId });
     }
+    // History of an archived project joins the live one that tracks its folder.
+    const home =
+      project.archivedAt == null
+        ? project
+        : projectToReopen(
+            yield* projects
+              .listShells()
+              .pipe(
+                Effect.mapError(
+                  (cause) => new AgentSessionScanError({ operation: "read-projects", cause }),
+                ),
+              ),
+            project,
+          );
+    // Threads imported before the project was archived may still be in it.
+    const ownProjects = new Set([project.id, home.id]);
     // Imports run in full access, except under a policy ceiling: then in the project's default,
     // which the policy keeps under it, so imported threads never sit above the ceiling.
     const runtimeMode =
@@ -205,7 +222,7 @@ const make = Effect.gen(function* () {
       if (Option.isNone(imported) || imported.value.length === 0) return Effect.succeed([]);
       return orchestrator.getThreadRecords(runtime.threadId, []).pipe(
         Effect.map(({ thread }) =>
-          thread.projectId === input.projectId && thread.deletedAt === null ? imported.value : [],
+          ownProjects.has(thread.projectId) && thread.deletedAt === null ? imported.value : [],
         ),
         Effect.catch((cause) =>
           isProjectionStoreThreadNotFoundError(cause.cause)
@@ -274,7 +291,7 @@ const make = Effect.gen(function* () {
           );
           const existing = yield* Effect.option(orchestrator.getThreadRecords(threadId, []));
           if (Option.isSome(existing)) {
-            if (existing.value.thread.projectId !== input.projectId) {
+            if (!ownProjects.has(existing.value.thread.projectId)) {
               return yield* new AgentSessionThreadProjectConflictError({
                 threadId,
                 expectedProjectId: input.projectId,
@@ -362,14 +379,15 @@ const make = Effect.gen(function* () {
             createdBy: "system",
             creationSource: "server",
             id: threadId,
-            projectId: input.projectId,
+            projectId: home.id,
             title: thread.title.trim() === "" ? "Untitled thread" : thread.title,
             providerInstanceId: thread.providerInstanceId,
             modelSelection: { instanceId: thread.providerInstanceId, model },
             runtimeMode,
             interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
             branch: outcome.worktree?.branch ?? null,
-            worktreePath: outcome.worktree?.path ?? null,
+            worktreePath:
+              outcome.worktree?.path ?? (home.id === project.id ? null : project.workspaceRoot),
             linkedPullRequest: null,
             branchPullRequest: null,
             activeProviderThreadId: providerThreadId,

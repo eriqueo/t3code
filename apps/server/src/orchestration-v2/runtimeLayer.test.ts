@@ -1021,6 +1021,84 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
     }),
   );
 
+  it.effect(
+    "a fork of a thread in an archived project joins the project that tracks its folder",
+    () =>
+      Effect.gen(function* () {
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const root = yield* fileSystem.realPath(
+          yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-archived-fork-" }),
+        );
+        const [oldId, ownerId] = [
+          ProjectId.make("archived-fork-old"),
+          ProjectId.make("archived-fork-owner"),
+        ];
+        for (const [projectId, folder] of [
+          [oldId, "old"],
+          [ownerId, "owner"],
+        ] as const) {
+          yield* fileSystem.makeDirectory(`${root}/${folder}`);
+          yield* projects.create({
+            commandId: CommandId.make(`create:${projectId}`),
+            projectId,
+            title: folder,
+            workspaceRoot: `${root}/${folder}`,
+          });
+        }
+        const sourceThreadId = ThreadId.make("archived-fork-source");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("archived-fork-create"),
+          threadId: sourceThreadId,
+          projectId: oldId,
+          title: "Left behind",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const { runId } = yield* writeHtmlRenderRun({
+          threadId: sourceThreadId,
+          key: "archived-fork",
+          ordinal: 1,
+        });
+        yield* projects.update({
+          commandId: CommandId.make("archived-fork-archive"),
+          projectId: oldId,
+          archived: true,
+        });
+        const fork = Effect.fnUntraced(function* (name: string, sideChat: boolean) {
+          const targetThreadId = ThreadId.make(`archived-fork-${name}`);
+          yield* orchestrator.dispatch({
+            type: "thread.fork",
+            commandId: CommandId.make(`archived-fork-${name}`),
+            sourceThreadId,
+            targetThreadId,
+            sourcePoint: { type: "run", runId },
+            ...(sideChat ? { sideChat: true } : {}),
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const { thread } = yield* orchestrator.getThreadProjection(targetThreadId);
+          return [thread.projectId, thread.worktreePath];
+        });
+        // Nobody tracks the folder yet, so the fork stays beside its source.
+        assert.deepEqual(yield* fork("unowned", false), [oldId, null]);
+        yield* projects.update({
+          commandId: CommandId.make("archived-fork-track"),
+          projectId: ownerId,
+          trackedFolders: [{ path: `${root}/old`, name: "old" }],
+        });
+        assert.deepEqual(yield* fork("owned", false), [ownerId, `${root}/old`]);
+        assert.deepEqual(yield* fork("side", true), [oldId, null]);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("deleted sources keep the html_render pages any live fork shows", () =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;

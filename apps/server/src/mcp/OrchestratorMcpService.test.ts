@@ -2463,6 +2463,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         const goneProjectId = ProjectId.make("project:gone");
         const fileSystem = yield* FileSystem.FileSystem;
         const appRoot = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-mcp-app-" });
+        const domainRoot = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-mcp-domain-" });
         const goneRoot = `${appRoot}/gone`;
         const childCreations = new Map<CommandId, OrchestrationV2ServerCommand>();
         const task = {
@@ -2512,7 +2513,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                 id,
                 title: id === appProjectId ? "app" : "domain",
                 workspaceRoot:
-                  id === appProjectId ? appRoot : id === goneProjectId ? goneRoot : "/work/domain",
+                  id === appProjectId ? appRoot : id === goneProjectId ? goneRoot : domainRoot,
               } as never),
           }),
           Layer.mock(SecretRequests.SecretRequests)({}),
@@ -2520,7 +2521,23 @@ describe("OrchestratorMcpService provider resolution", () => {
           Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
         );
         const layerService = OrchestratorMcpService.layer.pipe(
-          Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
+          Layer.provide(
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+              resolveLaunchTarget: (target) =>
+                target.projectId !== archivedProjectId
+                  ? Effect.succeed(target)
+                  : childCreations.size > 1
+                    ? Effect.die("an accepted task was routed again")
+                    : Effect.succeed({
+                        projectId,
+                        workspaceStrategy: {
+                          type: "worktree",
+                          baseRef: "HEAD",
+                          repositories: [{ path: appRoot }],
+                        },
+                      }),
+            }),
+          ),
           Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
           Layer.provide(dependencies),
         );
@@ -2585,12 +2602,31 @@ describe("OrchestratorMcpService provider resolution", () => {
             workspaceStrategy: { type: "worktree", baseRef: "HEAD" },
           });
 
+          // An archived project's task runs in the project that tracks its folder, here the
+          // parent's own, and an accepted one is not routed again.
+          const archived = {
+            ...input,
+            target: { projectId: archivedProjectId },
+            clientRequestId: "archived-project-worktree",
+          } as const;
+          yield* service.delegateTask(scope, archived);
+          yield* service.delegateTask(scope, archived);
+          assert.equal(childCreations.size, 2);
+          assert.deepInclude([...childCreations.values()][1], {
+            projectId,
+            workspaceStrategy: {
+              type: "worktree",
+              baseRef: "HEAD",
+              repositories: [{ path: appRoot }],
+            },
+          });
+
           // The accepted task still replays after its project folder goes away.
           yield* fileSystem.remove(appRoot, { recursive: true });
           const retry = yield* service.delegateTask(scope, input);
           assert.equal(retry.taskId, result.taskId);
           assert.equal(retry.childThreadId, result.childThreadId);
-          assert.equal(childCreations.size, 1, "a retry created another child thread and task");
+          assert.equal(childCreations.size, 2, "a retry created another child thread and task");
         }).pipe(Effect.provide(layerService));
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );

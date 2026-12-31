@@ -3300,27 +3300,26 @@ const make = Effect.gen(function* () {
       }
       const { scope, parent } = yield* loadThreadCaller(caller, "delegate_task");
       // A child in another local project works in its own checkout of that project.
-      const otherProjectId =
+      const askedProjectId =
         input.target?.projectId !== undefined && input.target.projectId !== parent.thread.projectId
           ? input.target.projectId
           : undefined;
       if (
         worktreeBase !== undefined &&
-        (otherProjectId === undefined || input.isolation !== "worktree")
+        (askedProjectId === undefined || input.isolation !== "worktree")
       ) {
         return yield* failure(
           "invalid_request",
           'worktreeBase requires isolation "worktree" and a different local target.projectId.',
         );
       }
-      if (otherProjectId !== undefined && input.isolation !== "worktree") {
+      if (askedProjectId !== undefined && input.isolation !== "worktree") {
         return yield* failure(
           "invalid_request",
           'A local task in another project runs in its own checkout of that project. Pass isolation "worktree" with target.projectId, or omit target.projectId to run in this thread\'s project.',
         );
       }
-      const otherProject =
-        otherProjectId === undefined ? undefined : yield* requireProject(otherProjectId);
+      if (askedProjectId !== undefined) yield* requireProject(askedProjectId);
       const parentRun =
         ThreadManagementService.latestActiveRun(parent) ??
         (yield* backgroundSubagentRun(scope, parent.thread.id));
@@ -3342,6 +3341,22 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
+      // An archived project's task runs in the live project that tracks its folder.
+      const otherTarget =
+        askedProjectId === undefined || isRetryOfAcceptedDelegation
+          ? undefined
+          : yield* threadLaunch
+              .resolveLaunchTarget({
+                projectId: askedProjectId,
+                workspaceStrategy: {
+                  type: "worktree",
+                  ...(worktreeBase ?? { baseRef: "HEAD" }),
+                },
+              })
+              .pipe(Effect.mapError((error) => failure("invalid_request", error.message)));
+      const otherProjectId = otherTarget?.projectId ?? askedProjectId;
+      const otherProject =
+        otherProjectId === undefined ? undefined : yield* requireProject(otherProjectId);
       // Refused here, or the child appears started and then fails to resolve its repository.
       if (otherProject !== undefined && !isRetryOfAcceptedDelegation) {
         const readableFolder = yield* fileSystem.stat(otherProject.workspaceRoot).pipe(
@@ -3384,7 +3399,10 @@ const make = Effect.gen(function* () {
       );
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
       if (otherProjectId !== undefined) {
-        workspaceStrategy = { type: "worktree", ...(worktreeBase ?? { baseRef: "HEAD" }) };
+        workspaceStrategy = otherTarget?.workspaceStrategy ?? {
+          type: "worktree",
+          ...(worktreeBase ?? { baseRef: "HEAD" }),
+        };
       } else if (
         input.isolation === "worktree" &&
         !isRetryOfAcceptedDelegation &&
@@ -3798,7 +3816,8 @@ const make = Effect.gen(function* () {
         const cwd = yield* parentWorkspaceCwd(parent);
         const key = yield* requestKey(input.clientRequestId);
         // Threads share the parent's folder even when its project has been archived since.
-        const landing = yield* threadLaunch
+        // Asked only for a thread not made yet: a retry finds the others whatever changed since.
+        const resolveLanding = yield* threadLaunch
           .resolveLaunchTarget({
             projectId: parent.thread.projectId,
             workspaceStrategy:
@@ -3806,7 +3825,17 @@ const make = Effect.gen(function* () {
                 ? { type: "root" }
                 : { type: "existing_worktree", worktreePath: parent.thread.worktreePath },
           })
-          .pipe(Effect.mapError((error) => failure("invalid_request", error.message)));
+          .pipe(
+            Effect.map((target) => ({
+              projectId: target.projectId,
+              worktreePath:
+                target.workspaceStrategy.type === "existing_worktree"
+                  ? target.workspaceStrategy.worktreePath
+                  : null,
+            })),
+            Effect.mapError((error) => failure("invalid_request", error.message)),
+            Effect.cached,
+          );
         const created = yield* Effect.forEach(
           input.threads,
           (request, index) =>
@@ -3828,6 +3857,7 @@ const make = Effect.gen(function* () {
                     .getThreadShell(threadId)
                     .pipe(Effect.mapError(threadManagementFailure))
                 : null;
+              const landing = committedThread ?? (yield* resolveLanding);
               const target = yield* resolveTargetRechecking({
                 parent,
                 target:
@@ -3885,10 +3915,7 @@ const make = Effect.gen(function* () {
                   runtimeMode,
                   interactionMode,
                   branch: parent.thread.branch,
-                  worktreePath:
-                    landing.workspaceStrategy.type === "existing_worktree"
-                      ? landing.workspaceStrategy.worktreePath
-                      : null,
+                  worktreePath: landing.worktreePath,
                   ...(parent.thread.toolOverrides === undefined
                     ? {}
                     : { toolOverrides: parent.thread.toolOverrides }),

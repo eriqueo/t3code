@@ -11,7 +11,6 @@ import {
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
-import { projectToReopen } from "@t3tools/shared/projectFolderOwner";
 import * as Console from "effect/Console";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -30,6 +29,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import type * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
+import { archivedProjectOwner } from "../project/archivedProjectRoute.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
@@ -527,11 +527,17 @@ const projectAddCommand = Command.make("add", {
         // Re-adding an archived project's folder restores it, matching the clients, unless a live
         // project tracks the folder now.
         if (existingProject?.archivedAt != null) {
-          const owner = projectToReopen(
-            snapshot.projects.filter((project) => project.deletedAt === null),
+          const owner = yield* archivedProjectOwner(
             existingProject,
+            snapshot.projects.filter((project) => project.deletedAt === null),
+          ).pipe(
+            Effect.map(({ project }) => project),
+            Effect.catchTags({
+              ArchivedProjectError: (error) =>
+                Effect.succeed(error.tracked ? error.choices[0] : undefined),
+            }),
           );
-          if (owner.id !== existingProject.id) {
+          if (owner !== undefined) {
             return yield* new ProjectFolderTrackedElsewhereError({
               operation: "addProject",
               workspaceRoot,

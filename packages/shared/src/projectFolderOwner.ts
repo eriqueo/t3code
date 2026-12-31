@@ -1,4 +1,4 @@
-import { isSameOrInsideProjectPath, normalizeProjectPathForComparison } from "./path.ts";
+import { normalizeProjectPathForComparison } from "./path.ts";
 
 interface FolderProject {
   readonly workspaceRoot: string;
@@ -8,40 +8,27 @@ interface FolderProject {
 
 export interface TrackingProject<P> {
   readonly project: P;
-  /** The project's tracked folder that is, or holds, the folder asked about. */
+  /** The folder as the project lists it. */
   readonly trackedPath: string;
 }
 
 /**
- * The live projects that track `folder`, or the closest tracked folder around it. More than one
- * means the folder has no single owner. `resolve` lets a server compare symlink targets.
+ * The live projects that list `folder` itself among their tracked folders. More than one means it
+ * has no single owner. A folder inside a tracked one has none: it can be another repository.
+ * `resolve` lets a server compare symlink targets.
  */
 export function projectsTrackingFolder<P extends FolderProject>(
   projects: ReadonlyArray<P>,
   folder: string,
   resolve: (path: string) => string = (path) => path,
 ): ReadonlyArray<TrackingProject<P>> {
-  const target = resolve(folder);
-  let closest = 0;
-  let owners: Array<TrackingProject<P>> = [];
-  for (const project of projects) {
-    if (project.archivedAt != null) continue;
-    let depth = 0;
-    let trackedPath = "";
-    for (const { path } of project.trackedFolders ?? []) {
-      const tracked = resolve(path);
-      const length = normalizeProjectPathForComparison(tracked).length;
-      if (length > depth && isSameOrInsideProjectPath(tracked, target)) {
-        depth = length;
-        trackedPath = path;
-      }
-    }
-    if (depth === 0 || depth < closest) continue;
-    if (depth > closest) owners = [];
-    closest = depth;
-    owners.push({ project, trackedPath });
-  }
-  return owners;
+  const keyOf = (path: string) => normalizeProjectPathForComparison(resolve(path));
+  const target = keyOf(folder);
+  return projects.flatMap((project) => {
+    if (project.archivedAt != null) return [];
+    const tracked = project.trackedFolders?.find(({ path }) => keyOf(path) === target);
+    return tracked === undefined ? [] : [{ project, trackedPath: tracked.path }];
+  });
 }
 
 /**

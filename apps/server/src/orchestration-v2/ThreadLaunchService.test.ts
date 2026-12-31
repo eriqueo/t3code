@@ -3840,9 +3840,13 @@ it.effect.each([
     lands: { type: "existing_worktree", worktreePath: "/repo-worktrees/feature" },
   },
 ])("a launch aimed at an archived project lands in its owner: $name", ({ workspace, lands }) => {
+  const projects: Array<HarnessProject> = [archivedProject, infra, otherProject];
   const harness = makeHarness({
-    projects: [archivedProject, infra, { ...otherProject, archivedAt: null }],
-    git: { currentBranch: () => Effect.succeed("main") },
+    projects,
+    git: {
+      currentBranch: () => Effect.succeed("main"),
+      hasCommit: ({ refName }) => Effect.succeed(refName === "refs/heads/main"),
+    },
   });
   return Effect.gen(function* () {
     const launches = yield* ThreadLaunch.ThreadLaunchService;
@@ -3855,10 +3859,19 @@ it.effect.each([
     assert.equal(launched.projection.thread.projectId, infra.id);
     if (lands.type === "existing_worktree")
       assert.equal(launched.projection.thread.worktreePath, lands.worktreePath ?? null);
-    // A retry finds the same thread, even once the owner no longer tracks the folder.
-    const retried = yield* launches.launch(input);
-    assert.equal(retried.threadId, launched.threadId);
-    assert.isTrue(retried.resumed);
+    // A retry finds the same thread, whatever became of the folder's projects since.
+    for (const since of [
+      [archivedProject, infra],
+      [{ ...archivedProject, archivedAt: null }, infra],
+      [archivedProject, { ...infra, trackedFolders: [] }],
+      [archivedProject, infra, { ...infra, id: ProjectId.make("project:second") }],
+    ]) {
+      projects.splice(0, projects.length, ...since);
+      const retried = yield* launches.launch(input);
+      assert.equal(retried.threadId, launched.threadId);
+      assert.equal(retried.projection.thread.projectId, infra.id);
+      assert.isTrue(retried.resumed);
+    }
   }).pipe(Effect.provide(harness.layer), Effect.scoped);
 });
 
@@ -3901,5 +3914,25 @@ it.effect("a launch accepted before its project was archived replays where its t
     const replayed = yield* launches.launch(input);
     assert.equal(replayed.projection.thread.projectId, projectId);
     assert.isTrue(replayed.resumed);
+  }).pipe(Effect.provide(harness.layer), Effect.scoped);
+});
+
+it.effect("a worktree through the owner is refused when its base is not a branch", () => {
+  const harness = makeHarness({
+    projects: [archivedProject, infra],
+    // A commit id resolves; no branch has its name.
+    git: { hasCommit: ({ refName }) => Effect.succeed(!refName.startsWith("refs/")) },
+  });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const resolve = (baseRef: string) =>
+      launches.resolveLaunchTarget({
+        projectId,
+        workspaceStrategy: { type: "worktree", baseRef },
+      });
+    const refused = yield* resolve("0123abc").pipe(Effect.flip);
+    assert.include(refused.message, '"0123abc" is not a branch in /repo');
+    // No base chosen: the default branch, as for every repository a project tracks.
+    assert.equal((yield* resolve("HEAD")).projectId, infra.id);
   }).pipe(Effect.provide(harness.layer), Effect.scoped);
 });

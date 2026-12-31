@@ -88,6 +88,10 @@ export class ThreadImportService extends Context.Service<
         readonly workspace?: Effect.Effect<ImportedWorkspace, E>;
       },
     ) => Effect.Effect<OrchestratorMcpThreadImportResult, ThreadImportError | E>;
+    /** The project an earlier import of the same move put its thread in. */
+    readonly landedProject: (
+      source: OrchestratorMcpThreadImportInput["source"],
+    ) => Effect.Effect<ProjectId | undefined>;
   }
 >()("t3/orchestration-v2/ThreadImportService") {}
 
@@ -282,7 +286,15 @@ const make = Effect.gen(function* () {
             ),
           );
 
-  return ThreadImportService.of({ importThread });
+  return ThreadImportService.of({
+    importThread,
+    landedProject: Effect.fn("ThreadImportService.landedProject")(
+      function* (source) {
+        return (yield* threads.getThreadShell(yield* importedThreadId(source)))?.projectId;
+      },
+      Effect.orElseSucceed(() => undefined),
+    ),
+  });
 });
 
 export const layer = Layer.effect(ThreadImportService, make);

@@ -42,6 +42,21 @@ export class ArchivedProjectError extends Schema.TaggedError<ArchivedProjectErro
   }
 }
 
+/** A worktree started through the owning project cannot start from the base that was asked for. */
+export class ArchivedProjectBaseError extends Schema.TaggedError<ArchivedProjectBaseError>()(
+  "ArchivedProjectBaseError",
+  {
+    projectTitle: Schema.String,
+    ownerTitle: Schema.String,
+    workspaceRoot: Schema.String,
+    baseRef: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Project "${this.projectTitle}" is archived, so its worktree starts through "${this.ownerTitle}", which needs a branch to start from. "${this.baseRef}" is not a branch in ${this.workspaceRoot}.`;
+  }
+}
+
 /** The one live project that tracks an archived project's folder. */
 export const archivedProjectOwner = Effect.fn("archivedProjectOwner")(function* <
   P extends RoutableProject,

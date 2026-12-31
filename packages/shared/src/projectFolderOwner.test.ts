@@ -15,12 +15,12 @@ describe("projectsTrackingFolder", () => {
   const infra = project("infra", ["/apps/tracker", "/home/.nixos"]);
   it.each([
     ["the tracked folder", [infra], "/home/.nixos", [["infra", "/home/.nixos"]]],
-    ["a folder inside it", [infra], "/home/.nixos/machines", [["infra", "/home/.nixos"]]],
+    ["a folder inside it", [infra], "/home/.nixos/machines", []],
     ["a sibling with the same prefix", [infra], "/home/.nixos-worktrees", []],
     ["a folder around it", [infra], "/apps", []],
     ["an archived project", [project("old", ["/home/.nixos"], "2026-01-01")], "/home/.nixos", []],
     [
-      "the closest of two",
+      "one of two, where the other tracks a folder around it",
       [project("apps", ["/apps"]), infra],
       "/apps/tracker",
       [["infra", "/apps/tracker"]],

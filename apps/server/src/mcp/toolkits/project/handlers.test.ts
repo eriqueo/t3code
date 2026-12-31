@@ -735,6 +735,7 @@ it.effect("a launch binds only an existing checkout that is one of the project's
     ]);
 
     const imports = Layer.mock(ThreadImportService.ThreadImportService)({
+      landedProject: () => Effect.undefined,
       importThread: (input) => {
         expect(input.worktreePath).toBe(worktree);
         return Effect.succeed({
@@ -1190,6 +1191,7 @@ it.effect("a thread moved into an archived project joins the live one and keeps 
       ),
     );
     const imports = Layer.mock(ThreadImportService.ThreadImportService)({
+      landedProject: () => Effect.undefined,
       importThread: (input) => {
         expect(input).toMatchObject({ projectId: ownerId, worktreePath: archivedRoot });
         return Effect.succeed({

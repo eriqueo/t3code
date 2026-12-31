@@ -421,13 +421,6 @@ const launchesThread = McpToolAccess.startsThreads(
                 }),
               ),
             );
-      // A launch aimed at an archived project lands in the live one that tracks its folder, so
-      // only a retry of such a launch names another project than its thread's.
-      if (replaying && !inOriginalProject && project?.archivedAt == null)
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message: "A launch retry must use the original project.",
-        });
       const workspaceStrategy =
         project !== undefined && input.workspaceStrategy?.type === "existing_worktree"
           ? {
@@ -441,13 +434,16 @@ const launchesThread = McpToolAccess.startsThreads(
       // `project` stays the one named: its folder is where the thread works. Its settings come
       // from the project the thread lands in.
       const landing =
-        replaying || project?.archivedAt == null
+        (replaying && inOriginalProject) || (!replaying && project?.archivedAt == null)
           ? project
           : yield* ThreadLaunch.ThreadLaunchService.pipe(
               Effect.flatMap((launches) =>
                 launches.resolveLaunchTarget({
                   projectId,
                   workspaceStrategy: workspaceStrategy ?? { type: "root" },
+                  ...(replaying && launched !== null
+                    ? { landedProjectId: launched.projectId }
+                    : {}),
                 }),
               ),
               Effect.mapError(
@@ -465,6 +461,12 @@ const launchesThread = McpToolAccess.startsThreads(
                 ),
               ),
             );
+      // Only a retry of a launch that was routed names another project than its thread's.
+      if (replaying && !inOriginalProject && landing?.id !== launched?.projectId)
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "A launch retry must use the original project.",
+        });
       let validatedModelSelection = input.modelSelection;
       if (!replaying && input.modelSelection !== undefined) {
         const requestedSelection = input.modelSelection;
@@ -770,11 +772,14 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             code: "invalid_request",
             message: "The project was not found.",
           });
+        const landedProjectId =
+          yield* (yield* ThreadImportService.ThreadImportService).landedProject(input.source);
         const landing = yield* ThreadLaunch.ThreadLaunchService.pipe(
           Effect.flatMap((launches) =>
             launches.resolveLaunchTarget({
               projectId: input.projectId,
               workspaceStrategy: { type: "root" },
+              ...(landedProjectId === undefined ? {} : { landedProjectId }),
             }),
           ),
           Effect.mapError(

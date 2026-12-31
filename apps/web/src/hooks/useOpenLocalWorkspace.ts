@@ -83,7 +83,7 @@ export function useOpenLocalWorkspace() {
       waitForProject: async (projectRef) => {
         await waitForProject(projectRef);
       },
-      openThread: (projectRef) => {
+      openThread: (projectRef, workspaceRoot) => {
         const project = readProjects().find(
           (candidate) =>
             candidate.environmentId === projectRef.environmentId &&
@@ -96,7 +96,16 @@ export function useOpenLocalWorkspace() {
             input: { projectId: projectRef.projectId, archived: false },
           }).then((result) => reportProjectFailure(m(msg("Failed to unarchive project")), result));
         }
-        return openThread(projectRef);
+        // A project that only tracks the folder keeps its own elsewhere; work in the one opened.
+        const old = findProjectByPath(
+          readProjects().filter(
+            (candidate) => candidate.environmentId === projectRef.environmentId,
+          ),
+          workspaceRoot,
+        );
+        return old === undefined || old.id === projectRef.projectId
+          ? openThread(projectRef)
+          : openThread(projectRef, { worktreePath: old.workspaceRoot, envMode: "worktree" });
       },
     });
 
